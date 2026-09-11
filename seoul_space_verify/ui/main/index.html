@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Seoul Space Verify</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="점검 영역">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">S</span>
+        <div>
+          <strong>Seoul Space</strong>
+          <span>Verify</span>
+        </div>
+      </div>
+
+      <nav class="inspection-nav">
+        <button class="nav-item active" type="button" aria-current="page">
+          <span class="nav-index">01</span>
+          <span>Modeling</span>
+        </button>
+        <button class="nav-item" type="button" disabled>
+          <span class="nav-index">02</span>
+          <span>RM</span>
+          <span class="badge">준비 중</span>
+        </button>
+        <button class="nav-item" type="button" disabled>
+          <span class="nav-index">03</span>
+          <span>Bounding Box</span>
+          <span class="badge">준비 중</span>
+        </button>
+      </nav>
+    </aside>
+
+    <main class="workspace">
+      <header class="workspace-header">
+        <div>
+          <p class="eyebrow">01 · MODELING</p>
+          <h1>Modeling 점검</h1>
+          <p class="description">선택한 모델링 그룹의 Solid, Reversed Face, Material, 계층 구조를 점검합니다.</p>
+        </div>
+        <span id="overall-status" class="status"><i aria-hidden="true"></i> 선택 필요</span>
+      </header>
+
+      <div class="workspace-content">
+        <section class="selection-card" aria-labelledby="selection-title">
+          <div>
+            <p class="section-label">TARGET GROUP</p>
+            <h2 id="selection-title">Modeling Group 선택</h2>
+            <p class="selection-guide">SketchUp 모델에서 점검할 Modeling Group 하나를 선택하세요.</p>
+          </div>
+          <div class="selection-control">
+            <div id="selection-name" class="selection-name invalid">선택된 Group 없음</div>
+            <button id="refresh-selection-button" class="secondary-button" type="button">선택 확인</button>
+            <button id="inspect-button" class="primary-button" type="button" disabled>점검 실행</button>
+          </div>
+          <p id="selection-message" class="message" role="status"></p>
+        </section>
+
+        <section id="inspection-placeholder" class="empty-state">
+          <div class="empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 48 48">
+              <path d="M24 5 40 14v20L24 43 8 34V14L24 5Z"/>
+              <path d="m8 14 16 9 16-9M24 23v20"/>
+            </svg>
+          </div>
+          <h2>점검할 Group을 선택하세요</h2>
+          <p>선택 확인 후 점검을 실행하면 검사 결과가 항목별로 이곳에 표시됩니다.</p>
+        </section>
+
+        <section id="inspection-results" class="inspection-results" hidden>
+          <div class="result-summary" aria-label="점검 요약">
+            <div>
+              <span>점검 결과</span>
+              <strong id="summary-status">-</strong>
+            </div>
+            <div>
+              <span>오류</span>
+              <strong id="summary-count">0</strong>
+            </div>
+            <div>
+              <span>대상 Group</span>
+              <strong id="summary-root">-</strong>
+            </div>
+          </div>
+          <div id="inspection-progress" class="inspection-progress" aria-live="polite" hidden>
+            <div class="progress-copy">
+              <span id="progress-label">점검 준비</span>
+              <strong id="progress-value">0%</strong>
+            </div>
+            <div id="progress-bar" class="progress-track" role="progressbar" aria-label="Modeling 점검 진행률" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <span id="progress-fill" class="progress-fill"></span>
+            </div>
+            <span id="progress-detail" class="progress-detail">0 / 0</span>
+          </div>
+          <div id="rule-list" class="rule-list"></div>
+        </section>
+      </div>
+
+      <footer class="workspace-footer">
+        <span>Seoul Space Verify 0.3.0</span>
+        <button id="close-button" class="secondary-button" type="button">닫기</button>
+      </footer>
+    </main>
+  </div>
+
+  <div id="inheritance-modal" class="modal-backdrop" role="presentation" hidden>
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="inheritance-modal-title">
+      <div class="modal-header">
+        <div>
+          <p class="eyebrow">MATERIAL INHERITANCE</p>
+          <h2 id="inheritance-modal-title">Group 재질 상속</h2>
+        </div>
+      </div>
+      <div class="modal-content">
+        <p>Group의 재질이 재질이 없는 하위 Face에 적용됩니다.</p>
+        <p class="modal-note">투명 재질은 FrontFace와 BackFace에 함께 적용되고, 불투명 재질은 FrontFace에만 적용됩니다.</p>
+      </div>
+      <div class="modal-actions">
+        <button id="inheritance-cancel-button" class="secondary-button" type="button">취소</button>
+        <button id="inheritance-confirm-button" class="primary-button" type="button">확인</button>
+      </div>
+    </section>
+  </div>
+
+  <script src="../shared/dialog_guard.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
