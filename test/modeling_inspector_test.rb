@@ -80,9 +80,9 @@ class ModelingInspectorTest < Minitest::Test
     rules = result[:rules].to_h { |rule| [rule[:id], rule] }
 
     refute result[:passed]
-    assert_equal 1, rules.fetch('solid_leaf')[:count]
+    assert_equal 4, rules.fetch('solid_leaf')[:count]
     assert_equal 4, rules.fetch('material')[:count]
-    assert_equal 3, rules.fetch('structure')[:count]
+    refute rules.key?('structure')
 
     codes = all_issue_codes(result)
     %w[
@@ -99,7 +99,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 1, edge_check[:count]
     assert_empty edge_check[:items]
 
-    raw_issue = rules.fetch('structure')[:items].find { |item| item[:code] == 'raw_geometry' }
+    raw_issue = rules.fetch('solid_leaf')[:items].find { |item| item[:code] == 'raw_geometry' }
     assert_equal root.persistent_id.to_s, raw_issue[:focus_pid_path]
 
     material_items = rules.fetch('material')[:checks].flat_map { |check| check[:items] }
@@ -156,8 +156,8 @@ class ModelingInspectorTest < Minitest::Test
     ancestor = group('Existing edit context', entities: [root])
 
     result = @inspector.inspect(root, [ancestor])
-    structure = result[:rules].find { |rule| rule[:id] == 'structure' }
-    raw_issue = structure[:items].find { |item| item[:code] == 'raw_geometry' }
+    solid_group = result[:rules].find { |rule| rule[:id] == 'solid_leaf' }
+    raw_issue = solid_group[:items].find { |item| item[:code] == 'raw_geometry' }
 
     assert_equal [ancestor, root, owner].map(&:persistent_id).join('.'), raw_issue[:focus_pid_path]
   end
@@ -221,14 +221,71 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal [1, 2, 3, 4, 5], events.map { |event| event[:current] }
     assert_equal [
       'solid_leaf',
-      'structure',
       'material',
       nil,
-      'reversed_face'
+      'reversed_face',
+      'solid_overlap'
     ], events.map { |event| event[:rule]&.fetch(:id) }
     assert_equal [solid_a, solid_b], inspected_groups
     assert events.last[:completed]
     assert_equal 1, events.last[:inspection][:issue_count]
+  end
+
+  def test_solid_overlap_pair_is_reported
+    orientation_inspector = Object.new
+    orientation_inspector.define_singleton_method(:reversed_faces) { |_group| [] }
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
+      solids = contexts.select { |context| context[:leaf] && context[:solid] }
+      [[solids[0], solids[1]]]
+    end
+    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities|
+      { ok: true, overlap: true, volume_mm3: 125.5 }
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      orientation_inspector,
+      overlap_inspector
+    )
+    first = group('First', entities: [entity('Face', material: :front)], solid: true)
+    second = group('Second', entities: [entity('Face', material: :front)], solid: true)
+    root = group('Modeling', entities: [first, second])
+
+    result = inspector.inspect(root)
+    rule = result[:rules].find { |candidate| candidate[:id] == 'solid_overlap' }
+
+    assert_equal 1, rule[:count]
+    assert_equal 'solid_overlap', rule[:items].first[:code]
+    assert_equal "#{first.persistent_id}, #{second.persistent_id}", rule[:items].first[:entity_id]
+    assert_includes rule[:items].first[:message], '125.500 mm³'
+    assert_equal [
+      [root, first].map(&:persistent_id).join('.'),
+      [root, second].map(&:persistent_id).join('.')
+    ], rule[:items].first[:focus_pid_paths]
+  end
+
+  def test_only_selected_rules_are_run_and_returned
+    orientation_inspector = Object.new
+    orientation_inspector.define_singleton_method(:reversed_faces) do |_group|
+      raise 'Reversed Face should not run'
+    end
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_pairs) do |_contexts|
+      raise 'Overlap candidate scan should not run'
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      orientation_inspector,
+      overlap_inspector
+    )
+    leaf = group('Leaf', entities: [entity('Face', material: :front)], solid: true)
+    root = group('Modeling', entities: [leaf])
+
+    session = inspector.begin_inspection(root, [], ['solid_leaf'])
+    event = session.advance
+
+    assert session.complete?
+    assert_equal 1, session.total_steps
+    assert_equal 'solid_leaf', event[:rule][:id]
+    assert_equal ['solid_leaf'], event[:inspection][:rules].map { |rule| rule[:id] }
   end
 
   private

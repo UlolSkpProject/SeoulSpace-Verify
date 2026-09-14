@@ -40,19 +40,28 @@ class ApplicationTest < Minitest::Test
       result
     end
   end
-  FakeInspectionSession = Struct.new(:events, :solid_count, :total_steps) do
+  FakeInspectionSession = Struct.new(:events, :solid_count, :overlap_pair_count, :total_steps) do
     def advance
       events.shift
     end
   end
   FakeIncrementalInspector = Struct.new(:session) do
-    def begin_inspection(_root, _ancestor_path = [])
+    def begin_inspection(_root, _ancestor_path = [], _rule_ids = nil)
       session
     end
   end
   FakeMaterialService = Struct.new(:removed_count) do
     def remove_edge_materials(_root)
       removed_count
+    end
+  end
+
+  class FakeFocusService
+    attr_reader :focused_paths
+
+    def focus_pair(_model, paths)
+      @focused_paths = paths
+      { ok: true }
     end
   end
 
@@ -82,6 +91,21 @@ class ApplicationTest < Minitest::Test
 
     assert payload[:ok]
     assert_equal 'Modeling', payload[:selection][:name]
+  end
+
+  def test_rm_selection_uses_the_same_group_validation
+    Sketchup.active_model = FakeModel.new([entity('Group', 'Room Data')])
+
+    payload = @application.selection_payload('rm')
+
+    assert payload[:ok]
+    assert_equal 'rm', payload[:inspection_type]
+    assert_equal 'Room Data', payload[:selection][:name]
+
+    Sketchup.active_model.selection = []
+    error = @application.selection_payload('rm')
+    refute error[:ok]
+    assert_includes error[:message], 'RM Group'
   end
 
   def test_edge_material_removal_is_undoable_and_returns_fresh_inspection
@@ -121,6 +145,7 @@ class ApplicationTest < Minitest::Test
         { ok: true, completed: true, current: 2, total: 2, inspection: final_inspection }
       ],
       4,
+      3,
       2
     )
     application = SeoulSpaceVerify::Application.new(FakeIncrementalInspector.new(session))
@@ -132,11 +157,54 @@ class ApplicationTest < Minitest::Test
 
     assert start[:ok]
     assert_equal 4, start[:solid_count]
+    assert_equal 3, start[:overlap_pair_count]
     assert_equal 2, start[:total]
     refute first[:completed]
     assert last[:completed]
     assert_equal final_inspection, last[:inspection]
     refute application.advance_modeling_inspection[:ok]
+  end
+
+  def test_rm_inspection_reuses_the_incremental_modeling_rules
+    session = FakeInspectionSession.new(
+      [{ ok: true, completed: true, current: 1, total: 1, inspection: {} }],
+      2,
+      1,
+      1
+    )
+    application = SeoulSpaceVerify::Application.new(FakeIncrementalInspector.new(session))
+    Sketchup.active_model = FakeModel.new([entity('Group', 'RM')])
+
+    payload = application.start_selected_group_inspection(['material'], 'rm')
+
+    assert payload[:ok]
+    assert_equal 'rm', payload[:inspection_type]
+    assert_equal ['material'], payload[:selected_rule_ids]
+  end
+
+  def test_incremental_inspection_requires_at_least_one_selected_rule
+    application = SeoulSpaceVerify::Application.new
+    Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
+
+    result = application.start_selected_group_inspection([])
+
+    refute result[:ok]
+    assert_includes result[:message], '하나 이상 선택'
+  end
+
+  def test_focus_model_groups_delegates_both_instance_paths
+    focus_service = FakeFocusService.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service
+    )
+    Sketchup.active_model = FakeModel.new([])
+
+    result = application.focus_model_groups(['10.20', '10.30'])
+
+    assert result[:ok]
+    assert_equal ['10.20', '10.30'], focus_service.focused_paths
   end
 
   private

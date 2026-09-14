@@ -18,14 +18,13 @@
       </div>
 
       <nav class="inspection-nav">
-        <button class="nav-item active" type="button" aria-current="page">
+        <button id="nav-modeling" class="nav-item active" data-inspection-type="modeling" type="button" aria-current="page">
           <span class="nav-index">01</span>
           <span>Modeling</span>
         </button>
-        <button class="nav-item" type="button" disabled>
+        <button id="nav-rm" class="nav-item" data-inspection-type="rm" type="button">
           <span class="nav-index">02</span>
           <span>RM</span>
-          <span class="badge">준비 중</span>
         </button>
         <button class="nav-item" type="button" disabled>
           <span class="nav-index">03</span>
@@ -38,9 +37,9 @@
     <main class="workspace">
       <header class="workspace-header">
         <div>
-          <p class="eyebrow">01 · MODELING</p>
-          <h1>Modeling 점검</h1>
-          <p class="description">선택한 모델링 그룹의 Solid, Reversed Face, Material, 계층 구조를 점검합니다.</p>
+          <p id="workspace-eyebrow" class="eyebrow">01 · MODELING</p>
+          <h1 id="workspace-title">Modeling 점검</h1>
+          <p id="workspace-description" class="description">선택한 모델링 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.</p>
         </div>
         <span id="overall-status" class="status"><i aria-hidden="true"></i> 선택 필요</span>
       </header>
@@ -50,7 +49,7 @@
           <div>
             <p class="section-label">TARGET GROUP</p>
             <h2 id="selection-title">Modeling Group 선택</h2>
-            <p class="selection-guide">SketchUp 모델에서 점검할 Modeling Group 하나를 선택하세요.</p>
+            <p id="selection-guide" class="selection-guide">SketchUp 모델에서 점검할 Modeling Group 하나를 선택하세요.</p>
           </div>
           <div class="selection-control">
             <div id="selection-name" class="selection-name invalid">선택된 Group 없음</div>
@@ -60,6 +59,42 @@
           <p id="selection-message" class="message" role="status"></p>
         </section>
 
+        <details id="inspection-options" class="inspection-options" open>
+          <summary>
+            <span>
+              <strong>점검 항목 선택</strong>
+              <small>실행할 검사만 선택하세요.</small>
+            </span>
+            <span id="inspection-option-count" class="option-count">2 / 4</span>
+          </summary>
+          <div id="inspection-option-grid" class="inspection-option-grid" role="group" aria-label="Modeling 점검 항목">
+            <label class="inspection-option" for="check-solid-leaf">
+              <input id="check-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked>
+              <span><strong>SolidGroup 확인</strong><small>말단 Group의 Solid 여부와 계층 구조</small></span>
+            </label>
+            <label class="inspection-option" for="check-material">
+              <input id="check-material" data-inspection-rule type="checkbox" value="material" checked>
+              <span><strong>재질 검사</strong><small>FrontFace, Group, Edge, BackFace</small></span>
+            </label>
+            <label class="inspection-option" for="check-reversed-face">
+              <input id="check-reversed-face" data-inspection-rule type="checkbox" value="reversed_face">
+              <span>
+                <strong>뒤집힌 Face 검사</strong>
+                <small>말단 Solid의 Face 방향</small>
+                <small class="option-duration">형상이 복잡할수록 처리 시간이 길어질 수 있습니다.</small>
+              </span>
+            </label>
+            <label class="inspection-option" for="check-solid-overlap">
+              <input id="check-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
+              <span>
+                <strong>Solid 겹침 검사</strong>
+                <small>말단 Solid 사이의 체적 교차</small>
+                <small class="option-duration severe">Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.</small>
+              </span>
+            </label>
+          </div>
+        </details>
+
         <section id="inspection-placeholder" class="empty-state">
           <div class="empty-icon" aria-hidden="true">
             <svg viewBox="0 0 48 48">
@@ -67,8 +102,8 @@
               <path d="m8 14 16 9 16-9M24 23v20"/>
             </svg>
           </div>
-          <h2>점검할 Group을 선택하세요</h2>
-          <p>선택 확인 후 점검을 실행하면 검사 결과가 항목별로 이곳에 표시됩니다.</p>
+          <h2 id="placeholder-title">점검할 Modeling Group을 선택하세요</h2>
+          <p id="placeholder-description">선택 확인 후 점검을 실행하면 검사 결과가 항목별로 이곳에 표시됩니다.</p>
         </section>
 
         <section id="inspection-results" class="inspection-results" hidden>
@@ -101,7 +136,7 @@
       </div>
 
       <footer class="workspace-footer">
-        <span>Seoul Space Verify 0.3.0</span>
+        <span>Seoul Space Verify 0.5.0</span>
         <button id="close-button" class="secondary-button" type="button">닫기</button>
       </footer>
     </main>

@@ -6,13 +6,44 @@
   var pendingInheritance = null;
   var inspectionRunning = false;
   var progressRules = [];
+  var selectionValid = false;
+  var activeInspectionType = 'modeling';
+  var inspectionTypes = {
+    modeling: {
+      eyebrow: '01 · MODELING',
+      label: 'Modeling',
+      title: 'Modeling 점검',
+      description: '선택한 모델링 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.'
+    },
+    rm: {
+      eyebrow: '02 · RM',
+      label: 'RM',
+      title: 'RM 점검',
+      description: '선택한 RM 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.'
+    }
+  };
 
   function cacheElements() {
     elements.overallStatus = document.getElementById('overall-status');
+    elements.inspectionNavItems = Array.prototype.slice.call(
+      document.querySelectorAll('[data-inspection-type]')
+    );
+    elements.workspaceEyebrow = document.getElementById('workspace-eyebrow');
+    elements.workspaceTitle = document.getElementById('workspace-title');
+    elements.workspaceDescription = document.getElementById('workspace-description');
+    elements.selectionTitle = document.getElementById('selection-title');
+    elements.selectionGuide = document.getElementById('selection-guide');
+    elements.inspectionOptionGrid = document.getElementById('inspection-option-grid');
+    elements.placeholderTitle = document.getElementById('placeholder-title');
     elements.selectionName = document.getElementById('selection-name');
     elements.selectionMessage = document.getElementById('selection-message');
     elements.refreshSelection = document.getElementById('refresh-selection-button');
     elements.inspect = document.getElementById('inspect-button');
+    elements.inspectionOptions = document.getElementById('inspection-options');
+    elements.inspectionOptionCount = document.getElementById('inspection-option-count');
+    elements.inspectionRuleInputs = Array.prototype.slice.call(
+      document.querySelectorAll('[data-inspection-rule]')
+    );
     elements.placeholder = document.getElementById('inspection-placeholder');
     elements.results = document.getElementById('inspection-results');
     elements.summaryStatus = document.getElementById('summary-status');
@@ -36,6 +67,46 @@
     elements.overallStatus.innerHTML = '<i aria-hidden="true"></i>' + escapeHtml(text);
   }
 
+  function applyInspectionType(type) {
+    var config = inspectionTypes[type] || inspectionTypes.modeling;
+    activeInspectionType = inspectionTypes[type] ? type : 'modeling';
+    elements.workspaceEyebrow.textContent = config.eyebrow;
+    elements.workspaceTitle.textContent = config.title;
+    elements.workspaceDescription.textContent = config.description;
+    elements.selectionTitle.textContent = config.label + ' Group 선택';
+    elements.selectionGuide.textContent = 'SketchUp 모델에서 점검할 ' + config.label + ' Group 하나를 선택하세요.';
+    elements.inspectionOptionGrid.setAttribute('aria-label', config.label + ' 점검 항목');
+    elements.placeholderTitle.textContent = '점검할 ' + config.label + ' Group을 선택하세요';
+    elements.progressBar.setAttribute('aria-label', config.label + ' 점검 진행률');
+    elements.inspectionNavItems.forEach(function (button) {
+      var active = button.getAttribute('data-inspection-type') === activeInspectionType;
+      button.classList.toggle('active', active);
+      if (active) {
+        button.setAttribute('aria-current', 'page');
+      } else {
+        button.removeAttribute('aria-current');
+      }
+    });
+  }
+
+  function switchInspectionType(type) {
+    if (inspectionRunning || !inspectionTypes[type] || type === activeInspectionType) return;
+
+    focusActive = false;
+    clearFocusVisual();
+    activeInspectionType = type;
+    selectionValid = false;
+    progressRules = [];
+    applyInspectionType(type);
+    resetResults();
+    elements.selectionName.textContent = '선택 확인 중...';
+    elements.selectionName.classList.add('invalid');
+    elements.selectionMessage.textContent = '';
+    elements.inspect.disabled = true;
+    setOverallStatus('선택 확인', '');
+    global.sketchup.refreshSelection(activeInspectionType);
+  }
+
   function resetResults() {
     elements.results.hidden = true;
     elements.placeholder.hidden = false;
@@ -43,13 +114,18 @@
   }
 
   function renderSelection(payload) {
+    if (payload.inspection_type && inspectionTypes[payload.inspection_type]) {
+      applyInspectionType(payload.inspection_type);
+    }
     focusActive = false;
     inspectionRunning = false;
     progressRules = [];
+    selectionValid = payload.ok;
     elements.refreshSelection.disabled = false;
+    setOptionControlsDisabled(false);
     resetResults();
     elements.selectionMessage.classList.remove('success');
-    elements.inspect.disabled = !payload.ok;
+    updateInspectionOptions();
 
     if (payload.ok) {
       elements.selectionName.textContent = payload.selection.name;
@@ -63,7 +139,7 @@
     elements.selectionName.textContent = '선택된 Group 없음';
     elements.selectionName.removeAttribute('title');
     elements.selectionName.classList.add('invalid');
-    elements.selectionMessage.textContent = payload.message || 'Modeling Group을 선택하세요.';
+    elements.selectionMessage.textContent = payload.message || inspectionTypes[activeInspectionType].label + ' Group을 선택하세요.';
     setOverallStatus('선택 필요', '');
   }
 
@@ -73,6 +149,7 @@
     progressRules = [];
     elements.progress.hidden = true;
     elements.refreshSelection.disabled = false;
+    setOptionControlsDisabled(false);
     elements.selectionMessage.classList.remove('success');
     elements.inspect.disabled = false;
     elements.inspect.textContent = '다시 점검';
@@ -100,6 +177,9 @@
   }
 
   function renderInspectionStart(payload) {
+    if (payload.inspection_type && inspectionTypes[payload.inspection_type]) {
+      applyInspectionType(payload.inspection_type);
+    }
     focusActive = false;
     inspectionRunning = true;
     progressRules = [];
@@ -108,6 +188,7 @@
     elements.inspect.disabled = true;
     elements.inspect.textContent = '점검 중...';
     elements.refreshSelection.disabled = true;
+    setOptionControlsDisabled(true);
     elements.placeholder.hidden = true;
     elements.results.hidden = false;
     elements.summaryStatus.textContent = '점검 중';
@@ -117,11 +198,15 @@
     elements.summaryRoot.title = payload.root.name;
     elements.ruleList.innerHTML = '';
     elements.progress.hidden = false;
-    updateProgress(
-      0,
-      payload.total,
-      '점검 준비 완료 · 말단 Solid ' + String(payload.solid_count) + '개'
-    );
+    var selected = payload.selected_rule_ids || [];
+    var progressLabel = '점검 준비 완료 · 선택 항목 ' + String(selected.length) + '개';
+    if (selected.indexOf('reversed_face') !== -1) {
+      progressLabel += ' · 말단 Solid ' + String(payload.solid_count) + '개';
+    }
+    if (selected.indexOf('solid_overlap') !== -1) {
+      progressLabel += ' · Overlap 후보 ' + String(payload.overlap_pair_count) + '쌍';
+    }
+    updateProgress(0, payload.total, progressLabel);
     setOverallStatus('점검 중', 'ready');
   }
 
@@ -131,6 +216,8 @@
       elements.inspect.disabled = false;
       elements.inspect.textContent = '다시 점검';
       elements.refreshSelection.disabled = false;
+      setOptionControlsDisabled(false);
+      updateInspectionOptions();
       elements.progress.hidden = true;
       elements.selectionMessage.classList.remove('success');
       elements.selectionMessage.textContent = payload.message || '점검을 완료하지 못했습니다.';
@@ -162,6 +249,27 @@
     elements.progressDetail.textContent = String(current) + ' / ' + String(total);
     elements.progressFill.style.width = String(percent) + '%';
     elements.progressBar.setAttribute('aria-valuenow', String(percent));
+  }
+
+  function selectedRuleIds() {
+    return elements.inspectionRuleInputs.filter(function (input) {
+      return input.checked;
+    }).map(function (input) {
+      return input.value;
+    });
+  }
+
+  function updateInspectionOptions() {
+    var selectedCount = selectedRuleIds().length;
+    elements.inspectionOptionCount.textContent = String(selectedCount) + ' / ' +
+      String(elements.inspectionRuleInputs.length);
+    elements.inspect.disabled = inspectionRunning || !selectionValid || selectedCount === 0;
+  }
+
+  function setOptionControlsDisabled(disabled) {
+    elements.inspectionRuleInputs.forEach(function (input) {
+      input.disabled = disabled;
+    });
   }
 
   function ruleMarkup(rule) {
@@ -234,14 +342,24 @@
 
   function issueMarkup(issue) {
     var logText = issueLogText(issue);
-    var focusable = isFocusableIssue(issue) && issue.focus_pid_path;
+    var pairPaths = Array.isArray(issue.focus_pid_paths)
+      ? issue.focus_pid_paths.filter(Boolean)
+      : [];
+    var focusable = isFocusableIssue(issue) && (issue.focus_pid_path || pairPaths.length > 1);
     var rowClass = 'issue-row draggable-log' + (focusable ? ' focus-card' : '');
-    var focusAttribute = focusable
-      ? ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"'
-      : '';
+    var focusAttribute = '';
+    var focusTitle = '드래그하여 오류 로그 복사';
+
+    if (focusable && pairPaths.length > 1) {
+      focusAttribute = ' data-focus-paths="' + escapeHtml(pairPaths.join('|')) + '"';
+      focusTitle = '클릭하여 두 Solid만 표시 · 드래그하여 오류 로그 복사';
+    } else if (focusable) {
+      focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
+      focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
+    }
 
     return [
-      '<div class="', rowClass, '" draggable="true" data-allow-drag="true" data-drag-text="', escapeHtml(logText), '"', focusAttribute, ' title="', focusable ? '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사' : '드래그하여 오류 로그 복사', '">',
+      '<div class="', rowClass, '" draggable="true" data-allow-drag="true" data-drag-text="', escapeHtml(logText), '"', focusAttribute, ' title="', focusTitle, '">',
       '<span class="issue-type" title="', escapeHtml(issue.type), '">', escapeHtml(issueLabel(issue.code)), '</span>',
       '<span class="issue-message">', escapeHtml(issue.message), '</span>',
       '<span class="issue-actions">', issueActionMarkup(issue), entityIdMarkup(issue), '</span>',
@@ -255,7 +373,8 @@
       'raw_geometry',
       'unpainted_front_face',
       'back_face_material',
-      'reversed_face'
+      'reversed_face',
+      'solid_overlap'
     ].indexOf(issue.code) !== -1;
   }
 
@@ -290,6 +409,8 @@
     var labels = {
       non_solid_leaf: 'NON-SOLID',
       reversed_face: 'REVERSED FACE',
+      solid_overlap: 'SOLID OVERLAP',
+      solid_overlap_check_failed: 'OVERLAP ERROR',
       unpainted_front_face: 'FRONT 미지정',
       group_material: 'GROUP 재질',
       edge_material: 'EDGE 재질',
@@ -400,13 +521,21 @@
 
     var target = event.target instanceof Element ? event.target : null;
     var cardAction = target ? target.closest('[data-card-action="true"]') : null;
-    var focusCard = target ? target.closest('.focus-card[data-focus-path]') : null;
+    var focusCard = target
+      ? target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths]')
+      : null;
 
     if (focusCard && !cardAction) {
       clearFocusVisual();
       focusCard.classList.add('focused');
       focusActive = true;
-      global.sketchup.focusModelGroup(focusCard.getAttribute('data-focus-path'));
+      if (focusCard.hasAttribute('data-focus-paths')) {
+        global.sketchup.focusModelGroups(
+          focusCard.getAttribute('data-focus-paths').split('|').filter(Boolean)
+        );
+      } else {
+        global.sketchup.focusModelGroup(focusCard.getAttribute('data-focus-path'));
+      }
       return;
     }
 
@@ -418,7 +547,7 @@
     if (!focusActive) return;
 
     var target = event.target instanceof Element ? event.target : null;
-    if (target && target.closest('.focus-card[data-focus-path]')) return;
+    if (target && target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths]')) return;
 
     restoreFocusIfActive();
   }
@@ -461,15 +590,24 @@
   document.addEventListener('DOMContentLoaded', function () {
     cacheElements();
     global.SeoulSpaceDialogGuard.install();
+    applyInspectionType(activeInspectionType);
 
     elements.refreshSelection.addEventListener('click', function () {
-      global.sketchup.refreshSelection();
+      global.sketchup.refreshSelection(activeInspectionType);
     });
     elements.inspect.addEventListener('click', function () {
       elements.inspect.disabled = true;
       elements.inspect.textContent = '점검 중...';
       setOverallStatus('점검 중', 'ready');
-      global.sketchup.runModelingInspection();
+      global.sketchup.runModelingInspection(selectedRuleIds(), activeInspectionType);
+    });
+    elements.inspectionNavItems.forEach(function (button) {
+      button.addEventListener('click', function () {
+        switchInspectionType(button.getAttribute('data-inspection-type'));
+      });
+    });
+    elements.inspectionRuleInputs.forEach(function (input) {
+      input.addEventListener('change', updateInspectionOptions);
     });
     elements.close.addEventListener('click', function () {
       global.sketchup.closeDialog();

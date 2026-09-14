@@ -3,15 +3,16 @@
 
 require_relative 'material_transparency_cache'
 require_relative 'face_orientation_inspector'
+require_relative 'solid_overlap_inspector'
 
 module SeoulSpaceVerify
   class ModelingInspector
     MAX_DETAILS_PER_RULE = 200
 
     class InspectionSession
-      attr_reader :solid_count, :total_steps
+      attr_reader :solid_count, :overlap_pair_count, :total_steps
 
-      def initialize(inspector, root, contexts)
+      def initialize(inspector, root, contexts, overlap_pairs, enabled_rule_ids)
         @inspector = inspector
         @root = root
         @current_step = 0
@@ -24,27 +25,32 @@ module SeoulSpaceVerify
                            end
                          end
         @solid_count = solid_contexts.length
-        @steps = [
-          {
-            rule_id: :solid_leaf,
-            label: 'Leaf node Solid 검사',
-            publish: true,
-            action: -> { inspector.send(:inspect_solid_contexts, contexts) }
-          },
-          {
-            rule_id: :structure,
-            label: '모델링 계층 구조 검사',
-            publish: true,
-            action: -> { inspector.send(:inspect_structure_contexts, contexts) }
-          },
-          {
-            rule_id: :material,
-            label: 'Material 적용 상태 검사',
-            publish: true,
-            action: -> { inspector.send(:inspect_material_contexts, contexts) }
-          },
-          *reversed_steps
-        ]
+        overlap_steps = if overlap_pairs.empty?
+                          [empty_overlap_step]
+                        else
+                          overlap_pairs.each_with_index.map do |pair, index|
+                            overlap_step(pair, index, overlap_pairs.length)
+                          end
+        end
+        @overlap_pair_count = overlap_pairs.length
+        @steps = []
+        @steps << {
+          rule_id: :solid_leaf,
+          label: 'SolidGroup 확인',
+          publish: true,
+          action: lambda {
+            inspector.send(:inspect_solid_contexts, contexts)
+            inspector.send(:inspect_structure_contexts, contexts)
+          }
+        } if enabled_rule_ids.include?(:solid_leaf)
+        @steps << {
+          rule_id: :material,
+          label: '재질 검사',
+          publish: true,
+          action: -> { inspector.send(:inspect_material_contexts, contexts) }
+        } if enabled_rule_ids.include?(:material)
+        @steps.concat(reversed_steps) if enabled_rule_ids.include?(:reversed_face)
+        @steps.concat(overlap_steps) if enabled_rule_ids.include?(:solid_overlap)
         @total_steps = @steps.length
       end
 
@@ -78,7 +84,7 @@ module SeoulSpaceVerify
       def reversed_step(context, index, count)
         {
           rule_id: :reversed_face,
-          label: "Reversed Face #{index + 1} / #{count} Solid",
+          label: "뒤집힌 Face 검사 #{index + 1} / #{count} Solid",
           publish: index == count - 1,
           action: -> { @inspector.send(:inspect_reversed_context, context) }
         }
@@ -87,7 +93,25 @@ module SeoulSpaceVerify
       def empty_reversed_step
         {
           rule_id: :reversed_face,
-          label: 'Reversed Face 0 / 0 Solid',
+          label: '뒤집힌 Face 검사 0 / 0 Solid',
+          publish: true,
+          action: -> {}
+        }
+      end
+
+      def overlap_step(pair, index, count)
+        {
+          rule_id: :solid_overlap,
+          label: "Solid 겹침 검사 #{index + 1} / #{count} Pair",
+          publish: index == count - 1,
+          action: -> { @inspector.send(:inspect_overlap_pair, pair) }
+        }
+      end
+
+      def empty_overlap_step
+        {
+          rule_id: :solid_overlap,
+          label: 'Solid 겹침 검사 0 / 0 Pair',
           publish: true,
           action: -> {}
         }
@@ -109,20 +133,20 @@ module SeoulSpaceVerify
 
     RULE_DEFINITIONS = {
       solid_leaf: {
-        title: 'Leaf node Solid 여부',
-        description: '모든 말단 Group이 Solid Group인지 확인합니다.'
-      },
-      structure: {
-        title: '모델링 계층 구조',
-        description: '계층에는 Group만 허용하며 원시 형상은 말단 Group 내부에만 허용합니다.'
+        title: 'SolidGroup 확인',
+        description: '말단 Group의 Solid 여부와 Group 계층 구조를 함께 확인합니다.'
       },
       material: {
-        title: 'Material 적용 상태',
+        title: '재질 검사',
         description: 'FrontFace 누락과 Group, Edge, 불투명 FrontFace의 BackFace Material을 확인합니다.'
       },
       reversed_face: {
-        title: 'Reversed Face',
+        title: '뒤집힌 Face 검사',
         description: '말단 Solid Group에서 안쪽을 향하는 Face를 확인합니다.'
+      },
+      solid_overlap: {
+        title: 'Solid 겹침 검사',
+        description: '말단 Solid Group 사이에 체적이 겹치는 부분이 있는지 확인합니다.'
       }
     }.freeze
 
@@ -146,28 +170,40 @@ module SeoulSpaceVerify
       }
     }.freeze
 
-    def initialize(face_orientation_inspector = FaceOrientationInspector.new)
+    def initialize(
+      face_orientation_inspector = FaceOrientationInspector.new,
+      solid_overlap_inspector = SolidOverlapInspector.new
+    )
       @face_orientation_inspector = face_orientation_inspector
+      @solid_overlap_inspector = solid_overlap_inspector
     end
 
-    def inspect(root, ancestor_path = [])
-      session = begin_inspection(root, ancestor_path)
+    def inspect(root, ancestor_path = [], enabled_rule_ids = nil)
+      session = begin_inspection(root, ancestor_path, enabled_rule_ids)
       session.advance until session.complete?
       inspection_result(root)
     end
 
-    def begin_inspection(root, ancestor_path = [])
+    def begin_inspection(root, ancestor_path = [], enabled_rule_ids = nil)
+      @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
       contexts = []
+      @overlap_target_entities = parent_entities(root)
       collect_group_contexts(
         root,
         [entity_name(root)],
         Array(ancestor_path) + [root],
         nil,
+        entity_transformation(root),
         contexts
       )
-      InspectionSession.new(self, root, contexts)
+      overlap_pairs = if @active_rule_ids.include?(:solid_overlap)
+                        @solid_overlap_inspector.candidate_pairs(contexts)
+                      else
+                        []
+                      end
+      InspectionSession.new(self, root, contexts, overlap_pairs, @active_rule_ids)
     end
 
     private
@@ -200,7 +236,24 @@ module SeoulSpaceVerify
       rules
     end
 
-    def collect_group_contexts(group, path, instance_path, inherited_material, contexts)
+    def normalize_rule_ids(rule_ids)
+      return RULE_DEFINITIONS.keys if rule_ids.nil?
+
+      requested = Array(rule_ids).map(&:to_s)
+      selected = RULE_DEFINITIONS.keys.select { |key| requested.include?(key.to_s) }
+      raise ArgumentError, '점검할 항목을 하나 이상 선택하세요.' if selected.empty?
+
+      selected
+    end
+
+    def collect_group_contexts(
+      group,
+      path,
+      instance_path,
+      inherited_material,
+      transformation,
+      contexts
+    )
       effective_material = material?(group) ? group.material : inherited_material
       entities = group.entities.to_a
       child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
@@ -213,7 +266,8 @@ module SeoulSpaceVerify
         effective_material: effective_material,
         entities: entities,
         leaf: leaf,
-        solid: leaf && solid?(group)
+        solid: leaf && solid?(group),
+        transformation: transformation
       }
       child_groups.each do |child|
         collect_group_contexts(
@@ -221,6 +275,7 @@ module SeoulSpaceVerify
           path + [entity_name(child)],
           instance_path + [child],
           effective_material,
+          compose_transformation(transformation, entity_transformation(child)),
           contexts
         )
       end
@@ -240,6 +295,59 @@ module SeoulSpaceVerify
         context[:path],
         context[:instance_path]
       )
+    end
+
+    def inspect_overlap_pair(pair)
+      first, second = pair
+      result = @solid_overlap_inspector.inspect_pair(first, second, @overlap_target_entities)
+      if result[:ok] && result[:overlap]
+        add_overlap_issue(first, second, result)
+      elsif !result[:ok]
+        add_overlap_failure(first, second, result[:message])
+      end
+    end
+
+    def add_overlap_issue(first, second, result)
+      volume = result[:volume_mm3].to_f
+      add_pair_issue(
+        'solid_overlap',
+        first,
+        second,
+        format('두 Solid Group이 약 %.3f mm³ 겹칩니다.', volume)
+      )
+    end
+
+    def add_overlap_failure(first, second, message)
+      add_pair_issue(
+        'solid_overlap_check_failed',
+        first,
+        second,
+        "Solid 교차 검사를 완료하지 못했습니다: #{message}"
+      )
+    end
+
+    def add_pair_issue(code, first, second, message)
+      rule = @rules.fetch(:solid_overlap)
+      rule[:count] += 1
+      if rule[:items].length >= MAX_DETAILS_PER_RULE
+        rule[:truncated] = true
+        return
+      end
+
+      first_group = first[:group]
+      second_group = second[:group]
+      rule[:items] << {
+        code: code,
+        type: 'Group Pair',
+        entity_id: "#{entity_identifier(first_group)}, #{entity_identifier(second_group)}",
+        path: "#{first[:path].join(' / ')} ↔ #{second[:path].join(' / ')}",
+        message: message,
+        focus_pid_path: nil,
+        focus_pid_paths: [
+          persistent_id_path(first[:instance_path]),
+          persistent_id_path(second[:instance_path])
+        ]
+      }
     end
 
     def inspect_material_contexts(contexts)
@@ -265,7 +373,7 @@ module SeoulSpaceVerify
     end
 
     def current_issue_count
-      @rules.values.sum { |rule| rule[:count] }
+      @active_rule_ids.sum { |rule_id| @rules.fetch(rule_id)[:count] }
     end
 
     def rule_result(rule_id)
@@ -278,7 +386,7 @@ module SeoulSpaceVerify
         root: entity_summary(root),
         passed: @rules.values.all? { |rule| rule[:count].zero? },
         issue_count: current_issue_count,
-        rules: RULE_DEFINITIONS.keys.map { |key| @rules.fetch(key) }
+        rules: @active_rule_ids.map { |key| @rules.fetch(key) }
       }
     end
 
@@ -362,7 +470,7 @@ module SeoulSpaceVerify
 
       code, message = structure_issue(type, leaf)
       add_issue(
-        :structure,
+        :solid_leaf,
         code,
         entity,
         owner_path,
@@ -482,6 +590,30 @@ module SeoulSpaceVerify
       group.respond_to?(:manifold?) && group.manifold?
     rescue StandardError
       false
+    end
+
+    def parent_entities(entity)
+      return nil unless entity.respond_to?(:parent)
+
+      parent = entity.parent
+      parent.respond_to?(:entities) ? parent.entities : nil
+    rescue StandardError
+      nil
+    end
+
+    def entity_transformation(entity)
+      entity.transformation if entity.respond_to?(:transformation)
+    rescue StandardError
+      nil
+    end
+
+    def compose_transformation(parent, child)
+      return child unless parent
+      return parent unless child
+
+      parent * child
+    rescue StandardError
+      child || parent
     end
   end
 end

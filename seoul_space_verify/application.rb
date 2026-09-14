@@ -7,6 +7,11 @@ require_relative 'model_focus_service'
 
 module SeoulSpaceVerify
   class Application
+    INSPECTION_TYPES = {
+      'modeling' => 'Modeling',
+      'rm' => 'RM'
+    }.freeze
+
     def initialize(
       inspector = ModelingInspector.new,
       material_service = ModelingMaterialService.new,
@@ -17,25 +22,32 @@ module SeoulSpaceVerify
       @focus_service = focus_service
       @inspected_root = nil
       @inspection_session = nil
+      @inspection_type = 'modeling'
     end
 
-    def refresh_selection
+    def refresh_selection(inspection_type = nil)
       cancel_modeling_inspection
+      focus_service.restore
+      @inspection_type = normalize_inspection_type(inspection_type)
       @inspected_root = nil
-      selection_payload
+      @inspection_rule_ids = nil
+      selection_payload(@inspection_type)
     end
 
-    def selection_payload
+    def selection_payload(inspection_type = nil)
+      type = normalize_inspection_type(inspection_type)
+      label = inspection_label(type)
       selection = active_selection
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless selection
-      return selection_error('SketchUp에서 Modeling Group 하나를 선택하세요.') if selection.empty?
-      return selection_error('Modeling Group 하나만 선택해야 합니다.') unless selection.length == 1
+      return selection_error("SketchUp에서 #{label} Group 하나를 선택하세요.") if selection.empty?
+      return selection_error("#{label} Group 하나만 선택해야 합니다.") unless selection.length == 1
 
       root = selection.first
       return selection_error('선택한 객체가 Group이 아닙니다.') unless group?(root)
 
       {
         ok: true,
+        inspection_type: type,
         selection: {
           name: entity_name(root),
           entity_id: entity_identifier(root)
@@ -45,47 +57,65 @@ module SeoulSpaceVerify
       selection_error("선택 항목을 확인할 수 없습니다: #{e.message}")
     end
 
-    def inspect_selected_group
-      selection_state = selection_payload
+    def inspect_selected_group(inspection_type = nil)
+      @inspection_type = normalize_inspection_type(inspection_type)
+      selection_state = selection_payload(@inspection_type)
       return selection_state unless selection_state[:ok]
 
       root = active_selection.first
       result = @inspector.inspect(root, active_instance_path)
       @inspected_root = root
+      @inspection_rule_ids = nil
       result
     rescue StandardError => e
       {
         ok: false,
-        message: "Modeling 점검 중 오류가 발생했습니다: #{e.message}"
+        message: "#{inspection_label} 점검 중 오류가 발생했습니다: #{e.message}"
       }
     end
 
-    def start_selected_group_inspection
+    def start_selected_group_inspection(rule_ids = nil, inspection_type = nil)
+      @inspection_type = normalize_inspection_type(inspection_type)
       @inspected_root = nil
-      selection_state = selection_payload
+      selection_state = selection_payload(@inspection_type)
       return selection_state unless selection_state[:ok]
 
+      selected_rule_ids = if rule_ids.nil?
+                            ModelingInspector::RULE_DEFINITIONS.keys.map(&:to_s)
+                          else
+                            Array(rule_ids).map(&:to_s).reject(&:empty?)
+                          end
+      return selection_error('점검할 항목을 하나 이상 선택하세요.') if selected_rule_ids.empty?
+
       root = active_selection.first
-      @inspection_session = @inspector.begin_inspection(root, active_instance_path)
+      @inspection_session = @inspector.begin_inspection(
+        root,
+        active_instance_path,
+        selected_rule_ids
+      )
       @inspected_root = root
+      @inspection_rule_ids = selected_rule_ids
       {
         ok: true,
         root: selection_state[:selection],
         total: @inspection_session.total_steps,
-        solid_count: @inspection_session.solid_count
+        solid_count: @inspection_session.solid_count,
+        overlap_pair_count: @inspection_session.overlap_pair_count,
+        selected_rule_ids: selected_rule_ids,
+        inspection_type: @inspection_type
       }
     rescue StandardError => e
       @inspection_session = nil
       @inspected_root = nil
       {
         ok: false,
-        message: "Modeling 점검을 준비하는 중 오류가 발생했습니다: #{e.message}"
+        message: "#{inspection_label} 점검을 준비하는 중 오류가 발생했습니다: #{e.message}"
       }
     end
 
     def advance_modeling_inspection
       session = @inspection_session
-      return selection_error('진행 중인 Modeling 점검이 없습니다.') unless session
+      return selection_error("진행 중인 #{inspection_label} 점검이 없습니다.") unless session
 
       payload = session.advance
       @inspection_session = nil if payload[:completed]
@@ -95,7 +125,7 @@ module SeoulSpaceVerify
       {
         ok: false,
         completed: true,
-        message: "Modeling 점검 중 오류가 발생했습니다: #{e.message}"
+        message: "#{inspection_label} 점검 중 오류가 발생했습니다: #{e.message}"
       }
     end
 
@@ -104,7 +134,7 @@ module SeoulSpaceVerify
     end
 
     def remove_edge_materials
-      perform_material_operation('Remove Modeling Edge Materials') do |root|
+      perform_material_operation("Remove #{inspection_label} Edge Materials") do |root|
         removed_count = material_service.remove_edge_materials(root)
         {
           removed_count: removed_count,
@@ -159,6 +189,13 @@ module SeoulSpaceVerify
       focus_service.focus(model, persistent_id_path)
     end
 
+    def focus_model_groups(persistent_id_paths)
+      model = Sketchup.active_model
+      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      focus_service.focus_pair(model, persistent_id_paths)
+    end
+
     def restore_model_focus
       focus_service.restore
     end
@@ -169,7 +206,7 @@ module SeoulSpaceVerify
       return selection_error('점검이 완료된 후 Material을 수정하세요.') if @inspection_session
 
       root = @inspected_root
-      return selection_error('먼저 Modeling Group 점검을 실행하세요.') unless valid_entity?(root)
+      return selection_error("먼저 #{inspection_label} Group 점검을 실행하세요.") unless valid_entity?(root)
 
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
@@ -182,9 +219,19 @@ module SeoulSpaceVerify
       model.commit_operation
       operation_started = false
 
+      inspection = if @inspection_rule_ids
+                     @inspector.inspect(
+                       root,
+                       inspected_ancestor_path,
+                       @inspection_rule_ids
+                     )
+                   else
+                     @inspector.inspect(root, inspected_ancestor_path)
+                   end
+
       {
         ok: true,
-        inspection: @inspector.inspect(root, inspected_ancestor_path)
+        inspection: inspection
       }.merge(details)
     rescue StandardError => e
       model.abort_operation if operation_started && model&.respond_to?(:abort_operation)
@@ -215,6 +262,16 @@ module SeoulSpaceVerify
 
     def inspected_ancestor_path
       @inspected_ancestor_path || []
+    end
+
+    def normalize_inspection_type(inspection_type)
+      candidate = inspection_type.to_s
+      candidate = @inspection_type.to_s if candidate.empty?
+      INSPECTION_TYPES.key?(candidate) ? candidate : 'modeling'
+    end
+
+    def inspection_label(inspection_type = @inspection_type)
+      INSPECTION_TYPES.fetch(normalize_inspection_type(inspection_type))
     end
 
     def active_selection

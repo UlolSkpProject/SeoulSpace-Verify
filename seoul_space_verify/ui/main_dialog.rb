@@ -54,8 +54,12 @@ module SeoulSpaceVerify
         )
         dlg.set_file(File.join(__dir__, 'main', 'index.html'))
         dlg.add_action_callback('domReady') { push_selection }
-        dlg.add_action_callback('refreshSelection') { push_selection }
-        dlg.add_action_callback('runModelingInspection') { push_inspection }
+        dlg.add_action_callback('refreshSelection') do |_context, inspection_type|
+          push_selection(inspection_type)
+        end
+        dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type|
+          push_inspection(rule_ids, inspection_type)
+        end
         dlg.add_action_callback('removeEdgeMaterials') { remove_edge_materials }
         dlg.add_action_callback('removeBackFaceMaterial') do |_context, entity_id|
           material_action(@application.remove_back_face_material(entity_id))
@@ -72,6 +76,9 @@ module SeoulSpaceVerify
         dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path|
           focus_model_group(persistent_id_path)
         end
+        dlg.add_action_callback('focusModelGroups') do |_context, persistent_id_paths|
+          focus_model_groups(persistent_id_paths)
+        end
         dlg.add_action_callback('restoreModelFocus') { restore_model_focus }
         dlg.add_action_callback('closeDialog') { close }
         dlg.set_on_closed do
@@ -82,14 +89,14 @@ module SeoulSpaceVerify
         dlg
       end
 
-      def push_selection
+      def push_selection(inspection_type = 'modeling')
         cancel_inspection
-        execute('renderSelection', @application.refresh_selection)
+        execute('renderSelection', @application.refresh_selection(inspection_type))
       end
 
-      def push_inspection
+      def push_inspection(rule_ids, inspection_type = 'modeling')
         cancel_inspection
-        payload = @application.start_selected_group_inspection
+        payload = @application.start_selected_group_inspection(rule_ids, inspection_type)
         unless payload[:ok]
           execute('renderInspection', payload)
           return
@@ -135,6 +142,13 @@ module SeoulSpaceVerify
         execute(
           'renderFocusResult',
           @application.focus_model_group(persistent_id_path)
+        )
+      end
+
+      def focus_model_groups(persistent_id_paths)
+        execute(
+          'renderFocusResult',
+          @application.focus_model_groups(persistent_id_paths)
         )
       end
 
