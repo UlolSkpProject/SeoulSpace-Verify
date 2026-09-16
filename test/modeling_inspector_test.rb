@@ -102,6 +102,11 @@ class ModelingInspectorTest < Minitest::Test
     raw_issue = rules.fetch('solid_leaf')[:items].find { |item| item[:code] == 'raw_geometry' }
     assert_equal root.persistent_id.to_s, raw_issue[:focus_pid_path]
 
+    non_solid_issue = rules.fetch('solid_leaf')[:items].find do |item|
+      item[:code] == 'non_solid_leaf'
+    end
+    assert_equal [root, leaf].map(&:persistent_id).join('.'), non_solid_issue[:focus_pid_path]
+
     structure_items = rules.fetch('solid_leaf')[:items].select do |item|
       %w[component annotation raw_geometry].include?(item[:code])
     end

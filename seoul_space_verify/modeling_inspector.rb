@@ -311,7 +311,11 @@ module SeoulSpaceVerify
       contexts.each do |context|
         next unless context[:leaf] && !context[:solid]
 
-        inspect_leaf_solidity(context[:group], context[:path])
+        inspect_leaf_solidity(
+          context[:group],
+          context[:path],
+          context[:instance_path]
+        )
       end
     end
 
@@ -436,13 +440,14 @@ module SeoulSpaceVerify
       }
     end
 
-    def inspect_leaf_solidity(group, path)
+    def inspect_leaf_solidity(group, path, instance_path)
       add_issue(
         :solid_leaf,
         'non_solid_leaf',
         group,
         path,
-        '말단 Group이 Solid Group이 아닙니다.'
+        '말단 Group이 Solid Group이 아닙니다.',
+        focus_path: instance_path
       )
     end
 

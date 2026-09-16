@@ -148,10 +148,12 @@ class ModelFocusServiceTest < Minitest::Test
     hidden_sibling = TreeEntity.new([], hidden: true)
     branch_a = TreeEntity.new([target_a, hidden_sibling])
     target_b = TreeEntity.new
-    wall_sibling = TreeEntity.new
+    wall_sibling_child = TreeEntity.new
+    wall_sibling = TreeEntity.new([wall_sibling_child])
     wall = TreeEntity.new([target_b, wall_sibling])
     branch_b = TreeEntity.new([wall])
-    root_sibling = TreeEntity.new
+    root_sibling_child = TreeEntity.new([], hidden: true)
+    root_sibling = TreeEntity.new([root_sibling_child])
     root = TreeEntity.new([branch_a, branch_b, root_sibling], layer: FakeLayer.new(false))
     outside = TreeEntity.new
     original_path = [:existing_context]
@@ -179,8 +181,10 @@ class ModelFocusServiceTest < Minitest::Test
     refute target_b.hidden?
     assert outside.hidden?
     assert root_sibling.hidden?
+    assert root_sibling_child.hidden?
     assert hidden_sibling.hidden?
     assert wall_sibling.hidden?
+    refute wall_sibling_child.hidden?
     assert_equal false, model.rendering_options['DrawHiddenGeometry']
     assert_equal false, model.rendering_options['DrawHiddenObjects']
     assert_equal [target_a, target_b], model.active_view.zoomed
@@ -194,8 +198,10 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal [selected], model.selection
     refute outside.hidden?
     refute root_sibling.hidden?
+    assert root_sibling_child.hidden?
     assert hidden_sibling.hidden?
     refute wall_sibling.hidden?
+    refute wall_sibling_child.hidden?
     refute root.layer.visible?
     assert_equal true, model.rendering_options['DrawHiddenGeometry']
     assert_equal true, model.rendering_options['DrawHiddenObjects']

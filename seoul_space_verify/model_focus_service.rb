@@ -114,7 +114,9 @@ module SeoulSpaceVerify
     def hide_except(entities, kept_entities)
       kept = Array(kept_entities)
       Array(entities&.to_a).each do |entity|
-        set_hidden(entity, !kept.include?(entity))
+        next if kept.include?(entity)
+
+        set_hidden(entity, true)
       end
     end
 

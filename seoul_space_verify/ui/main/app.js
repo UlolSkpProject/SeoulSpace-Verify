@@ -370,6 +370,7 @@
 
   function isFocusableIssue(issue) {
     return [
+      'non_solid_leaf',
       'raw_geometry',
       'component',
       'annotation',
