@@ -36,7 +36,7 @@ class ApplicationTest < Minitest::Test
 
   FakeEntity = Struct.new(:typename, :name, :persistent_id, keyword_init: true)
   FakeInspector = Struct.new(:result) do
-    def inspect(_root, _ancestor_path = [])
+    def inspect(_root, _ancestor_path = [], _rule_ids = nil, _inspection_type = 'modeling')
       result
     end
   end
@@ -45,8 +45,9 @@ class ApplicationTest < Minitest::Test
       events.shift
     end
   end
-  FakeIncrementalInspector = Struct.new(:session) do
-    def begin_inspection(_root, _ancestor_path = [], _rule_ids = nil)
+  FakeIncrementalInspector = Struct.new(:session, :inspection_type) do
+    def begin_inspection(_root, _ancestor_path = [], _rule_ids = nil, type = 'modeling')
+      self.inspection_type = type
       session
     end
   end
@@ -62,6 +63,37 @@ class ApplicationTest < Minitest::Test
     def focus_pair(_model, paths)
       @focused_paths = paths
       { ok: true }
+    end
+
+    def restore
+      { ok: true, restored: true }
+    end
+  end
+
+  class FakePairInspector
+    attr_reader :requested_ids
+
+    def overlap_geometry(ids)
+      @requested_ids = ids
+      { triangles: [:triangle], lines: [:line] }
+    end
+  end
+
+  class FakeOverlayService
+    attr_reader :shown, :clear_count
+
+    def initialize
+      @clear_count = 0
+    end
+
+    def show(model, geometry)
+      @shown = [model, geometry]
+      { ok: true, overlay: true }
+    end
+
+    def clear
+      @clear_count += 1
+      { ok: true, cleared: true }
     end
   end
 
@@ -148,7 +180,8 @@ class ApplicationTest < Minitest::Test
       3,
       2
     )
-    application = SeoulSpaceVerify::Application.new(FakeIncrementalInspector.new(session))
+    inspector = FakeIncrementalInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
     Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
 
     start = application.start_selected_group_inspection
@@ -165,14 +198,15 @@ class ApplicationTest < Minitest::Test
     refute application.advance_modeling_inspection[:ok]
   end
 
-  def test_rm_inspection_reuses_the_incremental_modeling_rules
+  def test_rm_inspection_type_is_passed_to_the_shared_inspector
     session = FakeInspectionSession.new(
       [{ ok: true, completed: true, current: 1, total: 1, inspection: {} }],
       2,
       1,
       1
     )
-    application = SeoulSpaceVerify::Application.new(FakeIncrementalInspector.new(session))
+    inspector = FakeIncrementalInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
     Sketchup.active_model = FakeModel.new([entity('Group', 'RM')])
 
     payload = application.start_selected_group_inspection(['material'], 'rm')
@@ -180,6 +214,7 @@ class ApplicationTest < Minitest::Test
     assert payload[:ok]
     assert_equal 'rm', payload[:inspection_type]
     assert_equal ['material'], payload[:selected_rule_ids]
+    assert_equal 'rm', inspector.inspection_type
   end
 
   def test_incremental_inspection_requires_at_least_one_selected_rule
@@ -205,6 +240,31 @@ class ApplicationTest < Minitest::Test
 
     assert result[:ok]
     assert_equal ['10.20', '10.30'], focus_service.focused_paths
+  end
+
+  def test_focus_model_groups_displays_cached_overlap_geometry
+    inspector = FakePairInspector.new
+    focus_service = FakeFocusService.new
+    overlay_service = FakeOverlayService.new
+    application = SeoulSpaceVerify::Application.new(
+      inspector,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      overlay_service
+    )
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+
+    result = application.focus_model_groups(['10.20', '10.30'])
+
+    assert result[:ok]
+    assert result[:overlay]
+    assert_equal %w[20 30], inspector.requested_ids
+    assert_equal [model, { triangles: [:triangle], lines: [:line] }], overlay_service.shown
+    assert_equal 1, overlay_service.clear_count
+
+    application.restore_model_focus
+    assert_equal 2, overlay_service.clear_count
   end
 
   private

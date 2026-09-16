@@ -12,6 +12,7 @@ module SeoulSpaceVerify
   require_relative 'modeling_inspector'
   require_relative 'modeling_material_service'
   require_relative 'model_focus_service'
+  require_relative 'overlap_overlay'
   require_relative 'application'
   require_relative 'ui/main_dialog'
 

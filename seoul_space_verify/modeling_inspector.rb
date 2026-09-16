@@ -170,6 +170,15 @@ module SeoulSpaceVerify
       }
     }.freeze
 
+    RM_MATERIAL_CHECK_DEFINITIONS = MATERIAL_CHECK_DEFINITIONS.reject do |key, _definition|
+      key == :back_face_material
+    end.merge(
+      missing_back_face_material: {
+        title: 'BackFace Material 누락',
+        description: 'BackFace에 Material이 지정되지 않은 Face를 확인합니다.'
+      }
+    ).freeze
+
     def initialize(
       face_orientation_inspector = FaceOrientationInspector.new,
       solid_overlap_inspector = SolidOverlapInspector.new
@@ -178,16 +187,24 @@ module SeoulSpaceVerify
       @solid_overlap_inspector = solid_overlap_inspector
     end
 
-    def inspect(root, ancestor_path = [], enabled_rule_ids = nil)
-      session = begin_inspection(root, ancestor_path, enabled_rule_ids)
+    def inspect(root, ancestor_path = [], enabled_rule_ids = nil, inspection_type = 'modeling')
+      session = begin_inspection(root, ancestor_path, enabled_rule_ids, inspection_type)
       session.advance until session.complete?
       inspection_result(root)
     end
 
-    def begin_inspection(root, ancestor_path = [], enabled_rule_ids = nil)
+    def begin_inspection(
+      root,
+      ancestor_path = [],
+      enabled_rule_ids = nil,
+      inspection_type = 'modeling'
+    )
+      @inspection_type = inspection_type.to_s == 'rm' ? 'rm' : 'modeling'
       @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
+      @overlap_geometry_cache = {}
+      @overlap_parent_transformation = path_transformation(ancestor_path)
       contexts = []
       @overlap_target_entities = parent_entities(root)
       collect_group_contexts(
@@ -206,6 +223,10 @@ module SeoulSpaceVerify
       InspectionSession.new(self, root, contexts, overlap_pairs, @active_rule_ids)
     end
 
+    def overlap_geometry(entity_ids)
+      (@overlap_geometry_cache || {})[overlap_cache_key(entity_ids)]
+    end
+
     private
 
     def build_rules
@@ -221,7 +242,12 @@ module SeoulSpaceVerify
         }
       end
 
-      rules[:material][:checks] = MATERIAL_CHECK_DEFINITIONS.map do |key, definition|
+      if rm_inspection?
+        rules[:material][:description] =
+          'FrontFace와 BackFace 누락 및 Group, Edge Material을 확인합니다.'
+      end
+
+      rules[:material][:checks] = material_check_definitions.map do |key, definition|
         {
           id: key.to_s,
           title: definition[:title],
@@ -299,9 +325,15 @@ module SeoulSpaceVerify
 
     def inspect_overlap_pair(pair)
       first, second = pair
-      result = @solid_overlap_inspector.inspect_pair(first, second, @overlap_target_entities)
+      result = @solid_overlap_inspector.inspect_pair(
+        first,
+        second,
+        @overlap_target_entities,
+        @overlap_parent_transformation
+      )
       if result[:ok] && result[:overlap]
-        add_overlap_issue(first, second, result)
+        displayed = add_overlap_issue(first, second, result)
+        cache_overlap_geometry(first, second, result[:overlay_geometry]) if displayed
       elsif !result[:ok]
         add_overlap_failure(first, second, result[:message])
       end
@@ -331,7 +363,7 @@ module SeoulSpaceVerify
       rule[:count] += 1
       if rule[:items].length >= MAX_DETAILS_PER_RULE
         rule[:truncated] = true
-        return
+        return false
       end
 
       first_group = first[:group]
@@ -348,6 +380,20 @@ module SeoulSpaceVerify
           persistent_id_path(second[:instance_path])
         ]
       }
+      true
+    end
+
+    def cache_overlap_geometry(first, second, geometry)
+      return unless geometry
+
+      ids = [first[:group], second[:group]].map { |group| entity_identifier(group) }
+      @overlap_geometry_cache[overlap_cache_key(ids)] = geometry
+    end
+
+    def overlap_cache_key(entity_ids)
+      Array(entity_ids).map { |id| Integer(id) }.sort.join(':')
+    rescue ArgumentError, TypeError
+      Array(entity_ids).map(&:to_s).sort.join(':')
     end
 
     def inspect_material_contexts(contexts)
@@ -440,7 +486,16 @@ module SeoulSpaceVerify
           )
         end
 
-        if unnecessary_back_material?(entity, inherited_material)
+        if rm_inspection? && !back_material?(entity)
+          add_issue(
+            :material,
+            'missing_back_face_material',
+            entity,
+            owner_path,
+            'BackFace에 Material이 지정되어 있지 않습니다.',
+            focus_path: instance_path
+          )
+        elsif !rm_inspection? && unnecessary_back_material?(entity, inherited_material)
           add_issue(
             :material,
             'back_face_material',
@@ -475,7 +530,7 @@ module SeoulSpaceVerify
         entity,
         owner_path,
         message,
-        focus_path: code == 'raw_geometry' ? instance_path : nil
+        focus_path: instance_path
       )
     end
 
@@ -586,6 +641,14 @@ module SeoulSpaceVerify
       back_material?(face) && !@material_transparency.transparent?(effective_material)
     end
 
+    def material_check_definitions
+      rm_inspection? ? RM_MATERIAL_CHECK_DEFINITIONS : MATERIAL_CHECK_DEFINITIONS
+    end
+
+    def rm_inspection?
+      @inspection_type == 'rm'
+    end
+
     def solid?(group)
       group.respond_to?(:manifold?) && group.manifold?
     rescue StandardError
@@ -614,6 +677,12 @@ module SeoulSpaceVerify
       parent * child
     rescue StandardError
       child || parent
+    end
+
+    def path_transformation(instance_path)
+      Array(instance_path).reduce(nil) do |transformation, entity|
+        compose_transformation(transformation, entity_transformation(entity))
+      end
     end
   end
 end

@@ -352,7 +352,7 @@
 
     if (focusable && pairPaths.length > 1) {
       focusAttribute = ' data-focus-paths="' + escapeHtml(pairPaths.join('|')) + '"';
-      focusTitle = '클릭하여 두 Solid만 표시 · 드래그하여 오류 로그 복사';
+      focusTitle = '클릭하여 두 Solid와 겹침 영역 표시 · 드래그하여 오류 로그 복사';
     } else if (focusable) {
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
       focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
@@ -371,7 +371,12 @@
   function isFocusableIssue(issue) {
     return [
       'raw_geometry',
+      'component',
+      'annotation',
+      'invalid_leaf_entity',
+      'invalid_hierarchy_entity',
       'unpainted_front_face',
+      'missing_back_face_material',
       'back_face_material',
       'reversed_face',
       'solid_overlap'
@@ -412,6 +417,7 @@
       solid_overlap: 'SOLID OVERLAP',
       solid_overlap_check_failed: 'OVERLAP ERROR',
       unpainted_front_face: 'FRONT 미지정',
+      missing_back_face_material: 'BACK 미지정',
       group_material: 'GROUP 재질',
       edge_material: 'EDGE 재질',
       back_face_material: 'BACK 재질',
@@ -526,6 +532,11 @@
       : null;
 
     if (focusCard && !cardAction) {
+      if (focusCard.classList.contains('focused')) {
+        restoreFocusIfActive();
+        return;
+      }
+
       clearFocusVisual();
       focusCard.classList.add('focused');
       focusActive = true;

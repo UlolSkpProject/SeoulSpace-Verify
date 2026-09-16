@@ -4,6 +4,7 @@
 require_relative 'modeling_inspector'
 require_relative 'modeling_material_service'
 require_relative 'model_focus_service'
+require_relative 'overlap_overlay'
 
 module SeoulSpaceVerify
   class Application
@@ -15,11 +16,13 @@ module SeoulSpaceVerify
     def initialize(
       inspector = ModelingInspector.new,
       material_service = ModelingMaterialService.new,
-      focus_service = ModelFocusService.new
+      focus_service = ModelFocusService.new,
+      overlay_service = OverlapOverlayService.new
     )
       @inspector = inspector
       @material_service = material_service
       @focus_service = focus_service
+      @overlay_service = overlay_service
       @inspected_root = nil
       @inspection_session = nil
       @inspection_type = 'modeling'
@@ -27,6 +30,7 @@ module SeoulSpaceVerify
 
     def refresh_selection(inspection_type = nil)
       cancel_modeling_inspection
+      overlay_service.clear
       focus_service.restore
       @inspection_type = normalize_inspection_type(inspection_type)
       @inspected_root = nil
@@ -63,7 +67,7 @@ module SeoulSpaceVerify
       return selection_state unless selection_state[:ok]
 
       root = active_selection.first
-      result = @inspector.inspect(root, active_instance_path)
+      result = @inspector.inspect(root, active_instance_path, nil, @inspection_type)
       @inspected_root = root
       @inspection_rule_ids = nil
       result
@@ -91,7 +95,8 @@ module SeoulSpaceVerify
       @inspection_session = @inspector.begin_inspection(
         root,
         active_instance_path,
-        selected_rule_ids
+        selected_rule_ids,
+        @inspection_type
       )
       @inspected_root = root
       @inspection_rule_ids = selected_rule_ids
@@ -186,6 +191,7 @@ module SeoulSpaceVerify
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
+      overlay_service.clear
       focus_service.focus(model, persistent_id_path)
     end
 
@@ -193,10 +199,22 @@ module SeoulSpaceVerify
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
-      focus_service.focus_pair(model, persistent_id_paths)
+      overlay_service.clear
+      focus_result = focus_service.focus_pair(model, persistent_id_paths)
+      return focus_result unless focus_result[:ok]
+
+      entity_ids = Array(persistent_id_paths).map { |path| path.to_s.split('.').last }
+      geometry = @inspector.overlap_geometry(entity_ids) if @inspector.respond_to?(:overlap_geometry)
+      return focus_result.merge(overlay: false) unless geometry
+
+      overlay_result = overlay_service.show(model, geometry)
+      return focus_result.merge(overlay: true) if overlay_result[:ok]
+
+      focus_result.merge(overlay: false, overlay_warning: overlay_result[:message])
     end
 
     def restore_model_focus
+      overlay_service.clear
       focus_service.restore
     end
 
@@ -211,6 +229,7 @@ module SeoulSpaceVerify
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
+      overlay_service.clear
       focus_service.restore
       operation_started = false
       model.start_operation(operation_name, true)
@@ -223,10 +242,11 @@ module SeoulSpaceVerify
                      @inspector.inspect(
                        root,
                        inspected_ancestor_path,
-                       @inspection_rule_ids
+                       @inspection_rule_ids,
+                       @inspection_type
                      )
                    else
-                     @inspector.inspect(root, inspected_ancestor_path)
+                     @inspector.inspect(root, inspected_ancestor_path, nil, @inspection_type)
                    end
 
       {
@@ -253,6 +273,10 @@ module SeoulSpaceVerify
 
     def focus_service
       @focus_service ||= ModelFocusService.new
+    end
+
+    def overlay_service
+      @overlay_service ||= OverlapOverlayService.new
     end
 
     def active_instance_path

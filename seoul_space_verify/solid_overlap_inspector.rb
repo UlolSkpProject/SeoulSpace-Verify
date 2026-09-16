@@ -38,7 +38,7 @@ module SeoulSpaceVerify
       []
     end
 
-    def inspect_pair(first, second, target_entities)
+    def inspect_pair(first, second, target_entities, overlay_parent_transformation = nil)
       model = @model_provider.call
       return failure('SketchUp 모델을 찾을 수 없습니다.') unless model
       return failure('임시 Solid를 생성할 Entities를 찾을 수 없습니다.') unless target_entities
@@ -59,11 +59,15 @@ module SeoulSpaceVerify
       result = first_copy.intersect(second_copy)
       temporary_entities << result if result
       volume = solid_volume(result)
+      geometry = if volume > VOLUME_TOLERANCE_IN3
+                   overlay_geometry(result, overlay_parent_transformation)
+                 end
       {
         ok: true,
         overlap: volume > VOLUME_TOLERANCE_IN3,
         volume_in3: volume,
-        volume_mm3: volume * (25.4**3)
+        volume_mm3: volume * (25.4**3),
+        overlay_geometry: geometry
       }
     rescue StandardError => e
       failure("#{e.class}: #{e.message}")
@@ -143,6 +147,75 @@ module SeoulSpaceVerify
       false
     rescue StandardError
       false
+    end
+
+    def overlay_geometry(entity, parent_transformation = nil)
+      definition = entity.definition if entity.respond_to?(:definition)
+      entities = definition.entities if definition&.respond_to?(:entities)
+      return nil unless entities
+
+      transformation = entity.transformation if entity.respond_to?(:transformation)
+      transformation = compose_transformation(parent_transformation, transformation)
+      triangles = []
+      lines = []
+
+      entities.each do |child|
+        case child.typename.to_s
+        when 'Face'
+          append_face_triangles(triangles, child, transformation)
+        when 'Edge'
+          append_edge_line(lines, child, transformation)
+        end
+      end
+
+      points = triangles + lines
+      return nil if triangles.empty? || points.empty?
+
+      {
+        triangles: triangles,
+        lines: lines,
+        bounds: point_bounds(points)
+      }
+    rescue StandardError
+      nil
+    end
+
+    def append_face_triangles(target, face, transformation)
+      mesh = face.mesh(0)
+      1.upto(mesh.count_polygons) do |index|
+        polygon = Array(mesh.polygon_points_at(index)).map do |point|
+          transform_point(point, transformation)
+        end
+        next if polygon.length < 3
+
+        1.upto(polygon.length - 2) do |offset|
+          target.concat([polygon[0], polygon[offset], polygon[offset + 1]])
+        end
+      end
+    end
+
+    def append_edge_line(target, edge, transformation)
+      return unless edge.respond_to?(:start) && edge.respond_to?(:end)
+
+      target << transform_point(edge.start.position, transformation)
+      target << transform_point(edge.end.position, transformation)
+    end
+
+    def point_bounds(points)
+      coordinates = points.map { |point| [point.x.to_f, point.y.to_f, point.z.to_f] }
+      {
+        min: 3.times.map { |axis| coordinates.map { |row| row[axis] }.min },
+        max: 3.times.map { |axis| coordinates.map { |row| row[axis] }.max }
+      }
+    end
+
+    def compose_transformation(parent, child)
+      return child unless parent
+      return parent unless child
+
+      parent * child
+    rescue StandardError
+      child || parent
     end
 
     def erase_temporary_entities(entities)

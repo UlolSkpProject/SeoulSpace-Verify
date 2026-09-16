@@ -10,6 +10,25 @@ class SolidOverlapInspectorTest < Minitest::Test
     end
   end
 
+  class Translation
+    def initialize(x, y, z)
+      @offset = [x, y, z]
+    end
+
+    def call(point)
+      Point.new(
+        point.x + @offset[0],
+        point.y + @offset[1],
+        point.z + @offset[2]
+      )
+    end
+
+    def *(other)
+      origin = other.call(Point.new(0, 0, 0))
+      call(origin).then { |point| Translation.new(point.x, point.y, point.z) }
+    end
+  end
+
   class Bounds
     def initialize(minimum, maximum)
       @minimum = minimum
@@ -28,12 +47,40 @@ class SolidOverlapInspectorTest < Minitest::Test
   Definition = Struct.new(:bounds)
   Group = Struct.new(:definition)
 
-  class BooleanResult
-    attr_reader :volume
+  Vertex = Struct.new(:position)
+  Edge = Struct.new(:start, :end) do
+    def typename
+      'Edge'
+    end
+  end
+  Face = Struct.new(:polygon_mesh) do
+    def typename
+      'Face'
+    end
 
-    def initialize(volume, manifold: true)
+    def mesh(_flags)
+      polygon_mesh
+    end
+  end
+  PolygonMesh = Struct.new(:polygons) do
+    def count_polygons
+      polygons.length
+    end
+
+    def polygon_points_at(index)
+      polygons.fetch(index - 1)
+    end
+  end
+  GeometryDefinition = Struct.new(:entities)
+
+  class BooleanResult
+    attr_reader :volume, :definition, :transformation
+
+    def initialize(volume, manifold: true, definition: nil, transformation: nil)
       @volume = volume
       @manifold = manifold
+      @definition = definition
+      @transformation = transformation
     end
 
     def manifold?
@@ -148,6 +195,65 @@ class SolidOverlapInspectorTest < Minitest::Test
 
     assert result[:ok]
     refute result[:overlap]
+  end
+
+  def test_overlap_mesh_is_copied_before_temporary_result_is_aborted
+    points = [
+      Point.new(1, 2, 3),
+      Point.new(4, 2, 3),
+      Point.new(1, 6, 3)
+    ]
+    face = Face.new(PolygonMesh.new([points]))
+    edges = [
+      Edge.new(Vertex.new(points[0]), Vertex.new(points[1])),
+      Edge.new(Vertex.new(points[1]), Vertex.new(points[2])),
+      Edge.new(Vertex.new(points[2]), Vertex.new(points[0]))
+    ]
+    boolean_result = BooleanResult.new(
+      1.0,
+      definition: GeometryDefinition.new([face] + edges)
+    )
+    model = Model.new
+    inspector = SeoulSpaceVerify::SolidOverlapInspector.new(-> { model })
+    target = TargetEntities.new(boolean_result)
+    first = { group: Group.new(:definition_a), transformation: :first }
+    second = { group: Group.new(:definition_b), transformation: :second }
+
+    geometry = inspector.inspect_pair(first, second, target)[:overlay_geometry]
+
+    assert_equal 3, geometry[:triangles].length
+    assert_equal 6, geometry[:lines].length
+    assert_equal [1.0, 2.0, 3.0], geometry[:bounds][:min]
+    assert_equal [4.0, 6.0, 3.0], geometry[:bounds][:max]
+  end
+
+  def test_overlap_mesh_is_transformed_from_edit_context_to_world_coordinates
+    local_points = [
+      Point.new(0, 0, 0),
+      Point.new(1, 0, 0),
+      Point.new(0, 1, 0)
+    ]
+    face = Face.new(PolygonMesh.new([local_points]))
+    boolean_result = BooleanResult.new(
+      1.0,
+      definition: GeometryDefinition.new([face]),
+      transformation: Translation.new(10, 20, 30)
+    )
+    model = Model.new
+    inspector = SeoulSpaceVerify::SolidOverlapInspector.new(-> { model })
+    target = TargetEntities.new(boolean_result)
+    first = { group: Group.new(:definition_a), transformation: :first }
+    second = { group: Group.new(:definition_b), transformation: :second }
+
+    result = inspector.inspect_pair(
+      first,
+      second,
+      target,
+      Translation.new(100, 200, 300)
+    )
+
+    assert_equal [110.0, 220.0, 330.0], result[:overlay_geometry][:bounds][:min]
+    assert_equal [111.0, 221.0, 330.0], result[:overlay_geometry][:bounds][:max]
   end
 
   private

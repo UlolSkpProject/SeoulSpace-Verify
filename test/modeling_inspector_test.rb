@@ -102,6 +102,11 @@ class ModelingInspectorTest < Minitest::Test
     raw_issue = rules.fetch('solid_leaf')[:items].find { |item| item[:code] == 'raw_geometry' }
     assert_equal root.persistent_id.to_s, raw_issue[:focus_pid_path]
 
+    structure_items = rules.fetch('solid_leaf')[:items].select do |item|
+      %w[component annotation raw_geometry].include?(item[:code])
+    end
+    assert structure_items.all? { |item| !item[:focus_pid_path].to_s.empty? }
+
     material_items = rules.fetch('material')[:checks].flat_map { |check| check[:items] }
     front_issue = material_items.find { |item| item[:code] == 'unpainted_front_face' }
     back_issue = material_items.find { |item| item[:code] == 'back_face_material' }
@@ -148,6 +153,26 @@ class ModelingInspectorTest < Minitest::Test
     assert_includes codes, 'back_face_material'
   end
 
+  def test_rm_reports_missing_back_material_instead_of_unnecessary_back_material
+    missing_back = entity('Face', material: :front)
+    painted_back = entity('Face', material: :front, back_material: :back)
+    root = group('RM', entities: [missing_back, painted_back], solid: true)
+
+    result = @inspector.inspect(root, [], ['material'], 'rm')
+    material = result[:rules].first
+    check_ids = material[:checks].map { |check| check[:id] }
+    missing_check = material[:checks].find do |check|
+      check[:id] == 'missing_back_face_material'
+    end
+
+    assert_includes check_ids, 'missing_back_face_material'
+    refute_includes check_ids, 'back_face_material'
+    assert_equal 1, material[:count]
+    assert_equal 1, missing_check[:count]
+    assert_equal missing_back.persistent_id, missing_check[:items].first[:entity_id]
+    assert_equal root.persistent_id.to_s, missing_check[:items].first[:focus_pid_path]
+  end
+
   def test_raw_geometry_focus_path_includes_existing_edit_path_and_nested_groups
     raw_face = entity('Face', material: :front)
     sibling = group('Sibling', entities: [entity('Face', material: :front)], solid: true)
@@ -160,6 +185,21 @@ class ModelingInspectorTest < Minitest::Test
     raw_issue = solid_group[:items].find { |item| item[:code] == 'raw_geometry' }
 
     assert_equal [ancestor, root, owner].map(&:persistent_id).join('.'), raw_issue[:focus_pid_path]
+  end
+
+  def test_disallowed_entities_have_their_owner_group_focus_path
+    leaf_invalid = entity('ConstructionPoint')
+    leaf = group('Leaf', entities: [leaf_invalid], solid: true)
+    hierarchy_invalid = entity('SectionPlane')
+    root = group('Modeling', entities: [leaf, hierarchy_invalid])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    items = result[:rules].first[:items]
+    leaf_issue = items.find { |item| item[:code] == 'invalid_leaf_entity' }
+    hierarchy_issue = items.find { |item| item[:code] == 'invalid_hierarchy_entity' }
+
+    assert_equal [root, leaf].map(&:persistent_id).join('.'), leaf_issue[:focus_pid_path]
+    assert_equal root.persistent_id.to_s, hierarchy_issue[:focus_pid_path]
   end
 
   def test_unpainted_front_face_is_ignored_when_group_material_can_be_inherited
@@ -239,8 +279,13 @@ class ModelingInspectorTest < Minitest::Test
       solids = contexts.select { |context| context[:leaf] && context[:solid] }
       [[solids[0], solids[1]]]
     end
-    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities|
-      { ok: true, overlap: true, volume_mm3: 125.5 }
+    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities, _parent_transform|
+      {
+        ok: true,
+        overlap: true,
+        volume_mm3: 125.5,
+        overlay_geometry: { triangles: [:triangle], lines: [:line] }
+      }
     end
     inspector = SeoulSpaceVerify::ModelingInspector.new(
       orientation_inspector,
@@ -261,6 +306,10 @@ class ModelingInspectorTest < Minitest::Test
       [root, first].map(&:persistent_id).join('.'),
       [root, second].map(&:persistent_id).join('.')
     ], rule[:items].first[:focus_pid_paths]
+    assert_equal(
+      { triangles: [:triangle], lines: [:line] },
+      inspector.overlap_geometry([second.persistent_id, first.persistent_id])
+    )
   end
 
   def test_only_selected_rules_are_run_and_returned
