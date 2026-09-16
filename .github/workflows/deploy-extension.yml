@@ -1,0 +1,36 @@
+name: Deploy Extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      visibility:
+        type: choice
+        required: true
+        default: visible
+        options: [visible, hidden]
+
+      distribution:
+        type: choice
+        required: true
+        default: preview
+        options: [active, preview, deprecated, disabled]
+
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    uses: UlolSkpProject/ULOL-Extension-Repository/.github/workflows/deploy-extension.yml@main
+    with:
+      extension_id: seoul_space_verify
+      loader_file: seoul_space_verify.rb
+      visibility: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.visibility || '' }}
+      distribution: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.distribution || '' }}
+      category: SeoulSpace
+      release_note_url: "https://github.com/UlolSkpProject/SeoulSpace-Verify/releases"
+    secrets:
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
