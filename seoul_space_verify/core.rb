@@ -3,6 +3,34 @@
 
 require 'sketchup.rb'
 
+unless defined?(SeoulSpacePluginsMenu)
+  module SeoulSpacePluginsMenu
+    def self.korean?
+      return false unless defined?(::Sketchup) && ::Sketchup.respond_to?(:get_locale)
+
+      ::Sketchup.get_locale.to_s.downcase.start_with?('ko')
+    end
+
+    def self.text(english, korean)
+      korean? ? korean : english
+    end
+
+    def self.menu
+      @menu ||= ::UI.menu('Extensions').add_submenu(
+        text('SeoulSpace Plugins', '서울시 공간구축사업 Plugins')
+      )
+    end
+
+    def self.add_group
+      target_menu = menu
+      target_menu.add_separator if @group_registered
+      result = yield(target_menu)
+      @group_registered = true
+      result
+    end
+  end
+end
+
 module SeoulSpaceVerify
   ROOT_PATH = __dir__ unless const_defined?(:ROOT_PATH, false)
 
@@ -30,7 +58,9 @@ module SeoulSpaceVerify
     def register_ui
       return if @ui_registered
 
-      @command = ::UI::Command.new(EXTENSION_NAME) { show_dialog }
+      @command = ::UI::Command.new(
+        SeoulSpacePluginsMenu.text('SeoulSpace Verify', '모델링 유효성 검사')
+      ) { show_dialog }
       @command.tooltip = EXTENSION_NAME
       @command.status_bar_text = 'Seoul Space 모델 점검 창을 엽니다.'
 
@@ -40,7 +70,7 @@ module SeoulSpaceVerify
         @command.large_icon = icon_path
       end
 
-      ::UI.menu('Extensions').add_item(@command)
+      SeoulSpacePluginsMenu.add_group { |menu| menu.add_item(@command) }
 
       @toolbar = ::UI::Toolbar.new(EXTENSION_NAME)
       @toolbar.add_item(@command)
