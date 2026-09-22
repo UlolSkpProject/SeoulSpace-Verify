@@ -82,13 +82,20 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes style, '@keyframes inspection-status-pulse'
   end
 
-  def test_all_inspected_cards_keep_highlight
+  def test_all_inspected_cards_and_result_buttons_keep_outcome_highlight
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
-    assert_includes script, "var hasResult = roleReady(type) && !!inspectionResults[type];"
-    assert_includes script, "card.classList.toggle('has-result', hasResult);"
-    assert_match(/\.inspection-type-card\.has-result\s*\{[\s\S]*?border-color:/, style)
+    assert_includes script, "var passed = hasResult && result.passed === true;"
+    assert_includes script, "card.classList.toggle('result-pass', passed);"
+    assert_includes script, "card.classList.toggle('result-warning', needsAttention);"
+    assert_includes script, "button.classList.toggle('has-result', hasResult);"
+    assert_includes script, "button.classList.toggle('result-pass', passed);"
+    assert_includes script, "button.classList.toggle('result-warning', needsAttention);"
+    assert_match(/\.inspection-type-card\.result-pass\s*\{[\s\S]*?border-color:/, style)
+    assert_match(/\.inspection-type-card\.result-warning\s*\{[\s\S]*?border-color:/, style)
+    assert_match(/\.inspection-view-button\.has-result\.result-pass\s*\{[\s\S]*?color:\s*var\(--accent\);/, style)
+    assert_match(/\.inspection-view-button\.has-result\.result-warning\s*\{[\s\S]*?color:\s*var\(--warning\);/, style)
   end
 
   def test_result_buttons_follow_each_cards_options_and_results_have_modal
