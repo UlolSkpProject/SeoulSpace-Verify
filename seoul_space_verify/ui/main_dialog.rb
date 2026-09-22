@@ -80,6 +80,9 @@ module SeoulSpaceVerify
         dlg.add_action_callback('removeEdgeMaterials') do |_context, inspection_type|
           material_action(@application.remove_edge_materials(inspection_type))
         end
+        dlg.add_action_callback('disableSoftenCoplanar') do |_context, inspection_type|
+          material_action(@application.disable_soften_coplanar(inspection_type))
+        end
         dlg.add_action_callback('removeBoundingBoxMaterials') do |_context, inspection_type|
           material_action(@application.remove_bounding_box_materials(inspection_type))
         end
