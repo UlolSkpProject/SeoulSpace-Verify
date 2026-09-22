@@ -19,22 +19,22 @@
       eyebrow: '01 · MODELING',
       label: 'Modeling',
       title: 'Modeling 점검',
-      description: '선택한 모델링 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      description: '선택한 Modeling 그룹의 Solid Group, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
       placeholderTitle: '점검할 Modeling Group을 선택하세요'
     },
     rm: {
       eyebrow: '02 · RM',
       label: 'RM',
       title: 'RM 점검',
-      description: '선택한 RM 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      description: '선택한 RM 그룹의 Solid Group, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
       placeholderTitle: '점검할 RM Group을 선택하세요'
     },
     bounding_box: {
       eyebrow: '03 · BOUNDING BOX',
-      label: 'BoundingBox',
-      title: 'BoundingBox 점검',
-      description: 'BoundingBox 형상, 중심 좌표, 내부 재질, 실제 Modeling Bounds와의 일치를 점검합니다.',
-      placeholderTitle: '점검할 BoundingBox와 Modeling Group을 선택하세요'
+      label: 'Bounding Box',
+      title: 'Bounding Box 점검',
+      description: 'Bounding Box 형상, 중심 좌표, 내부 재질, 실제 Modeling Bounds와의 일치를 점검합니다.',
+      placeholderTitle: '점검할 Bounding Box와 Modeling Group을 선택하세요'
     }
   };
 
