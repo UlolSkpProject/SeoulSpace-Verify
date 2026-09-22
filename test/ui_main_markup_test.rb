@@ -8,7 +8,9 @@ class UIMainMarkupTest < Minitest::Test
       assert_includes html, %(id="target-name-#{role}")
       assert_includes html, %(data-capture-role="#{role}")
     end
-    assert_equal 3, html.scan(/class="secondary-button target-capture-button"[^>]*>현재 선택 지정<\/button>/).length
+    assert_equal 3, html.scan(/class="secondary-button target-capture-button"[^>]*>그룹 선택<\/button>/).length
+    assert_includes html, 'id="group-picker-modal"'
+    assert_includes html, 'id="group-picker-options"'
   end
 
   def test_target_status_rechecks_deleted_groups_and_model_changes
@@ -18,6 +20,42 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'global.sketchup.checkTargets(activeInspectionType);'
     assert_includes script, 'renderTargetStatus: renderTargetStatus'
     assert_includes dialog, "dlg.add_action_callback('checkTargets')"
+  end
+
+  def test_group_picker_uses_top_level_group_bridge
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'global.sketchup.groupTargetOptions'
+    assert_includes script, 'global.sketchup.chooseGroupTarget'
+    assert_includes script, 'receiveGroupTargetOptions: receiveGroupTargetOptions'
+    assert_includes dialog, "dlg.add_action_callback('groupTargetOptions')"
+    assert_includes dialog, "dlg.add_action_callback('chooseGroupTarget')"
+  end
+
+  def test_inspection_run_does_not_open_results_modal_automatically
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    handler = script[/elements\.inspect\.addEventListener\('click',[\s\S]*?\n    \}\);/, 0]
+
+    refute_nil handler
+    refute_includes handler, 'openResultsModal'
+    assert_includes handler, 'runNextInspection();'
+  end
+
+  def test_material_rule_and_detail_cards_are_collapsible
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "var collapsible = hasChecks || details !== '';"
+    assert_includes script, 'class="material-check-toggle"'
+    assert_includes script, "querySelectorAll('.material-check-toggle:not(:disabled)')"
+  end
+
+  def test_origin_move_hover_only_reports_missing_rm_or_modeling
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "missingMessages.push('RM 그룹이 선택되지 않았습니다.');"
+    assert_includes script, "missingMessages.push('모델링 그룹이 선택되지 않았습니다.');"
+    refute_includes script, "var moveTitle = allTargetsReady ? 'Modeling, RM, BB를 함께 이동'"
   end
 
   def test_result_buttons_follow_each_cards_options_and_results_have_modal
