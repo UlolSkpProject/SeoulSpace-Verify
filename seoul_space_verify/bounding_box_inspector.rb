@@ -42,6 +42,8 @@ module SeoulSpaceVerify
         @steps = active_rule_ids.map do |rule_id|
           {
             rule_id: rule_id,
+            rule_current: 1,
+            rule_total: 1,
             label: RULE_DEFINITIONS.fetch(rule_id)[:title],
             action: -> { inspector.send(:run_rule, rule_id) }
           }
@@ -62,6 +64,9 @@ module SeoulSpaceVerify
           total: total_steps,
           percent: ((@current_step.to_f / total_steps) * 100).round,
           label: step[:label],
+          rule_id: step[:rule_id].to_s,
+          rule_current: step[:rule_current],
+          rule_total: step[:rule_total],
           issue_count: @inspector.send(:current_issue_count),
           rule: @inspector.send(:rule_result, step[:rule_id])
         }
