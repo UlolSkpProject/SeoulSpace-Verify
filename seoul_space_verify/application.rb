@@ -73,7 +73,97 @@ module SeoulSpaceVerify
       return bounding_box_target_error('선택한 항목이 Group이 아닙니다.') unless group?(selection.first)
       return bounding_box_target_error('Outliner의 최상위 Group을 선택하세요.') unless top_level_group?(selection.first, model)
 
-      target = selection.first
+      assign_group_target(role, selection.first)
+    rescue StandardError => e
+      bounding_box_target_error("Group을 지정할 수 없습니다: #{e.message}")
+    end
+
+    alias capture_bounding_box_target capture_group_target
+
+    def group_target_options(role, inspection_type = nil)
+      @inspection_type = normalize_inspection_type(inspection_type) if inspection_type
+      role = role.to_s
+      unless %w[bounding_box modeling rm].include?(role)
+        return {
+          ok: false,
+          role: role,
+          options: [],
+          message: '지정할 Group 역할을 확인할 수 없습니다.'
+        }
+      end
+
+      model = Sketchup.active_model
+      unless model
+        return {
+          ok: false,
+          role: role,
+          options: [],
+          message: 'SketchUp 모델이 열려 있지 않습니다.'
+        }
+      end
+
+      invalidate_targets(model)
+      selected_target = target_for(role)
+      selected_entity = if valid_bounding_box_target?(selected_target, model)
+                          selected_target[:entity]
+                        end
+      options = model.entities.to_a.filter_map do |entity|
+        next unless group?(entity)
+
+        name = entity.respond_to?(:name) ? entity.name.to_s.strip : ''
+        name = '(이름 없음)' if name.empty?
+        {
+          id: entity_identifier(entity).to_s,
+          name: name,
+          selected: entity.equal?(selected_entity)
+        }
+      end
+
+      {
+        ok: true,
+        role: role,
+        inspection_type: @inspection_type,
+        options: options
+      }
+    rescue StandardError => e
+      {
+        ok: false,
+        role: role.to_s,
+        options: [],
+        message: "Group 목록을 확인할 수 없습니다: #{e.message}"
+      }
+    end
+
+    def choose_group_target(role, entity_id, inspection_type = nil)
+      @inspection_type = normalize_inspection_type(inspection_type) if inspection_type
+      role = role.to_s
+      unless %w[bounding_box modeling rm].include?(role)
+        return bounding_box_target_error('지정할 Group 역할을 확인할 수 없습니다.')
+      end
+
+      model = Sketchup.active_model
+      return bounding_box_target_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      target = if model.respond_to?(:find_entity_by_persistent_id)
+                 model.find_entity_by_persistent_id(entity_id.to_i)
+               else
+                 model.entities.to_a.find do |entity|
+                   entity_identifier(entity).to_s == entity_id.to_s
+                 end
+               end
+      return bounding_box_target_error('선택한 Group을 찾을 수 없습니다.') unless target
+      return bounding_box_target_error('선택한 항목이 Group이 아닙니다.') unless group?(target)
+      return bounding_box_target_error('Outliner의 최상위 Group을 선택하세요.') unless top_level_group?(target, model)
+
+      assign_group_target(role, target)
+    rescue StandardError => e
+      bounding_box_target_error("Group을 지정할 수 없습니다: #{e.message}")
+    end
+
+    def assign_group_target(role, target)
+      model = Sketchup.active_model
+      return bounding_box_target_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
       other = role.to_s == 'bounding_box' ? @modeling_target : @bounding_box_target
       if role.to_s != 'rm' && valid_bounding_box_target?(other, model) && other[:entity] == target
         return bounding_box_target_error('BoundingBox와 Modeling에는 서로 다른 Group을 지정하세요.')
@@ -102,11 +192,7 @@ module SeoulSpaceVerify
         payload[:message] += ' BoundingBox 검사에는 Modeling 그룹도 지정하세요.'
       end
       payload
-    rescue StandardError => e
-      bounding_box_target_error("Group을 지정할 수 없습니다: #{e.message}")
     end
-
-    alias capture_bounding_box_target capture_group_target
 
     def selection_payload(inspection_type = nil)
       type = normalize_inspection_type(inspection_type)
