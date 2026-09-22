@@ -60,10 +60,10 @@ module SeoulSpaceVerify
       return if @ui_registered
 
       @command = ::UI::Command.new(
-        SeoulSpacePluginsMenu.text('SeoulSpace Verify', '모델링 유효성 검사')
+        SeoulSpacePluginsMenu.text('SeoulSpace Verify', '모델 점검')
       ) { show_dialog }
       @command.tooltip = EXTENSION_NAME
-      @command.status_bar_text = 'Seoul Space 모델 점검 창을 엽니다.'
+      @command.status_bar_text = 'SeoulSpace 모델 점검 창을 엽니다.'
 
       icon_path = File.join(ROOT_PATH, 'icons', 'verify.svg')
       if File.file?(icon_path)
