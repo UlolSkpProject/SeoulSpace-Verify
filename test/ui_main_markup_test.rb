@@ -67,7 +67,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "row.style.setProperty('--rule-progress'"
     assert_includes script, "row.classList.toggle('complete', complete);"
     assert_match(/\.inspection-option\.rule-progress::after[\s\S]*?background:\s*var\(--progress-blue\);/, style)
-    assert_match(/\.inspection-option\.rule-progress\.complete::after[\s\S]*?background:\s*var\(--accent\);/, style)
+    assert_match(/\.inspection-option\.rule-progress\.complete::after[\s\S]*?background:\s*var\(--success\);/, style)
     refute_includes script, 'setCardProgress'
     refute_includes style, '.card-progress'
   end
@@ -94,7 +94,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "button.classList.toggle('result-warning', needsAttention);"
     assert_match(/\.inspection-type-card\.result-pass\s*\{[\s\S]*?border-color:/, style)
     assert_match(/\.inspection-type-card\.result-warning\s*\{[\s\S]*?border-color:/, style)
-    assert_match(/\.inspection-view-button\.has-result\.result-pass\s*\{[\s\S]*?color:\s*var\(--accent\);/, style)
+    assert_match(/\.inspection-view-button\.has-result\.result-pass\s*\{[\s\S]*?color:\s*var\(--success\);/, style)
     assert_match(/\.inspection-view-button\.has-result\.result-warning\s*\{[\s\S]*?color:\s*var\(--warning\);/, style)
     refute_includes style, '.inspection-view-button.active'
     refute_includes style, ':has(.inspection-view-button.active)'
