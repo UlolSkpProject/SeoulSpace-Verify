@@ -12,6 +12,8 @@
   var activeInspectionType = 'modeling';
   var resultsModalReturnFocus = null;
   var inheritanceReturnFocus = null;
+  var groupPickerRole = null;
+  var groupPickerReturnFocus = null;
   var inspectionTypes = {
     modeling: {
       eyebrow: '01 · MODELING',
@@ -78,6 +80,11 @@
     elements.progressFill = document.getElementById('progress-fill');
     elements.progressDetail = document.getElementById('progress-detail');
     elements.close = document.getElementById('close-button');
+    elements.groupPickerModal = document.getElementById('group-picker-modal');
+    elements.groupPickerTitle = document.getElementById('group-picker-title');
+    elements.groupPickerOptions = document.getElementById('group-picker-options');
+    elements.groupPickerError = document.getElementById('group-picker-error');
+    elements.groupPickerClose = document.getElementById('group-picker-close');
     elements.inheritanceModal = document.getElementById('inheritance-modal');
     elements.inheritanceCancel = document.getElementById('inheritance-cancel-button');
     elements.inheritanceConfirm = document.getElementById('inheritance-confirm-button');
@@ -91,7 +98,8 @@
 
   function updateModalState() {
     document.body.classList.toggle('modal-open',
-      !elements.resultsModal.hidden || !elements.inheritanceModal.hidden);
+      !elements.resultsModal.hidden || !elements.groupPickerModal.hidden ||
+      !elements.inheritanceModal.hidden);
   }
 
   function openResultsModal(returnFocus) {
@@ -110,10 +118,70 @@
     elements.resultsModal.hidden = true;
     updateModalState();
     if (resultsModalReturnFocus && resultsModalReturnFocus.isConnected &&
-        elements.inheritanceModal.hidden) {
+        elements.groupPickerModal.hidden && elements.inheritanceModal.hidden) {
       resultsModalReturnFocus.focus();
     }
     resultsModalReturnFocus = null;
+  }
+
+  function requestGroupPicker(role, returnFocus) {
+    groupPickerRole = role;
+    groupPickerReturnFocus = returnFocus || document.activeElement;
+    elements.groupPickerError.textContent = '';
+    global.sketchup.groupTargetOptions(role, activeInspectionType);
+  }
+
+  function receiveGroupTargetOptions(payload) {
+    var role = payload && payload.role ? payload.role : groupPickerRole;
+    if (role) groupPickerRole = role;
+
+    var config = inspectionTypes[role];
+    elements.groupPickerTitle.textContent = (config ? config.label : 'Group') + ' 그룹 선택';
+
+    var options = payload && Array.isArray(payload.options) ? payload.options : [];
+    elements.groupPickerOptions.innerHTML = options.length ? options.map(function (option) {
+      return [
+        '<button class="group-picker-option ', option.selected ? 'selected' : '',
+        '" type="button" data-group-id="', escapeHtml(option.id), '">',
+        '<span>', escapeHtml(option.name), '</span>',
+        '<span class="group-picker-option-status">', option.selected ? '선택됨' : '', '</span>',
+        '</button>'
+      ].join('');
+    }).join('') : '<div class="group-picker-empty">최상위 Group이 없습니다.</div>';
+
+    elements.groupPickerError.textContent =
+      payload && payload.ok === false ? (payload.message || 'Group 목록을 확인할 수 없습니다.') : '';
+    elements.groupPickerModal.hidden = false;
+    updateModalState();
+
+    var first = elements.groupPickerOptions.querySelector('.group-picker-option.selected') ||
+      elements.groupPickerOptions.querySelector('.group-picker-option');
+    (first || elements.groupPickerClose).focus();
+  }
+
+  function receiveGroupTargetSelection(payload) {
+    if (!payload || !payload.ok) {
+      elements.groupPickerError.textContent =
+        payload && payload.message ? payload.message : 'Group을 지정할 수 없습니다.';
+      return;
+    }
+
+    closeGroupPicker();
+    renderSelection(payload);
+  }
+
+  function closeGroupPicker() {
+    if (elements.groupPickerModal.hidden) return;
+
+    elements.groupPickerModal.hidden = true;
+    updateModalState();
+    var returnFocus = groupPickerReturnFocus;
+    groupPickerRole = null;
+    groupPickerReturnFocus = null;
+    if (returnFocus && returnFocus.isConnected &&
+        elements.resultsModal.hidden && elements.inheritanceModal.hidden) {
+      returnFocus.focus();
+    }
   }
 
   function setOverallStatus(text, state) {
@@ -451,11 +519,12 @@
     var details = hasChecks
       ? '<div class="material-check-list">' + rule.checks.map(materialCheckMarkup).join('') + '</div>'
       : issueListMarkup(rule, passed);
+    var collapsible = hasChecks || details !== '';
 
     return [
       '<article class="rule-card ', passed ? 'pass' : 'fail', '">',
       '<button class="rule-header" type="button" aria-expanded="true"',
-      passed || hasChecks ? ' disabled' : '', '>',
+      collapsible ? '' : ' disabled', '>',
       '<span class="rule-icon" aria-hidden="true">', passed ? '&#10003;' : '!', '</span>',
       '<span class="rule-title"><strong>', escapeHtml(rule.title), '</strong>',
       '<span>', escapeHtml(rule.description), '</span></span>',
@@ -479,16 +548,21 @@
 
   function materialCheckMarkup(check) {
     var passed = check.count === 0;
+    var details = check.id === 'edge_material' ? '' : issueListMarkup(check, passed);
+    var collapsible = details !== '';
 
     return [
       '<section class="material-check ', passed ? 'pass' : 'fail', '">',
       '<div class="material-check-header">',
+      '<button class="material-check-toggle" type="button" aria-expanded="true"',
+      collapsible ? '' : ' disabled', '>',
       '<span class="material-check-icon" aria-hidden="true">', passed ? '&#10003;' : '!', '</span>',
       '<span class="material-check-title"><strong>', escapeHtml(check.title), '</strong>',
       '<span>', escapeHtml(check.description), '</span></span>',
+      '</button>',
       materialCheckActions(check, passed),
       '</div>',
-      check.id === 'edge_material' ? '' : issueListMarkup(check, passed),
+      details,
       '</section>'
     ].join('');
   }
@@ -573,10 +647,16 @@
     }
 
     if (issue.code === 'bounding_box_center_offset') {
-      var allTargetsReady = targetSelections.modeling && targetSelections.rm && targetSelections.bounding_box;
+      var allTargetsReady =
+        !!targetSelections.modeling && !!targetSelections.rm && !!targetSelections.bounding_box;
       var moveDisabled = inspectionRunning || !allTargetsReady ? ' disabled' : '';
-      var moveTitle = allTargetsReady ? 'Modeling, RM, BB를 함께 이동' : 'Modeling, RM, BB Group을 모두 지정하세요';
-      return '<button id="move-bounding-box-to-origin-button" class="primary-button compact" data-card-action="true" type="button" title="' + moveTitle + '"' + moveDisabled + '>0,0으로 이동</button>';
+      var missingMessages = [];
+      if (!targetSelections.rm) missingMessages.push('RM 그룹이 선택되지 않았습니다.');
+      if (!targetSelections.modeling) missingMessages.push('모델링 그룹이 선택되지 않았습니다.');
+      var moveTitle = moveDisabled && missingMessages.length
+        ? ' title="' + escapeHtml(missingMessages.join(' ')) + '"'
+        : '';
+      return '<button id="move-bounding-box-to-origin-button" class="primary-button compact" data-card-action="true" type="button"' + moveTitle + moveDisabled + '>0,0으로 이동</button>';
     }
 
     if (issue.code === 'back_face_material') {
@@ -631,14 +711,26 @@
   }
 
   function bindRuleToggles() {
-    elements.ruleList.querySelectorAll('.rule-card.fail .rule-header:not(:disabled)').forEach(function (button) {
+    elements.ruleList.querySelectorAll('.rule-header:not(:disabled)').forEach(function (button) {
       button.addEventListener('click', function () {
-        var list = button.nextElementSibling;
-        if (!list) return;
+        var details = button.nextElementSibling;
+        if (!details) return;
 
         var expanded = button.getAttribute('aria-expanded') === 'true';
         button.setAttribute('aria-expanded', String(!expanded));
-        list.hidden = expanded;
+        details.hidden = expanded;
+      });
+    });
+
+    elements.ruleList.querySelectorAll('.material-check-toggle:not(:disabled)').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var card = button.closest('.material-check');
+        var details = card ? card.querySelector('.issue-list') : null;
+        if (!details) return;
+
+        var expanded = button.getAttribute('aria-expanded') === 'true';
+        button.setAttribute('aria-expanded', String(!expanded));
+        details.hidden = expanded;
       });
     });
   }
@@ -856,7 +948,7 @@
 
     elements.targetCaptureButtons.forEach(function (button) {
       button.addEventListener('click', function () {
-        global.sketchup.captureGroupTarget(button.getAttribute('data-capture-role'), activeInspectionType);
+        requestGroupPicker(button.getAttribute('data-capture-role'), button);
       });
     });
     elements.targetChecks.forEach(function (input) {
@@ -867,7 +959,6 @@
       inspectionQueue = selectedInspectionTypes();
       updateResultButtons();
       resetResults();
-      openResultsModal(elements.inspect);
       runNextInspection();
     });
     elements.inspectionNavItems.forEach(function (button) {
@@ -887,6 +978,19 @@
     elements.close.addEventListener('click', function () {
       global.sketchup.closeDialog();
     });
+    elements.groupPickerClose.addEventListener('click', closeGroupPicker);
+    elements.groupPickerModal.addEventListener('click', function (event) {
+      if (event.target === event.currentTarget) closeGroupPicker();
+    });
+    elements.groupPickerOptions.addEventListener('click', function (event) {
+      var option = event.target.closest('.group-picker-option');
+      if (!option || !groupPickerRole) return;
+      global.sketchup.chooseGroupTarget(
+        groupPickerRole,
+        option.getAttribute('data-group-id'),
+        activeInspectionType
+      );
+    });
     elements.inheritanceCancel.addEventListener('click', closeInheritanceModal);
     elements.inheritanceConfirm.addEventListener('click', confirmInheritance);
     elements.inheritanceModal.addEventListener('click', function (event) {
@@ -894,7 +998,9 @@
     });
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
-      if (!elements.inheritanceModal.hidden) {
+      if (!elements.groupPickerModal.hidden) {
+        closeGroupPicker();
+      } else if (!elements.inheritanceModal.hidden) {
         closeInheritanceModal();
       } else if (!elements.resultsModal.hidden) {
         closeResultsModal();
@@ -912,6 +1018,8 @@
   global.SeoulSpaceVerify = {
     renderSelection: renderSelection,
     renderTargetStatus: renderTargetStatus,
+    receiveGroupTargetOptions: receiveGroupTargetOptions,
+    receiveGroupTargetSelection: receiveGroupTargetSelection,
     renderInspection: renderInspection,
     renderInspectionStart: renderInspectionStart,
     renderInspectionProgress: renderInspectionProgress,
