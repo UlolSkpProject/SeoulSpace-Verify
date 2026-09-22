@@ -691,6 +691,33 @@ class ApplicationTest < Minitest::Test
     ], model.operations
   end
 
+  def test_reversed_face_bulk_fix_is_undoable_and_reruns_inspection
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    inspector = FakeInspector.new(inspection)
+    reversed_root = nil
+    inspector.define_singleton_method(:reverse_all_reversed_faces) do |root|
+      reversed_root = root
+      4
+    end
+    application = SeoulSpaceVerify::Application.new(inspector)
+    modeling = entity('Group', 'Modeling')
+    model = FakeModel.new([modeling])
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group
+
+    result = application.reverse_all_reversed_faces('modeling')
+
+    assert result[:ok]
+    assert_equal 4, result[:reversed_count]
+    assert_same modeling, reversed_root
+    assert_equal inspection, result[:inspection]
+    assert_equal [
+      [:start, 'Reverse All Reversed Faces', true],
+      [:commit]
+    ], model.operations
+  end
+
   def test_cached_modeling_action_uses_modeling_target_after_rm_was_inspected
     inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
     material_service = FakeMaterialService.new(2)
