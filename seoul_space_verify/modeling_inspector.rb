@@ -12,9 +12,11 @@ module SeoulSpaceVerify
     class InspectionSession
       attr_reader :solid_count, :overlap_pair_count, :total_steps
 
-      def initialize(inspector, root, contexts, overlap_pairs, enabled_rule_ids)
+      def initialize(inspector, root, contexts, overlap_pairs, enabled_rule_ids, on_finish = nil)
         @inspector = inspector
         @root = root
+        @on_finish = on_finish
+        @finished = false
         @current_step = 0
         solid_contexts = contexts.select { |context| context[:leaf] && context[:solid] }
         reversed_steps = if solid_contexts.empty?
@@ -31,7 +33,7 @@ module SeoulSpaceVerify
                           overlap_pairs.each_with_index.map do |pair, index|
                             overlap_step(pair, index, overlap_pairs.length)
                           end
-        end
+                        end
         @overlap_pair_count = overlap_pairs.length
         @steps = []
         @steps << {
@@ -72,11 +74,19 @@ module SeoulSpaceVerify
           rule: step[:publish] ? @inspector.send(:rule_result, step[:rule_id]) : nil
         }
         payload[:inspection] = @inspector.send(:inspection_result, @root) if complete?
+        finish if complete?
         payload
+      rescue StandardError
+        finish
+        raise
       end
 
       def complete?
         @current_step >= total_steps
+      end
+
+      def cancel
+        finish
       end
 
       private
@@ -118,6 +128,7 @@ module SeoulSpaceVerify
       end
 
       def completed_payload
+        finish
         {
           ok: true,
           completed: true,
@@ -128,6 +139,13 @@ module SeoulSpaceVerify
           issue_count: @inspector.send(:current_issue_count),
           inspection: @inspector.send(:inspection_result, @root)
         }
+      end
+
+      def finish
+        return if @finished
+
+        @finished = true
+        @on_finish&.call
       end
     end
 
@@ -187,8 +205,20 @@ module SeoulSpaceVerify
       @solid_overlap_inspector = solid_overlap_inspector
     end
 
-    def inspect(root, ancestor_path = [], enabled_rule_ids = nil, inspection_type = 'modeling')
-      session = begin_inspection(root, ancestor_path, enabled_rule_ids, inspection_type)
+    def inspect(
+      root,
+      ancestor_path = [],
+      enabled_rule_ids = nil,
+      inspection_type = 'modeling',
+      overlap_scope = 'all'
+    )
+      session = begin_inspection(
+        root,
+        ancestor_path,
+        enabled_rule_ids,
+        inspection_type,
+        overlap_scope
+      )
       session.advance until session.complete?
       inspection_result(root)
     end
@@ -197,14 +227,20 @@ module SeoulSpaceVerify
       root,
       ancestor_path = [],
       enabled_rule_ids = nil,
-      inspection_type = 'modeling'
+      inspection_type = 'modeling',
+      overlap_scope = 'all'
     )
       @inspection_type = inspection_type.to_s == 'rm' ? 'rm' : 'modeling'
+      @overlap_scope = overlap_scope.to_s == 'visible' ? 'visible' : 'all'
       @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
       @overlap_geometry_cache = {}
+      @overlap_geometry_cache_by_type ||= {}
+      @overlap_geometry_cache_by_type[@inspection_type] = @overlap_geometry_cache
       @overlap_parent_transformation = path_transformation(ancestor_path)
+      @overlap_session_started = false
+      @overlap_session_contexts = []
       contexts = []
       @overlap_target_entities = parent_entities(root)
       collect_group_contexts(
@@ -213,18 +249,40 @@ module SeoulSpaceVerify
         Array(ancestor_path) + [root],
         nil,
         entity_transformation(root),
-        contexts
+        contexts,
+        Array(ancestor_path).all? { |entity| entity_visible_state?(entity) }
       )
+      overlap_contexts = []
       overlap_pairs = if @active_rule_ids.include?(:solid_overlap)
-                        @solid_overlap_inspector.candidate_pairs(contexts)
+                        overlap_contexts = if @overlap_scope == 'visible'
+                                             contexts.select { |context| context[:visible] }
+                                           else
+                                             contexts
+                                           end
+                        @solid_overlap_inspector.candidate_pairs(overlap_contexts)
                       else
                         []
                       end
-      InspectionSession.new(self, root, contexts, overlap_pairs, @active_rule_ids)
+      @overlap_session_contexts = overlap_contexts.select do |context|
+        context[:leaf] && context[:solid]
+      end
+      InspectionSession.new(
+        self,
+        root,
+        contexts,
+        overlap_pairs,
+        @active_rule_ids,
+        -> { finish_overlap_session }
+      )
     end
 
-    def overlap_geometry(entity_ids)
-      (@overlap_geometry_cache || {})[overlap_cache_key(entity_ids)]
+    def overlap_geometry(entity_ids, inspection_type = nil)
+      cache = if inspection_type
+                (@overlap_geometry_cache_by_type || {})[inspection_type.to_s]
+              else
+                @overlap_geometry_cache
+              end
+      (cache || {})[overlap_cache_key(entity_ids)]
     end
 
     private
@@ -278,8 +336,10 @@ module SeoulSpaceVerify
       instance_path,
       inherited_material,
       transformation,
-      contexts
+      contexts,
+      ancestors_visible
     )
+      visible = ancestors_visible && entity_visible_state?(group)
       effective_material = material?(group) ? group.material : inherited_material
       entities = group.entities.to_a
       child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
@@ -293,6 +353,7 @@ module SeoulSpaceVerify
         entities: entities,
         leaf: leaf,
         solid: leaf && solid?(group),
+        visible: visible,
         transformation: transformation
       }
       child_groups.each do |child|
@@ -302,7 +363,8 @@ module SeoulSpaceVerify
           instance_path + [child],
           effective_material,
           compose_transformation(transformation, entity_transformation(child)),
-          contexts
+          contexts,
+          visible
         )
       end
     end
@@ -328,6 +390,7 @@ module SeoulSpaceVerify
     end
 
     def inspect_overlap_pair(pair)
+      prepare_overlap_session
       first, second = pair
       result = @solid_overlap_inspector.inspect_pair(
         first,
@@ -341,6 +404,26 @@ module SeoulSpaceVerify
       elsif !result[:ok]
         add_overlap_failure(first, second, result[:message])
       end
+    end
+
+    def prepare_overlap_session
+      return if @overlap_session_started
+
+      if @solid_overlap_inspector.respond_to?(:begin_session)
+        @solid_overlap_inspector.begin_session(
+          @overlap_session_contexts,
+          @overlap_target_entities
+        )
+      end
+      @overlap_session_started = true
+    end
+
+    def finish_overlap_session
+      return unless @overlap_session_started
+
+      @solid_overlap_inspector.end_session if @solid_overlap_inspector.respond_to?(:end_session)
+    ensure
+      @overlap_session_started = false
     end
 
     def add_overlap_issue(first, second, result)
@@ -658,6 +741,25 @@ module SeoulSpaceVerify
       group.respond_to?(:manifold?) && group.manifold?
     rescue StandardError
       false
+    end
+
+    def entity_visible_state?(entity)
+      return false if entity.respond_to?(:hidden?) && entity.hidden?
+
+      layer = entity.layer if entity.respond_to?(:layer)
+      layer_and_folders_visible?(layer)
+    rescue StandardError
+      false
+    end
+
+    def layer_and_folders_visible?(layer)
+      current = layer
+      while current
+        return false if current.respond_to?(:visible?) && !current.visible?
+
+        current = current.respond_to?(:folder) ? current.folder : nil
+      end
+      true
     end
 
     def parent_entities(entity)

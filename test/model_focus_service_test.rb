@@ -6,6 +6,12 @@ require_relative '../seoul_space_verify/model_focus_service'
 class ModelFocusServiceTest < Minitest::Test
   FakeEntity = Struct.new(:valid?)
 
+  FakeFace = Struct.new(:valid?) do
+    def typename
+      'Face'
+    end
+  end
+
   class FakeSelection < Array
     def add(entities)
       concat(Array(entities))
@@ -84,6 +90,20 @@ class ModelFocusServiceTest < Minitest::Test
     end
   end
 
+  class FaceFocusModel < FakeModel
+    attr_reader :active_view
+
+    def initialize(face:, **options)
+      super(**options)
+      @face = face
+      @active_view = FakeView.new
+    end
+
+    def find_entity_by_persistent_id(persistent_id)
+      persistent_id == 42 ? @face : nil
+    end
+  end
+
   class PairModel < FakeModel
     attr_reader :entities, :active_view
 
@@ -140,6 +160,79 @@ class ModelFocusServiceTest < Minitest::Test
 
     assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal false, service.restore[:restored]
+  end
+
+  def test_focus_face_hides_rest_selects_and_frames_only_the_face
+    original_selection = FakeEntity.new(true)
+    face = FakeFace.new(true)
+    model = FaceFocusModel.new(
+      face: face,
+      active_path: [:existing_context],
+      selection: [original_selection],
+      inactive_hidden: false
+    )
+    service = SeoulSpaceVerify::ModelFocusService.new
+    framed = []
+    service.define_singleton_method(:frame_face) do |focused_model, focused_face, instance_path|
+      framed << [focused_model, focused_face, instance_path]
+    end
+
+    result = service.focus_face(model, '10.20', '42')
+
+    assert result[:ok]
+    assert_equal ['resolved:10.20'], model.active_path
+    assert_equal true, model.rendering_options['InactiveHidden']
+    assert_equal [face], model.selection
+    assert_equal [[model, face, ['resolved:10.20']]], framed
+    assert_nil model.active_view.zoomed
+
+    restored = service.restore
+
+    assert restored[:ok]
+    assert_equal [:existing_context], model.active_path
+    assert_equal false, model.rendering_options['InactiveHidden']
+    assert_equal [original_selection], model.selection
+  end
+
+  def test_face_camera_spec_frames_only_the_face_with_nonnegative_up_z
+    service = SeoulSpaceVerify::ModelFocusService.new
+    horizontal = service.send(
+      :face_camera_spec,
+      [[-2.0, -1.0, 0.0], [2.0, -1.0, 0.0], [2.0, 1.0, 0.0], [-2.0, 1.0, 0.0]],
+      [0.0, 0.0, -1.0],
+      perspective: true,
+      fov: 60.0,
+      fov_is_height: true,
+      aspect: 2.0
+    )
+
+    assert_in_delta 0.0, horizontal[:target][0], 1.0e-9
+    assert_in_delta 0.0, horizontal[:target][1], 1.0e-9
+    assert_in_delta 0.0, horizontal[:target][2], 1.0e-9
+    assert_operator horizontal[:up][2], :>=, 0.0
+    horizontal_direction = normalized_direction(horizontal[:eye], horizontal[:target])
+    assert_in_delta 0.0, horizontal_direction[0], 1.0e-9
+    assert_in_delta 0.0, horizontal_direction[1], 1.0e-9
+    assert_in_delta 1.0, horizontal_direction[2], 1.0e-9
+
+    vertical = service.send(
+      :face_camera_spec,
+      [[0.0, -2.0, -1.0], [0.0, 2.0, -1.0], [0.0, 2.0, 1.0], [0.0, -2.0, 1.0]],
+      [1.0, 0.0, 0.0],
+      perspective: true,
+      fov: 60.0,
+      fov_is_height: true,
+      aspect: 2.0
+    )
+
+    assert_in_delta 0.0, vertical[:target][0], 1.0e-9
+    assert_in_delta 0.0, vertical[:target][1], 1.0e-9
+    assert_in_delta 0.0, vertical[:target][2], 1.0e-9
+    assert_operator vertical[:up][2], :>, 0.0
+    vertical_direction = normalized_direction(vertical[:eye], vertical[:target])
+    assert_in_delta(-1.0, vertical_direction[0], 1.0e-9)
+    assert_in_delta 0.0, vertical_direction[1], 1.0e-9
+    assert_in_delta 0.0, vertical_direction[2], 1.0e-9
   end
 
   def test_focus_pair_isolates_both_paths_and_restore_recovers_visibility
@@ -220,5 +313,14 @@ class ModelFocusServiceTest < Minitest::Test
     refute service.focus_pair(model, ['one'])[:ok]
     refute service.focus_pair(model, ['one', 'missing'])[:ok]
     refute service.restore[:restored]
+  end
+
+  private
+
+  def normalized_direction(eye, target)
+    vector = target.zip(eye).map { |target_value, eye_value| target_value - eye_value }
+    length = Math.sqrt(vector.sum { |value| value * value })
+
+    vector.map { |value| value / length }
   end
 end

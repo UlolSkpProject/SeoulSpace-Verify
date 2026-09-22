@@ -5,6 +5,9 @@ module SeoulSpaceVerify
   class ModelFocusService
     HIDE_REST_OF_MODEL_KEY = 'InactiveHidden'.freeze
     DRAW_HIDDEN_KEYS = %w[DrawHiddenGeometry DrawHiddenObjects].freeze
+    CAMERA_FRAME_MARGIN = 1.25
+    VECTOR_EPSILON = 1.0e-9
+    MIN_CAMERA_DISTANCE = 1.0e-4
 
     def focus(model, persistent_id_path)
       return error('Focus할 Group 경로가 없습니다.') if persistent_id_path.to_s.empty?
@@ -23,6 +26,36 @@ module SeoulSpaceVerify
     rescue StandardError => e
       restore
       error("Group Focus 중 오류가 발생했습니다: #{e.message}")
+    end
+
+    def focus_face(model, persistent_id_path, entity_id)
+      return error('Focus할 Group 경로가 없습니다.') if persistent_id_path.to_s.empty?
+      return error('Focus할 Face ID가 없습니다.') if entity_id.to_s.empty?
+
+      remember_state(model)
+      reset_current_focus(model)
+      instance_path = model.instance_path_from_pid_path(persistent_id_path.to_s)
+      unless instance_path
+        restore
+        return error('Focus할 Group을 찾을 수 없습니다.')
+      end
+
+      model.active_path = instance_path
+      model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
+      face = find_entity(model, entity_id)
+      unless face?(face)
+        restore
+        return error('Focus할 Face를 찾을 수 없습니다.')
+      end
+
+      model.selection.clear
+      model.selection.add([face])
+      frame_face(model, face, instance_path)
+
+      { ok: true }
+    rescue StandardError => e
+      restore
+      error("Face Focus 중 오류가 발생했습니다: #{e.message}")
     end
 
     def focus_pair(model, persistent_id_paths)
@@ -179,6 +212,210 @@ module SeoulSpaceVerify
       model.active_view.invalidate if model.active_view.respond_to?(:invalidate)
     rescue StandardError
       nil
+    end
+
+    def frame_face(model, face, instance_path)
+      view = model.active_view
+      current_camera = view.camera
+      world_points, world_normal = face_world_geometry(face, instance_path)
+      spec = face_camera_spec(
+        world_points,
+        world_normal,
+        perspective: current_camera.perspective?,
+        fov: current_camera.fov,
+        fov_is_height: current_camera.respond_to?(:fov_is_height?) && current_camera.fov_is_height?,
+        aspect: viewport_aspect(view)
+      )
+
+      camera = Sketchup::Camera.new(
+        Geom::Point3d.new(*spec[:eye]),
+        Geom::Point3d.new(*spec[:target]),
+        Geom::Vector3d.new(*spec[:up]),
+        spec[:perspective],
+        spec[:fov]
+      )
+      if spec[:perspective]
+        camera.aspect_ratio = 0.0 if camera.respond_to?(:aspect_ratio=)
+      else
+        camera.height = spec[:height]
+      end
+
+      view.camera = camera
+      view.invalidate if view.respond_to?(:invalidate)
+    end
+
+    def face_world_geometry(face, instance_path)
+      local_points = face.outer_loop.vertices.map(&:position)
+      raise ArgumentError, 'Face 꼭짓점이 부족합니다.' if local_points.length < 3
+
+      origin = local_points.first
+      second_index = (1...local_points.length).find do |index|
+        (local_points[index] - origin).length > VECTOR_EPSILON
+      end
+      third_index = (1...local_points.length).find do |index|
+        next false if index == second_index
+
+        first_edge = local_points[second_index] - origin
+        second_edge = local_points[index] - origin
+        first_edge.cross(second_edge).length > VECTOR_EPSILON
+      end
+      raise ArgumentError, 'Face 평면을 계산할 수 없습니다.' unless second_index && third_index
+
+      transformation = instance_path.transformation
+      transformed = local_points.map { |point| point.transform(transformation) }
+      world_normal = (transformed[second_index] - transformed.first).cross(
+        transformed[third_index] - transformed.first
+      )
+      transformed_face_normal = face.normal.transform(transformation)
+      world_normal.reverse! if coordinate_dot(coordinates(world_normal), coordinates(transformed_face_normal)).negative?
+
+      [
+        transformed.map { |point| coordinates(point) },
+        normalize_coordinates(coordinates(world_normal))
+      ]
+    end
+
+    def face_camera_spec(points, normal, perspective:, fov:, fov_is_height:, aspect:)
+      raise ArgumentError, 'Face 좌표가 부족합니다.' if points.length < 3
+
+      normal = normalize_coordinates(normal)
+      up = reject_axis([0.0, 0.0, 1.0], normal)
+      up = reject_axis([0.0, 1.0, 0.0], normal) if coordinate_length(up) < VECTOR_EPSILON
+      up = reject_axis([1.0, 0.0, 0.0], normal) if coordinate_length(up) < VECTOR_EPSILON
+      up = normalize_coordinates(up)
+
+      direction = coordinate_scale(normal, -1.0)
+      right = normalize_coordinates(coordinate_cross(direction, up))
+      up = normalize_coordinates(coordinate_cross(right, direction))
+      if up[2] < -VECTOR_EPSILON
+        up = coordinate_scale(up, -1.0)
+        right = normalize_coordinates(coordinate_cross(direction, up))
+      end
+      up[2] = 0.0 if up[2].abs < VECTOR_EPSILON
+
+      origin = points.first
+      offsets = points.map { |point| coordinate_subtract(point, origin) }
+      horizontal = offsets.map { |offset| coordinate_dot(offset, right) }
+      vertical = offsets.map { |offset| coordinate_dot(offset, up) }
+      horizontal_min, horizontal_max = horizontal.minmax
+      vertical_min, vertical_max = vertical.minmax
+      horizontal_mid = (horizontal_min + horizontal_max) * 0.5
+      vertical_mid = (vertical_min + vertical_max) * 0.5
+      target = coordinate_add(
+        origin,
+        coordinate_add(
+          coordinate_scale(right, horizontal_mid),
+          coordinate_scale(up, vertical_mid)
+        )
+      )
+
+      half_width = [(horizontal_max - horizontal_min) * 0.5, VECTOR_EPSILON].max
+      half_height = [(vertical_max - vertical_min) * 0.5, VECTOR_EPSILON].max
+      safe_aspect = aspect.to_f.positive? ? aspect.to_f : 1.0
+      safe_fov = [[fov.to_f, 1.0].max, 120.0].min
+
+      if perspective
+        measured_half_angle = safe_fov * Math::PI / 360.0
+        if fov_is_height
+          vertical_half_angle = measured_half_angle
+          horizontal_half_angle = Math.atan(Math.tan(vertical_half_angle) * safe_aspect)
+        else
+          horizontal_half_angle = measured_half_angle
+          vertical_half_angle = Math.atan(Math.tan(horizontal_half_angle) / safe_aspect)
+        end
+        distance = [
+          half_width / Math.tan(horizontal_half_angle),
+          half_height / Math.tan(vertical_half_angle),
+          MIN_CAMERA_DISTANCE
+        ].max * CAMERA_FRAME_MARGIN
+        height = nil
+      else
+        height = [
+          half_height * 2.0,
+          half_width * 2.0 / safe_aspect,
+          MIN_CAMERA_DISTANCE
+        ].max * CAMERA_FRAME_MARGIN
+        diagonal = Math.sqrt((half_width * 2.0)**2 + (half_height * 2.0)**2)
+        distance = [diagonal * 2.0, height * 2.0, MIN_CAMERA_DISTANCE].max
+      end
+
+      {
+        eye: coordinate_add(target, coordinate_scale(normal, distance)),
+        target: target,
+        up: up,
+        perspective: perspective,
+        fov: safe_fov,
+        height: height
+      }
+    end
+
+    def viewport_aspect(view)
+      width = view.respond_to?(:vpwidth) ? view.vpwidth.to_f : 0.0
+      height = view.respond_to?(:vpheight) ? view.vpheight.to_f : 0.0
+      return 1.0 unless width.positive? && height.positive?
+
+      width / height
+    end
+
+    def coordinates(value)
+      [value.x.to_f, value.y.to_f, value.z.to_f]
+    end
+
+    def reject_axis(vector, axis)
+      coordinate_subtract(vector, coordinate_scale(axis, coordinate_dot(vector, axis)))
+    end
+
+    def normalize_coordinates(vector)
+      length = coordinate_length(vector)
+      raise ArgumentError, '길이가 0인 벡터입니다.' if length < VECTOR_EPSILON
+
+      coordinate_scale(vector, 1.0 / length)
+    end
+
+    def coordinate_length(vector)
+      Math.sqrt(coordinate_dot(vector, vector))
+    end
+
+    def coordinate_dot(first, second)
+      first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
+    end
+
+    def coordinate_cross(first, second)
+      [
+        first[1] * second[2] - first[2] * second[1],
+        first[2] * second[0] - first[0] * second[2],
+        first[0] * second[1] - first[1] * second[0]
+      ]
+    end
+
+    def coordinate_add(first, second)
+      [first[0] + second[0], first[1] + second[1], first[2] + second[2]]
+    end
+
+    def coordinate_subtract(first, second)
+      [first[0] - second[0], first[1] - second[1], first[2] - second[2]]
+    end
+
+    def coordinate_scale(vector, scale)
+      [vector[0] * scale, vector[1] * scale, vector[2] * scale]
+    end
+
+    def find_entity(model, entity_id)
+      persistent_id = Integer(entity_id)
+      if model.respond_to?(:find_entity_by_persistent_id)
+        return model.find_entity_by_persistent_id(persistent_id)
+      end
+
+      entities = model.active_entities if model.respond_to?(:active_entities)
+      Array(entities&.to_a).find do |entity|
+        entity.respond_to?(:persistent_id) && entity.persistent_id == persistent_id
+      end
+    rescue ArgumentError, TypeError
+      nil
+    end
+
+    def face?(entity)
+      valid_entity?(entity) && entity.respond_to?(:typename) && entity.typename.to_s == 'Face'
     end
 
     def duplicate_path(path)

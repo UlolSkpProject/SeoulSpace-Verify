@@ -10,15 +10,47 @@ module Sketchup
   end
 end
 
+module Geom
+  class Transformation
+    attr_reader :offset, :angle
+
+    def initialize(offset = [0.0, 0.0, 0.0], angle = 0.0)
+      @offset = offset
+      @angle = angle
+    end
+
+    def self.translation(offset)
+      new(offset)
+    end
+
+    def *(other)
+      cos = Math.cos(angle)
+      sin = Math.sin(angle)
+      x = offset[0] + (cos * other.offset[0]) - (sin * other.offset[1])
+      y = offset[1] + (sin * other.offset[0]) + (cos * other.offset[1])
+      self.class.new([x, y, offset[2] + other.offset[2]], angle + other.angle)
+    end
+
+    def inverse
+      cos = Math.cos(angle)
+      sin = Math.sin(angle)
+      x = (-cos * offset[0]) - (sin * offset[1])
+      y = (sin * offset[0]) - (cos * offset[1])
+      self.class.new([x, y, -offset[2]], -angle)
+    end
+  end
+end
+
 class ApplicationTest < Minitest::Test
   class FakeModel
-    attr_accessor :selection, :active_path
-    attr_reader :operations
+    attr_accessor :selection, :active_path, :path
+    attr_reader :operations, :layers
 
     def initialize(selection)
       @selection = selection
       @active_path = nil
       @operations = []
+      @layers = FakeTags.new
     end
 
     def start_operation(name, transparent)
@@ -34,9 +66,54 @@ class ApplicationTest < Minitest::Test
     end
   end
 
-  FakeEntity = Struct.new(:typename, :name, :persistent_id, keyword_init: true)
+  FakeEntity = Struct.new(:typename, :name, :persistent_id, :parent, :deleted, keyword_init: true) do
+    def valid?
+      !deleted
+    end
+  end
+  FakeTag = Struct.new(:name)
+  class FakeTags
+    attr_reader :items
+
+    def initialize
+      @items = {}
+    end
+
+    def [](name)
+      @items[name]
+    end
+
+    def add(name)
+      @items[name] ||= FakeTag.new(name)
+    end
+  end
+
+  class FakeMoveGroup
+    attr_accessor :transformation, :layer, :parent
+    attr_reader :name, :persistent_id
+
+    def initialize(name, persistent_id)
+      @name = name
+      @persistent_id = persistent_id
+      @transformation = Geom::Transformation.new
+    end
+
+    def typename
+      'Group'
+    end
+
+    def locked?
+      false
+    end
+  end
   FakeInspector = Struct.new(:result) do
-    def inspect(_root, _ancestor_path = [], _rule_ids = nil, _inspection_type = 'modeling')
+    def inspect(
+      _root,
+      _ancestor_path = [],
+      _rule_ids = nil,
+      _inspection_type = 'modeling',
+      _overlap_scope = 'all'
+    )
       result
     end
   end
@@ -44,24 +121,85 @@ class ApplicationTest < Minitest::Test
     def advance
       events.shift
     end
+
+    def cancel
+      @cancelled = true
+    end
+
+    def cancelled?
+      @cancelled == true
+    end
   end
-  FakeIncrementalInspector = Struct.new(:session, :inspection_type) do
-    def begin_inspection(_root, _ancestor_path = [], _rule_ids = nil, type = 'modeling')
+  FakeIncrementalInspector = Struct.new(:session, :inspection_type, :overlap_scope) do
+    def begin_inspection(
+      _root,
+      _ancestor_path = [],
+      _rule_ids = nil,
+      type = 'modeling',
+      scope = 'all'
+    )
       self.inspection_type = type
+      self.overlap_scope = scope
       session
     end
   end
   FakeMaterialService = Struct.new(:removed_count) do
-    def remove_edge_materials(_root)
+    attr_reader :last_root
+
+    def remove_edge_materials(root)
+      @last_root = root
       removed_count
     end
   end
 
+  class FakeBoundingBoxInspector
+    attr_reader :bounding_box, :modeling, :ancestor_path, :rule_ids
+
+    def initialize(session: nil, result: nil, removed_count: 0)
+      @session = session
+      @result = result || { ok: true, passed: true, issue_count: 0, rules: [] }
+      @removed_count = removed_count
+    end
+
+    def begin_inspection(bounding_box, modeling, ancestor_path, rule_ids)
+      record(bounding_box, modeling, ancestor_path, rule_ids)
+      @session
+    end
+
+    def inspect(bounding_box, modeling, ancestor_path = [], rule_ids = nil)
+      record(bounding_box, modeling, ancestor_path, rule_ids)
+      @result
+    end
+
+    def remove_materials(bounding_box)
+      @bounding_box = bounding_box
+      @removed_count
+    end
+
+    def world_center_xy(_bounding_box, _ancestor_path)
+      [1.0, 2.0]
+    end
+
+    private
+
+    def record(bounding_box, modeling, ancestor_path, rule_ids)
+      @bounding_box = bounding_box
+      @modeling = modeling
+      @ancestor_path = ancestor_path
+      @rule_ids = rule_ids
+    end
+  end
+
   class FakeFocusService
-    attr_reader :focused_paths
+    attr_reader :focused_paths, :focused_face
 
     def focus_pair(_model, paths)
       @focused_paths = paths
+      { ok: true }
+    end
+
+    def focus_face(_model, path, entity_id)
+      @focused_face = [path, entity_id]
       { ok: true }
     end
 
@@ -73,7 +211,7 @@ class ApplicationTest < Minitest::Test
   class FakePairInspector
     attr_reader :requested_ids
 
-    def overlap_geometry(ids)
+    def overlap_geometry(ids, _inspection_type = nil)
       @requested_ids = ids
       { triangles: [:triangle], lines: [:line] }
     end
@@ -105,19 +243,106 @@ class ApplicationTest < Minitest::Test
     Sketchup.active_model = nil
   end
 
-  def test_requires_exactly_one_group
-    Sketchup.active_model = FakeModel.new([])
-    refute @application.selection_payload[:ok]
+  def test_target_capture_requires_exactly_one_group
+    model = FakeModel.new([])
+    Sketchup.active_model = model
 
-    Sketchup.active_model.selection = [entity('Group'), entity('Group')]
-    refute @application.selection_payload[:ok]
+    %w[modeling rm bounding_box].each do |role|
+      assert_includes @application.capture_group_target(role)[:message], '하나를 선택'
 
-    Sketchup.active_model.selection = [entity('ComponentInstance')]
-    refute @application.selection_payload[:ok]
+      model.selection = [entity('Group'), entity('Group')]
+      assert_includes @application.capture_group_target(role)[:message], '하나만 선택'
+
+      model.selection = [entity('ComponentInstance')]
+      assert_includes @application.capture_group_target(role)[:message], 'Component'
+
+      nested = entity('Group', 'Nested')
+      nested.parent = Object.new
+      model.selection = [nested]
+      assert_includes @application.capture_group_target(role)[:message], '최상위'
+      model.selection = []
+    end
   end
 
-  def test_accepts_one_group
+  def test_deleted_target_is_invalidated_and_does_not_reappear
+    target = entity('Group', 'RM')
+    model = FakeModel.new([target])
+    Sketchup.active_model = model
+    assert @application.capture_group_target('rm')[:ok]
+
+    target.deleted = true
+    refute @application.selection_payload('rm')[:ok]
+    assert_nil @application.selection_payload('rm').dig(:targets, :rm)
+
+    target.deleted = false
+    refute @application.selection_payload('rm')[:ok]
+  end
+
+  def test_model_switch_invalidates_all_role_targets_permanently
+    first_model = FakeModel.new([])
+    Sketchup.active_model = first_model
+    %w[modeling rm bounding_box].each do |role|
+      capture_target(@application, role, entity('Group', role))
+    end
+    assert_equal 3, @application.selection_payload('modeling')[:targets].length
+
+    Sketchup.active_model = FakeModel.new([])
+    assert_empty @application.selection_payload('modeling')[:targets]
+
+    Sketchup.active_model = first_model
+    assert_empty @application.selection_payload('modeling')[:targets]
+  end
+
+  def test_model_switch_prevents_action_on_previously_inspected_group
+    material_service = FakeMaterialService.new(1)
+    application = SeoulSpaceVerify::Application.new(
+      FakeInspector.new({ ok: true, passed: true, issue_count: 0, rules: [] }),
+      material_service
+    )
     Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
+    assert application.capture_group_target('modeling')[:ok]
+    assert application.inspect_selected_group('modeling')[:ok]
+
+    next_model = FakeModel.new([])
+    Sketchup.active_model = next_model
+    result = application.remove_edge_materials
+
+    refute result[:ok]
+    assert_empty next_model.operations
+    assert_nil material_service.last_root
+  end
+
+  def test_only_groups_in_model_top_level_entities_can_be_assigned
+    top_level = entity('Group', 'Top')
+    nested = entity('Group', 'Nested')
+    model = FakeModel.new([top_level])
+    model.define_singleton_method(:entities) { [top_level] }
+    Sketchup.active_model = model
+
+    assert @application.capture_group_target('modeling')[:ok]
+    model.selection = [nested]
+    result = @application.capture_group_target('rm')
+
+    refute result[:ok]
+    assert_includes result[:message], '최상위'
+    assert_equal 'Top', result.dig(:targets, :modeling, :name)
+  end
+
+  def test_capture_does_not_change_group_geometry_or_start_an_operation
+    target = FakeMoveGroup.new('Modeling', 1)
+    model = FakeModel.new([target])
+    Sketchup.active_model = model
+
+    assert @application.capture_group_target('modeling')[:ok]
+    assert_equal [target], model.selection
+    assert_equal [0.0, 0.0, 0.0], target.transformation.offset
+    assert_empty model.operations
+  end
+
+  def test_capture_keeps_modeling_group_after_sketchup_selection_changes
+    Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
+    @application.capture_group_target('modeling')
+    Sketchup.active_model.selection = []
 
     payload = @application.selection_payload
 
@@ -125,19 +350,277 @@ class ApplicationTest < Minitest::Test
     assert_equal 'Modeling', payload[:selection][:name]
   end
 
-  def test_rm_selection_uses_the_same_group_validation
+  def test_selection_payload_reports_current_model_filename
+    model = FakeModel.new([])
+    model.path = 'C:\\Projects\\Seoul Tower.skp'
+    Sketchup.active_model = model
+
+    assert_equal 'Seoul Tower.skp', @application.selection_payload[:model_filename]
+    assert_equal 'Seoul Tower.skp', @application.selection_payload('bounding_box')[:model_filename]
+
+    model.path = ''
+    assert_equal '저장되지 않은 모델', @application.selection_payload[:model_filename]
+  end
+
+  def test_captured_group_can_be_reassigned
+    first_group = entity('Group', 'First')
+    model = FakeModel.new([first_group])
+    Sketchup.active_model = model
+
+    first = @application.capture_group_target('modeling')
+    assert first[:ok]
+    assert_equal [first_group], model.selection
+
+    second_group = entity('Group', 'Second')
+    model.selection = [second_group]
+    second = @application.capture_group_target('modeling')
+
+    assert second[:ok]
+    assert_equal 'Second', second.dig(:targets, :modeling, :name)
+    assert_equal [second_group], model.selection
+  end
+
+  def test_failed_capture_does_not_clear_existing_targets
+    modeling = entity('Group', 'Modeling')
+    Sketchup.active_model = FakeModel.new([modeling])
+    @application.capture_group_target('modeling')
+    Sketchup.active_model.selection = []
+
+    failure = @application.capture_group_target('rm')
+
+    refute failure[:ok]
+    assert_equal 'Modeling', failure[:targets][:modeling][:name]
+    assert @application.selection_payload('modeling')[:ok]
+  end
+
+  def test_rm_target_is_captured_independently
     Sketchup.active_model = FakeModel.new([entity('Group', 'Room Data')])
+    @application.capture_group_target('rm')
+    Sketchup.active_model.selection = []
 
     payload = @application.selection_payload('rm')
 
     assert payload[:ok]
     assert_equal 'rm', payload[:inspection_type]
     assert_equal 'Room Data', payload[:selection][:name]
+  end
 
-    Sketchup.active_model.selection = []
-    error = @application.selection_payload('rm')
-    refute error[:ok]
-    assert_includes error[:message], 'RM Group'
+  def test_bounding_box_targets_are_assigned_explicitly_without_name_or_selection_order
+    bounding_box = entity('Group', 'Group A')
+    modeling = entity('Group', 'Group B')
+    Sketchup.active_model = FakeModel.new([])
+    capture_target(@application, 'modeling', modeling)
+    capture_target(@application, 'bounding_box', bounding_box)
+
+    payload = @application.selection_payload('bounding_box')
+
+    assert payload[:ok]
+    assert_equal 'Group A', payload[:selections][:bounding_box][:name]
+    assert_equal 'Group B', payload[:selections][:modeling][:name]
+  end
+
+  def test_bounding_box_requires_separate_modeling_target
+    Sketchup.active_model = FakeModel.new([])
+    capture_target(@application, 'bounding_box', entity('Group', 'BoundingBox'))
+    payload = @application.selection_payload('bounding_box')
+
+    refute payload[:ok]
+    assert_equal 'BoundingBox', payload[:targets][:bounding_box][:name]
+    assert_nil payload[:targets][:modeling]
+  end
+
+  def test_bounding_box_inspection_routes_both_roles_to_the_dedicated_inspector
+    session = FakeInspectionSession.new([], 0, 0, 2)
+    bbox_inspector = FakeBoundingBoxInspector.new(session: session)
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    modeling = entity('Group', 'Modeling')
+    bounding_box = entity('Group', 'BoundingBox')
+    Sketchup.active_model = FakeModel.new([])
+    capture_target(application, 'modeling', modeling)
+    capture_target(application, 'bounding_box', bounding_box)
+
+    payload = application.start_selected_group_inspection(
+      %w[bounding_box_solid_aabb bounding_box_center],
+      'bounding_box'
+    )
+
+    assert payload[:ok]
+    assert_same bounding_box, bbox_inspector.bounding_box
+    assert_same modeling, bbox_inspector.modeling
+    assert_equal %w[bounding_box_solid_aabb bounding_box_center], bbox_inspector.rule_ids
+    assert_equal 'BoundingBox', payload[:selections][:bounding_box][:name]
+  end
+
+  def test_bounding_box_material_removal_is_undoable_and_reruns_the_same_pair
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    bbox_inspector = FakeBoundingBoxInspector.new(result: inspection, removed_count: 4)
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    bounding_box = entity('Group', 'BoundingBox')
+    modeling = entity('Group', 'Modeling')
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    capture_target(application, 'bounding_box', bounding_box)
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group('bounding_box')
+
+    result = application.remove_bounding_box_materials
+
+    assert result[:ok]
+    assert_equal 4, result[:removed_count]
+    assert_equal inspection, result[:inspection]
+    assert_same bounding_box, bbox_inspector.bounding_box
+    assert_same modeling, bbox_inspector.modeling
+    assert_equal [[:start, 'Remove BoundingBox Materials', true], [:commit]], model.operations
+  end
+
+  def test_bounding_box_tag_action_creates_then_reuses_tag_and_reruns_inspection
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    bbox_inspector = FakeBoundingBoxInspector.new(result: inspection)
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    bounding_box = FakeMoveGroup.new('BoundingBox', 1)
+    modeling = FakeMoveGroup.new('Modeling', 2)
+    capture_target(application, 'bounding_box', bounding_box)
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group('bounding_box')
+
+    created = application.assign_bounding_box_tag
+
+    assert created[:ok], created[:message]
+    assert_equal 'boundingbox', bounding_box.layer.name
+    assert_equal 1, model.layers.items.length
+    assert_equal inspection, created[:inspection]
+    assert_equal [[:start, 'Assign BoundingBox Tag', true], [:commit]], model.operations
+
+    bounding_box.layer = FakeTag.new('other')
+    reused = application.assign_bounding_box_tag
+
+    assert reused[:ok], reused[:message]
+    assert_same model.layers['boundingbox'], bounding_box.layer
+    assert_equal 1, model.layers.items.length
+    assert_same bounding_box, bbox_inspector.bounding_box
+    assert_same modeling, bbox_inspector.modeling
+  end
+
+  def test_bounding_box_center_correction_moves_all_three_groups_together
+    bbox_inspector = FakeBoundingBoxInspector.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    modeling = FakeMoveGroup.new('Modeling', 1)
+    rm = FakeMoveGroup.new('RM', 2)
+    bounding_box = FakeMoveGroup.new('BoundingBox', 3)
+    capture_target(application, 'modeling', modeling)
+    capture_target(application, 'rm', rm)
+    capture_target(application, 'bounding_box', bounding_box)
+
+    result = application.move_bounding_box_to_origin
+
+    assert result[:ok], result[:message]
+    [modeling, rm, bounding_box].each do |group|
+      assert_equal [-1.0, -2.0, 0.0], group.transformation.offset
+    end
+    assert_equal [[:start, 'Move Verification Groups to Origin', true], [:commit]], model.operations
+    assert_same bounding_box, bbox_inspector.bounding_box
+    assert_same modeling, bbox_inspector.modeling
+  end
+
+  def test_bounding_box_center_correction_requires_all_three_targets
+    Sketchup.active_model = FakeModel.new([])
+    capture_target(@application, 'modeling', entity('Group', 'Modeling'))
+    capture_target(@application, 'bounding_box', entity('Group', 'BoundingBox'))
+
+    result = @application.move_bounding_box_to_origin
+
+    refute result[:ok]
+    assert_includes result[:message], '모두 지정'
+  end
+
+  def test_nested_group_cannot_replace_an_existing_bounding_box_target
+    bbox_inspector = FakeBoundingBoxInspector.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    modeling = FakeMoveGroup.new('Modeling', 1)
+    rm = FakeMoveGroup.new('RM', 2)
+    bounding_box = FakeMoveGroup.new('BoundingBox', 3)
+    capture_target(application, 'modeling', modeling)
+    capture_target(application, 'rm', rm)
+    capture_target(application, 'bounding_box', bounding_box)
+    nested = FakeMoveGroup.new('Nested', 4)
+    nested.parent = modeling
+    model.active_path = [modeling]
+    model.selection = [nested]
+
+    result = application.capture_group_target('bounding_box')
+
+    refute result[:ok]
+    assert_includes result[:message], '최상위'
+    assert_equal 'BoundingBox', result.dig(:targets, :bounding_box, :name)
+    assert_equal [0.0, 0.0, 0.0], bounding_box.transformation.offset
+    assert_empty model.operations
+  end
+
+  def test_group_under_rotated_parent_is_not_captured_or_transformed
+    bbox_inspector = FakeBoundingBoxInspector.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    parent = FakeMoveGroup.new('Rotated Parent', 4)
+    parent.transformation = Geom::Transformation.new([0.0, 0.0, 0.0], Math::PI / 2.0)
+    modeling = FakeMoveGroup.new('Modeling', 1)
+    rm = FakeMoveGroup.new('RM', 2)
+    bounding_box = FakeMoveGroup.new('BoundingBox', 3)
+    modeling.parent = parent
+    model.active_path = [parent]
+    model.selection = [modeling]
+
+    result = application.capture_group_target('modeling')
+
+    refute result[:ok]
+    assert_includes result[:message], '최상위'
+    assert_nil result.dig(:targets, :modeling)
+    [modeling, rm, bounding_box].each do |group|
+      assert_equal [0.0, 0.0, 0.0], group.transformation.offset
+    end
+    assert_empty model.operations
   end
 
   def test_edge_material_removal_is_undoable_and_returns_fresh_inspection
@@ -148,6 +631,7 @@ class ApplicationTest < Minitest::Test
     )
     model = FakeModel.new([entity('Group', 'Modeling')])
     Sketchup.active_model = model
+    capture_target(application, 'modeling', model.selection.first)
     application.inspect_selected_group
 
     result = application.remove_edge_materials
@@ -159,6 +643,29 @@ class ApplicationTest < Minitest::Test
       [:start, 'Remove Modeling Edge Materials', true],
       [:commit]
     ], model.operations
+  end
+
+  def test_cached_modeling_action_uses_modeling_target_after_rm_was_inspected
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    material_service = FakeMaterialService.new(2)
+    application = SeoulSpaceVerify::Application.new(
+      FakeInspector.new(inspection),
+      material_service
+    )
+    modeling = entity('Group', 'Modeling')
+    rm = entity('Group', 'RM')
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    capture_target(application, 'rm', rm)
+    application.inspect_selected_group('modeling')
+    application.inspect_selected_group('rm')
+
+    result = application.remove_edge_materials('modeling')
+
+    assert result[:ok]
+    assert_same modeling, material_service.last_root
+    assert_equal [:start, 'Remove Modeling Edge Materials', true], model.operations.first
   end
 
   def test_material_service_is_created_for_pre_reload_application_instance
@@ -184,6 +691,7 @@ class ApplicationTest < Minitest::Test
     application = SeoulSpaceVerify::Application.new(inspector)
     Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
 
+    capture_target(application, 'modeling', Sketchup.active_model.selection.first)
     start = application.start_selected_group_inspection
     first = application.advance_modeling_inspection
     last = application.advance_modeling_inspection
@@ -198,6 +706,19 @@ class ApplicationTest < Minitest::Test
     refute application.advance_modeling_inspection[:ok]
   end
 
+  def test_cancelling_incremental_inspection_cleans_up_the_session
+    session = FakeInspectionSession.new([], 2, 1, 1)
+    application = SeoulSpaceVerify::Application.new(FakeIncrementalInspector.new(session))
+    Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
+
+    capture_target(application, 'modeling', Sketchup.active_model.selection.first)
+    application.start_selected_group_inspection
+    application.cancel_modeling_inspection
+
+    assert session.cancelled?
+    refute application.advance_modeling_inspection[:ok]
+  end
+
   def test_rm_inspection_type_is_passed_to_the_shared_inspector
     session = FakeInspectionSession.new(
       [{ ok: true, completed: true, current: 1, total: 1, inspection: {} }],
@@ -209,6 +730,7 @@ class ApplicationTest < Minitest::Test
     application = SeoulSpaceVerify::Application.new(inspector)
     Sketchup.active_model = FakeModel.new([entity('Group', 'RM')])
 
+    capture_target(application, 'rm', Sketchup.active_model.selection.first)
     payload = application.start_selected_group_inspection(['material'], 'rm')
 
     assert payload[:ok]
@@ -217,14 +739,56 @@ class ApplicationTest < Minitest::Test
     assert_equal 'rm', inspector.inspection_type
   end
 
+  def test_overlap_scope_is_normalized_and_passed_to_the_inspector
+    session = FakeInspectionSession.new(
+      [{ ok: true, completed: true, current: 1, total: 1, inspection: {} }],
+      2,
+      1,
+      1
+    )
+    inspector = FakeIncrementalInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
+
+    capture_target(application, 'modeling', Sketchup.active_model.selection.first)
+    payload = application.start_selected_group_inspection(
+      ['solid_overlap'],
+      'modeling',
+      'visible'
+    )
+
+    assert payload[:ok]
+    assert_equal 'visible', payload[:overlap_scope]
+    assert_equal 'visible', inspector.overlap_scope
+  end
+
   def test_incremental_inspection_requires_at_least_one_selected_rule
     application = SeoulSpaceVerify::Application.new
     Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
 
+    capture_target(application, 'modeling', Sketchup.active_model.selection.first)
     result = application.start_selected_group_inspection([])
 
     refute result[:ok]
     assert_includes result[:message], '하나 이상 선택'
+  end
+
+  def test_focus_model_face_delegates_path_and_entity_id
+    focus_service = FakeFocusService.new
+    overlay_service = FakeOverlayService.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      overlay_service
+    )
+    Sketchup.active_model = FakeModel.new([])
+
+    result = application.focus_model_face('10.20', '42')
+
+    assert result[:ok]
+    assert_equal ['10.20', '42'], focus_service.focused_face
+    assert_equal 1, overlay_service.clear_count
   end
 
   def test_focus_model_groups_delegates_both_instance_paths
@@ -268,6 +832,11 @@ class ApplicationTest < Minitest::Test
   end
 
   private
+
+  def capture_target(application, role, target)
+    Sketchup.active_model.selection = [target]
+    application.capture_group_target(role)
+  end
 
   def entity(type, name = '')
     FakeEntity.new(typename: type, name: name, persistent_id: 42)

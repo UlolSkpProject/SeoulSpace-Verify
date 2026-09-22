@@ -30,9 +30,13 @@ class SolidOverlapInspectorTest < Minitest::Test
   end
 
   class Bounds
+    attr_reader :min, :max
+
     def initialize(minimum, maximum)
       @minimum = minimum
       @maximum = maximum
+      @min = minimum
+      @max = maximum
     end
 
     def corner(index)
@@ -62,7 +66,17 @@ class SolidOverlapInspectorTest < Minitest::Test
       polygon_mesh
     end
   end
-  PolygonMesh = Struct.new(:polygons) do
+  class PolygonMesh
+    attr_reader :polygons
+
+    def initialize(polygons = [])
+      @polygons = polygons.dup
+    end
+
+    def add_polygon(polygon)
+      @polygons << polygon
+    end
+
     def count_polygons
       polygons.length
     end
@@ -72,6 +86,222 @@ class SolidOverlapInspectorTest < Minitest::Test
     end
   end
   GeometryDefinition = Struct.new(:entities)
+
+  class ShellFace
+    attr_accessor :edges
+    attr_reader :loops, :outer_loop
+
+    def initialize(bounds)
+      minimum = bounds.min
+      maximum = bounds.max
+      vertices = [
+        Vertex.new(Point.new(minimum.x, minimum.y, minimum.z)),
+        Vertex.new(Point.new(maximum.x, minimum.y, minimum.z)),
+        Vertex.new(Point.new(maximum.x, maximum.y, maximum.z)),
+        Vertex.new(Point.new(minimum.x, maximum.y, maximum.z))
+      ]
+      @outer_loop = ShellLoop.new(vertices, true)
+      @loops = [@outer_loop]
+      @edges = []
+    end
+
+    def typename
+      'Face'
+    end
+
+  end
+
+  class ShellLoop
+    attr_reader :vertices
+
+    def initialize(vertices, outer)
+      @vertices = vertices
+      @outer = outer
+    end
+
+    def outer?
+      @outer
+    end
+  end
+
+  class ShellEdge
+    attr_reader :faces
+
+    def initialize(faces)
+      @faces = faces
+    end
+
+    def typename
+      'Edge'
+    end
+  end
+
+  ShellSpec = Struct.new(:id, :bounds)
+
+  class MultiShellDefinition
+    attr_reader :entities
+
+    def initialize(shells)
+      @entities = shells.flat_map do |shell|
+        face = ShellFace.new(shell.bounds)
+        edge = ShellEdge.new([face])
+        face.edges = [edge]
+        [face, edge]
+      end
+    end
+  end
+
+  class ShellDefinition
+    attr_reader :id, :bounds
+
+    def initialize(id, bounds)
+      @id = id
+      @bounds = bounds
+    end
+
+    def manifold?
+      true
+    end
+  end
+
+  class ShellOperand
+    attr_accessor :definition
+    attr_reader :entities, :transformation
+
+    def initialize(target)
+      @target = target
+      @entities = ShellBuildEntities.new(self, target)
+      @transformation = Translation.new(0, 0, 0)
+    end
+
+    def intersect(other)
+      pair = [definition.id, other.definition.id]
+      @target.boolean_pairs << pair
+      @target.results[pair]
+    end
+  end
+
+  class ShellBuildEntities
+    attr_reader :face_count
+
+    def initialize(group, target)
+      @group = group
+      @target = target
+      @face_count = 0
+      @points = []
+    end
+
+    def build
+      yield self
+      coordinates = @points.map { |point| [point.x, point.y, point.z] }
+      minimum = 3.times.map { |axis| coordinates.map { |row| row[axis] }.min }
+      maximum = 3.times.map { |axis| coordinates.map { |row| row[axis] }.max }
+      spec = @target.specs.find do |candidate|
+        [candidate.bounds.min.x, candidate.bounds.min.y, candidate.bounds.min.z] == minimum &&
+          [candidate.bounds.max.x, candidate.bounds.max.y, candidate.bounds.max.z] == maximum
+      end
+      return unless spec
+
+      @group.definition = ShellDefinition.new(spec.id, spec.bounds)
+    end
+
+    def add_face(outer_loop, holes: [])
+      @points.concat(outer_loop)
+      @points.concat(holes.flatten(1))
+      @face_count += 1
+      Object.new
+    end
+  end
+
+  class ShellTargetEntities
+    attr_reader :boolean_pairs, :groups, :results, :specs
+
+    def initialize(specs, results)
+      @specs = specs
+      @results = results
+      @boolean_pairs = []
+      @groups = []
+    end
+
+    def add_group
+      ShellOperand.new(self).tap { |group| @groups << group }
+    end
+  end
+
+  ShellInspector = SeoulSpaceVerify::SolidOverlapInspector
+
+  class SessionShellGroup
+    attr_accessor :definition
+    attr_reader :entities, :transformation, :attributes
+
+    def initialize(target, definition = nil, transformation = nil)
+      @target = target
+      @definition = definition
+      @transformation = transformation || Translation.new(0, 0, 0)
+      @entities = ShellBuildEntities.new(self, target)
+      @attributes = {}
+    end
+
+    def make_unique; end
+
+    def set_attribute(dictionary, key, value)
+      @attributes[[dictionary, key]] = value
+    end
+
+    def intersect(other)
+      pair = [definition.id, other.definition.id]
+      @target.boolean_pairs << pair
+      @target.results[pair]
+    end
+  end
+
+  class SessionWorkspaceEntities
+    attr_reader :source_groups
+
+    def initialize(target)
+      @target = target
+      @source_groups = []
+    end
+
+    def add_group
+      SessionShellGroup.new(@target).tap { |group| @source_groups << group }
+    end
+
+    def add_instance(definition, transformation)
+      SessionShellGroup.new(@target, definition, transformation)
+    end
+  end
+
+  class SessionWorkspace
+    attr_accessor :name, :hidden
+    attr_reader :entities, :transformation, :attributes
+
+    def initialize(target)
+      @entities = SessionWorkspaceEntities.new(target)
+      @transformation = Translation.new(0, 0, 0)
+      @attributes = {}
+    end
+
+    def set_attribute(dictionary, key, value)
+      @attributes[[dictionary, key]] = value
+    end
+  end
+
+  class SessionTargetEntities
+    attr_reader :boolean_pairs, :results, :specs, :workspace
+
+    def initialize(specs, results)
+      @specs = specs
+      @results = results
+      @boolean_pairs = []
+    end
+
+    def add_group
+      raise 'Workspace must be created only once' if @workspace
+
+      @workspace = SessionWorkspace.new(self)
+    end
+  end
 
   class BooleanResult
     attr_reader :volume, :definition, :transformation
@@ -152,7 +382,7 @@ class SolidOverlapInspectorTest < Minitest::Test
 
   def test_boolean_intersection_uses_disposable_copies_and_aborts_operation
     model = Model.new
-    inspector = SeoulSpaceVerify::SolidOverlapInspector.new(-> { model })
+    inspector = ShellInspector.new(-> { model })
     target = TargetEntities.new(BooleanResult.new(2.0))
     first = { group: Group.new(:definition_a), transformation: :first }
     second = { group: Group.new(:definition_b), transformation: :second }
@@ -163,6 +393,105 @@ class SolidOverlapInspectorTest < Minitest::Test
     assert result[:overlap]
     assert_in_delta 2.0 * (25.4**3), result[:volume_mm3]
     assert target.instances.all?(&:unique_called)
+    assert_equal [
+      [:start, 'Check Modeling Solid Overlap', true],
+      [:abort]
+    ], model.operations
+  end
+
+  def test_disconnected_shells_are_intersected_individually_and_combined
+    first_specs = [
+      shell_spec(:first_a, [0, 0, 0], [2, 2, 2]),
+      shell_spec(:first_b, [10, 10, 10], [12, 12, 12])
+    ]
+    second_specs = [
+      shell_spec(:second_a, [1, 1, 1], [3, 3, 3]),
+      shell_spec(:second_b, [11, 11, 11], [13, 13, 13])
+    ]
+    results = {
+      %i[first_a second_a] => geometry_result(1.0, 1),
+      %i[first_b second_b] => geometry_result(2.0, 11)
+    }
+    target = ShellTargetEntities.new(first_specs + second_specs, results)
+    model = Model.new
+    inspector = ShellInspector.new(-> { model })
+
+    result = inspector.inspect_pair(
+      shell_context(first_specs),
+      shell_context(second_specs),
+      target
+    )
+
+    assert result[:ok]
+    assert result[:overlap]
+    assert_in_delta 3.0, result[:volume_in3]
+    assert_equal [
+      %i[first_a second_a],
+      %i[first_b second_b]
+    ], target.boolean_pairs
+    assert_equal 6, result[:overlay_geometry][:triangles].length
+    assert_equal [1.0, 1.0, 1.0], result[:overlay_geometry][:bounds][:min]
+    assert_equal [12.0, 12.0, 11.0], result[:overlay_geometry][:bounds][:max]
+  end
+
+  def test_disconnected_shells_do_not_use_the_aggregate_boolean_result
+    first_specs = [shell_spec(:wall, [0, 0, 0], [20, 20, 20])]
+    second_specs = [
+      shell_spec(:column_a, [2, 2, 2], [3, 3, 3]),
+      shell_spec(:column_b, [4, 4, 4], [5, 5, 5])
+    ]
+    target = ShellTargetEntities.new(first_specs + second_specs, {})
+    model = Model.new
+    inspector = ShellInspector.new(-> { model })
+
+    result = inspector.inspect_pair(
+      shell_context(first_specs),
+      shell_context(second_specs),
+      target
+    )
+
+    assert result[:ok]
+    refute result[:overlap]
+    assert_equal 0.0, result[:volume_in3]
+    assert_equal [
+      %i[wall column_a],
+      %i[wall column_b]
+    ], target.boolean_pairs
+  end
+
+  def test_session_copies_all_shells_once_and_tags_their_sources
+    first_specs = [shell_spec(:first, [0, 0, 0], [2, 2, 2])]
+    second_specs = [shell_spec(:second, [1, 1, 1], [3, 3, 3])]
+    target = SessionTargetEntities.new(
+      first_specs + second_specs,
+      { %i[first second] => geometry_result(1.0, 1) }
+    )
+    first = shell_context(first_specs).merge(path: %w[Modeling First])
+    second = shell_context(second_specs).merge(path: %w[Modeling Second])
+    model = Model.new
+    inspector = ShellInspector.new(-> { model })
+
+    inspector.begin_session([first, second], target)
+    result = inspector.inspect_pair(first, second, target)
+
+    assert result[:ok]
+    assert result[:overlap]
+    assert_equal [%i[first second]], target.boolean_pairs
+    assert_equal 2, target.workspace.entities.source_groups.length
+    assert target.workspace.entities.source_groups.all? do |group|
+      group.entities.face_count == 1
+    end
+    source_paths = target.workspace.entities.source_groups.map do |group|
+      group.attributes.fetch([
+        SeoulSpaceVerify::SolidOverlapInspector::ATTRIBUTE_DICTIONARY,
+        'source_path'
+      ])
+    end
+    assert_equal ['Modeling > First', 'Modeling > Second'], source_paths
+    assert target.workspace.hidden
+    assert_equal [[:start, 'Check Modeling Solid Overlap', true]], model.operations
+
+    assert inspector.end_session
     assert_equal [
       [:start, 'Check Modeling Solid Overlap', true],
       [:abort]
@@ -257,6 +586,32 @@ class SolidOverlapInspectorTest < Minitest::Test
   end
 
   private
+
+  def shell_spec(id, minimum, maximum)
+    ShellSpec.new(
+      id,
+      Bounds.new(Point.new(*minimum), Point.new(*maximum))
+    )
+  end
+
+  def shell_context(specs)
+    {
+      group: Group.new(MultiShellDefinition.new(specs)),
+      transformation: Translation.new(0, 0, 0)
+    }
+  end
+
+  def geometry_result(volume, offset)
+    points = [
+      Point.new(offset, offset, offset),
+      Point.new(offset + 1, offset, offset),
+      Point.new(offset, offset + 1, offset)
+    ]
+    BooleanResult.new(
+      volume,
+      definition: GeometryDefinition.new([Face.new(PolygonMesh.new([points]))])
+    )
+  end
 
   def context(minimum, maximum, transformation)
     {

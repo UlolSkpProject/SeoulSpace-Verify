@@ -12,10 +12,22 @@ class ModelingInspectorTest < Minitest::Test
     :back_material,
     :entities,
     :manifold,
+    :hidden,
+    :layer,
     keyword_init: true
   ) do
     def manifold?
       manifold == true
+    end
+
+    def hidden?
+      hidden == true
+    end
+  end
+
+  FakeLayer = Struct.new(:visible) do
+    def visible?
+      visible != false
     end
   end
 
@@ -45,6 +57,17 @@ class ModelingInspectorTest < Minitest::Test
   def setup
     @next_id = 0
     @inspector = SeoulSpaceVerify::ModelingInspector.new
+  end
+
+  def test_overlap_overlay_cache_is_kept_separately_for_modeling_and_rm
+    root = group('Root', entities: [])
+    @inspector.begin_inspection(root, [], ['material'], 'modeling')
+    @inspector.instance_variable_get(:@overlap_geometry_cache)['1:2'] = :modeling_geometry
+    @inspector.begin_inspection(root, [], ['material'], 'rm')
+    @inspector.instance_variable_get(:@overlap_geometry_cache)['1:2'] = :rm_geometry
+
+    assert_equal :modeling_geometry, @inspector.overlap_geometry(%w[2 1], 'modeling')
+    assert_equal :rm_geometry, @inspector.overlap_geometry(%w[1 2], 'rm')
   end
 
   def test_valid_group_hierarchy_passes
@@ -317,6 +340,89 @@ class ModelingInspectorTest < Minitest::Test
     )
   end
 
+  def test_overlap_workspace_session_is_opened_once_and_closed_after_last_pair
+    calls = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
+      solids = contexts.select { |context| context[:leaf] && context[:solid] }
+      [[solids[0], solids[1]]]
+    end
+    overlap_inspector.define_singleton_method(:begin_session) do |contexts, target_entities|
+      calls << [:begin, contexts.map { |context| context[:group] }, target_entities]
+    end
+    overlap_inspector.define_singleton_method(:inspect_pair) do |first, second, _entities, _transform|
+      calls << [:inspect, first[:group], second[:group]]
+      { ok: true, overlap: false, volume_mm3: 0.0 }
+    end
+    overlap_inspector.define_singleton_method(:end_session) { calls << [:end] }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
+    first = group('First', entities: [entity('Face')], solid: true)
+    second = group('Second', entities: [entity('Face')], solid: true)
+    root = group('Modeling', entities: [first, second])
+
+    session = inspector.begin_inspection(root, [], ['solid_overlap'])
+    event = session.advance
+
+    assert event[:completed]
+    assert_equal :begin, calls[0][0]
+    assert_equal [first, second], calls[0][1]
+    assert_equal [:inspect, first, second], calls[1]
+    assert_equal [:end], calls[2]
+  end
+
+  def test_cancelling_overlap_inspection_closes_workspace_session
+    calls = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
+      solids = contexts.select { |context| context[:leaf] && context[:solid] }
+      [[solids[0], solids[1]], [solids[0], solids[2]]]
+    end
+    overlap_inspector.define_singleton_method(:begin_session) do |_contexts, _target_entities|
+      calls << :begin
+    end
+    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities, _transform|
+      calls << :inspect
+      { ok: true, overlap: false, volume_mm3: 0.0 }
+    end
+    overlap_inspector.define_singleton_method(:end_session) { calls << :end }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
+    solids = 3.times.map do |index|
+      group("Solid #{index}", entities: [entity('Face')], solid: true)
+    end
+    root = group('Modeling', entities: solids)
+
+    session = inspector.begin_inspection(root, [], ['solid_overlap'])
+    session.advance
+    session.cancel
+
+    assert_equal %i[begin inspect end], calls
+  end
+
+  def test_visible_overlap_scope_excludes_hidden_solids_and_hidden_ancestors
+    candidates = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
+      candidates.concat(contexts.select { |context| context[:leaf] && context[:solid] })
+      []
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
+    visible = group('Visible', entities: [entity('Face')], solid: true)
+    hidden = group('Hidden', entities: [entity('Face')], solid: true, hidden: true)
+    tagged_off = group(
+      'Tag off',
+      entities: [entity('Face')],
+      solid: true,
+      layer: FakeLayer.new(false)
+    )
+    nested = group('Nested', entities: [entity('Face')], solid: true)
+    hidden_parent = group('Hidden parent', entities: [nested], hidden: true)
+    root = group('Modeling', entities: [visible, hidden, tagged_off, hidden_parent])
+
+    inspector.begin_inspection(root, [], ['solid_overlap'], 'modeling', 'visible')
+
+    assert_equal [visible], candidates.map { |context| context[:group] }
+  end
+
   def test_only_selected_rules_are_run_and_returned
     orientation_inspector = Object.new
     orientation_inspector.define_singleton_method(:reversed_faces) do |_group|
@@ -352,17 +458,35 @@ class ModelingInspectorTest < Minitest::Test
     end
   end
 
-  def group(name, entities:, solid: false, material: nil)
+  def group(
+    name,
+    entities:,
+    solid: false,
+    material: nil,
+    hidden: false,
+    layer: nil
+  )
     entity(
       'Group',
       name: name,
       entities: entities,
       manifold: solid,
-      material: material
+      material: material,
+      hidden: hidden,
+      layer: layer
     )
   end
 
-  def entity(type, name: '', material: nil, back_material: nil, entities: nil, manifold: false)
+  def entity(
+    type,
+    name: '',
+    material: nil,
+    back_material: nil,
+    entities: nil,
+    manifold: false,
+    hidden: false,
+    layer: nil
+  )
     @next_id += 1
     FakeEntity.new(
       typename: type,
@@ -371,7 +495,9 @@ class ModelingInspectorTest < Minitest::Test
       material: material,
       back_material: back_material,
       entities: entities,
-      manifold: manifold
+      manifold: manifold,
+      hidden: hidden,
+      layer: layer
     )
   end
 end

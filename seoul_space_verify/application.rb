@@ -5,27 +5,39 @@ require_relative 'modeling_inspector'
 require_relative 'modeling_material_service'
 require_relative 'model_focus_service'
 require_relative 'overlap_overlay'
+require_relative 'bounding_box_inspector'
 
 module SeoulSpaceVerify
   class Application
     INSPECTION_TYPES = {
       'modeling' => 'Modeling',
-      'rm' => 'RM'
+      'rm' => 'RM',
+      'bounding_box' => 'BoundingBox'
     }.freeze
 
     def initialize(
       inspector = ModelingInspector.new,
       material_service = ModelingMaterialService.new,
       focus_service = ModelFocusService.new,
-      overlay_service = OverlapOverlayService.new
+      overlay_service = OverlapOverlayService.new,
+      bounding_box_inspector = BoundingBoxInspector.new
     )
       @inspector = inspector
       @material_service = material_service
       @focus_service = focus_service
       @overlay_service = overlay_service
+      @bounding_box_inspector = bounding_box_inspector
       @inspected_root = nil
+      @inspected_modeling_root = nil
+      @bounding_box_target = nil
+      @modeling_target = nil
+      @rm_target = nil
+      @inspected_bounding_box_paths = nil
       @inspection_session = nil
       @inspection_type = 'modeling'
+      @overlap_scope = 'all'
+      @inspection_rule_ids_by_type = {}
+      @inspection_overlap_scopes = {}
     end
 
     def refresh_selection(inspection_type = nil)
@@ -34,28 +46,87 @@ module SeoulSpaceVerify
       focus_service.restore
       @inspection_type = normalize_inspection_type(inspection_type)
       @inspected_root = nil
+      @inspected_modeling_root = nil
+      @inspected_bounding_box_paths = nil
+      @inspected_ancestor_path = nil
       @inspection_rule_ids = nil
+      @inspection_rule_ids_by_type.clear
+      @inspection_overlap_scopes.clear
       selection_payload(@inspection_type)
     end
+
+    def capture_group_target(role, inspection_type = nil)
+      @inspection_type = normalize_inspection_type(inspection_type) if inspection_type
+      unless %w[bounding_box modeling rm].include?(role.to_s)
+        return bounding_box_target_error('지정할 Group 역할을 확인할 수 없습니다.')
+      end
+
+      model = Sketchup.active_model
+      return bounding_box_target_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      selection = model.selection
+      return bounding_box_target_error('SketchUp에서 Group 하나를 선택하세요.') if selection.nil? || selection.empty?
+      return bounding_box_target_error('Group을 하나만 선택하세요.') unless selection.length == 1
+      if selection.first.respond_to?(:typename) && selection.first.typename.to_s == 'ComponentInstance'
+        return bounding_box_target_error('Component는 지정할 수 없습니다. Group을 선택하세요.')
+      end
+      return bounding_box_target_error('선택한 항목이 Group이 아닙니다.') unless group?(selection.first)
+      return bounding_box_target_error('Outliner의 최상위 Group을 선택하세요.') unless top_level_group?(selection.first, model)
+
+      target = selection.first
+      other = role.to_s == 'bounding_box' ? @modeling_target : @bounding_box_target
+      if role.to_s != 'rm' && valid_bounding_box_target?(other, model) && other[:entity] == target
+        return bounding_box_target_error('BoundingBox와 Modeling에는 서로 다른 Group을 지정하세요.')
+      end
+
+      cancel_modeling_inspection
+      overlay_service.clear
+      focus_service.restore
+      @inspected_root = nil
+      @inspected_modeling_root = nil
+      @inspected_bounding_box_paths = nil
+      @inspection_rule_ids = nil
+      @inspection_rule_ids_by_type.clear
+      @inspection_overlap_scopes.clear
+      captured = {
+        entity: target,
+        model: model,
+        ancestor_path: []
+      }
+      instance_variable_set("@#{role}_target", captured)
+      payload = selection_payload(@inspection_type)
+      payload[:ok] = true
+      payload[:captured_role] = role.to_s
+      payload[:message] = "#{inspection_label(role)} Group을 지정했습니다."
+      if role.to_s == 'bounding_box' && !payload.dig(:targets, :modeling)
+        payload[:message] += ' BoundingBox 검사에는 Modeling 그룹도 지정하세요.'
+      end
+      payload
+    rescue StandardError => e
+      bounding_box_target_error("Group을 지정할 수 없습니다: #{e.message}")
+    end
+
+    alias capture_bounding_box_target capture_group_target
 
     def selection_payload(inspection_type = nil)
       type = normalize_inspection_type(inspection_type)
       label = inspection_label(type)
-      selection = active_selection
-      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless selection
-      return selection_error("SketchUp에서 #{label} Group 하나를 선택하세요.") if selection.empty?
-      return selection_error("#{label} Group 하나만 선택해야 합니다.") unless selection.length == 1
+      invalidate_targets(Sketchup.active_model)
+      return bounding_box_selection_payload(Sketchup.active_model) if type == 'bounding_box'
 
-      root = selection.first
-      return selection_error('선택한 객체가 Group이 아닙니다.') unless group?(root)
+      model = Sketchup.active_model
+      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      target = target_for(type)
+      root = target[:entity] if valid_bounding_box_target?(target, model)
 
       {
-        ok: true,
+        ok: !root.nil?,
         inspection_type: type,
-        selection: {
-          name: entity_name(root),
-          entity_id: entity_identifier(root)
-        }
+        model_filename: model_filename(model),
+        selection: root && entity_summary(root),
+        targets: target_summaries(model),
+        message: root ? nil : "#{label} Group을 지정하세요."
       }
     rescue StandardError => e
       selection_error("선택 항목을 확인할 수 없습니다: #{e.message}")
@@ -63,13 +134,31 @@ module SeoulSpaceVerify
 
     def inspect_selected_group(inspection_type = nil)
       @inspection_type = normalize_inspection_type(inspection_type)
+      @overlap_scope = 'all'
       selection_state = selection_payload(@inspection_type)
       return selection_state unless selection_state[:ok]
 
-      root = active_selection.first
-      result = @inspector.inspect(root, active_instance_path, nil, @inspection_type)
+      if @inspection_type == 'bounding_box'
+        root = @bounding_box_target[:entity]
+        modeling_root = @modeling_target[:entity]
+        paths = bounding_box_target_paths
+        result = bounding_box_inspector.inspect(root, modeling_root, paths)
+        @inspected_modeling_root = modeling_root
+        @inspected_bounding_box_paths = paths
+      else
+        root = target_for(@inspection_type)[:entity]
+        result = @inspector.inspect(
+          root,
+          target_ancestor_path(@inspection_type),
+          nil,
+          @inspection_type,
+          @overlap_scope
+        )
+        @inspected_modeling_root = nil
+      end
       @inspected_root = root
       @inspection_rule_ids = nil
+      @inspection_rule_ids_by_type[@inspection_type] = nil
       result
     rescue StandardError => e
       {
@@ -78,28 +167,52 @@ module SeoulSpaceVerify
       }
     end
 
-    def start_selected_group_inspection(rule_ids = nil, inspection_type = nil)
+    def start_selected_group_inspection(
+      rule_ids = nil,
+      inspection_type = nil,
+      overlap_scope = 'all'
+    )
       @inspection_type = normalize_inspection_type(inspection_type)
+      @overlap_scope = normalize_overlap_scope(overlap_scope)
       @inspected_root = nil
+      @inspected_modeling_root = nil
+      @inspected_bounding_box_paths = nil
       selection_state = selection_payload(@inspection_type)
       return selection_state unless selection_state[:ok]
 
       selected_rule_ids = if rule_ids.nil?
-                            ModelingInspector::RULE_DEFINITIONS.keys.map(&:to_s)
+                            inspection_rule_definitions.keys.map(&:to_s)
                           else
                             Array(rule_ids).map(&:to_s).reject(&:empty?)
                           end
       return selection_error('점검할 항목을 하나 이상 선택하세요.') if selected_rule_ids.empty?
 
-      root = active_selection.first
-      @inspection_session = @inspector.begin_inspection(
-        root,
-        active_instance_path,
-        selected_rule_ids,
-        @inspection_type
-      )
+      if @inspection_type == 'bounding_box'
+        root = @bounding_box_target[:entity]
+        modeling_root = @modeling_target[:entity]
+        paths = bounding_box_target_paths
+        @inspection_session = bounding_box_inspector.begin_inspection(
+          root,
+          modeling_root,
+          paths,
+          selected_rule_ids
+        )
+        @inspected_modeling_root = modeling_root
+        @inspected_bounding_box_paths = paths
+      else
+        root = target_for(@inspection_type)[:entity]
+        @inspection_session = @inspector.begin_inspection(
+          root,
+          target_ancestor_path(@inspection_type),
+          selected_rule_ids,
+          @inspection_type,
+          @overlap_scope
+        )
+      end
       @inspected_root = root
       @inspection_rule_ids = selected_rule_ids
+      @inspection_rule_ids_by_type[@inspection_type] = selected_rule_ids
+      @inspection_overlap_scopes[@inspection_type] = @overlap_scope
       {
         ok: true,
         root: selection_state[:selection],
@@ -107,11 +220,15 @@ module SeoulSpaceVerify
         solid_count: @inspection_session.solid_count,
         overlap_pair_count: @inspection_session.overlap_pair_count,
         selected_rule_ids: selected_rule_ids,
-        inspection_type: @inspection_type
+        inspection_type: @inspection_type,
+        overlap_scope: @overlap_scope,
+        selections: selection_state[:selections]
       }
     rescue StandardError => e
       @inspection_session = nil
       @inspected_root = nil
+      @inspected_modeling_root = nil
+      @inspected_bounding_box_paths = nil
       {
         ok: false,
         message: "#{inspection_label} 점검을 준비하는 중 오류가 발생했습니다: #{e.message}"
@@ -126,6 +243,7 @@ module SeoulSpaceVerify
       @inspection_session = nil if payload[:completed]
       payload
     rescue StandardError => e
+      session.cancel if session&.respond_to?(:cancel)
       @inspection_session = nil
       {
         ok: false,
@@ -135,11 +253,15 @@ module SeoulSpaceVerify
     end
 
     def cancel_modeling_inspection
+      @inspection_session.cancel if @inspection_session&.respond_to?(:cancel)
       @inspection_session = nil
     end
 
-    def remove_edge_materials
-      perform_material_operation("Remove #{inspection_label} Edge Materials") do |root|
+    def remove_edge_materials(inspection_type = nil)
+      perform_model_operation(
+        "Remove #{inspection_label(inspection_type || @inspection_type)} Edge Materials",
+        inspection_type
+      ) do |root|
         removed_count = material_service.remove_edge_materials(root)
         {
           removed_count: removed_count,
@@ -148,8 +270,112 @@ module SeoulSpaceVerify
       end
     end
 
-    def remove_back_face_material(entity_id)
-      perform_material_operation('Remove BackFace Material') do |root|
+    def remove_bounding_box_materials(inspection_type = nil)
+      perform_model_operation('Remove BoundingBox Materials', inspection_type) do |root|
+        removed_count = bounding_box_inspector.remove_materials(root)
+        {
+          removed_count: removed_count,
+          message: "BoundingBox 내부 Face와 Edge의 재질 #{removed_count}개를 제거했습니다."
+        }
+      end
+    end
+
+    def assign_bounding_box_tag
+      perform_model_operation('Assign BoundingBox Tag', 'bounding_box', '태그') do |root|
+        model = Sketchup.active_model
+        raise 'BoundingBox Group의 태그를 변경할 수 없습니다.' unless root.respond_to?(:layer=)
+        raise 'SketchUp 모델의 태그 목록에 접근할 수 없습니다.' unless model.respond_to?(:layers)
+        raise '잠긴 BoundingBox Group은 태그를 변경할 수 없습니다.' if root.respond_to?(:locked?) && root.locked?
+
+        layers = model.layers
+        tag = layers[BoundingBoxInspector::TAG_NAME]
+        created = tag.nil?
+        tag ||= layers.add(BoundingBoxInspector::TAG_NAME)
+        unless tag&.respond_to?(:name) && tag.name == BoundingBoxInspector::TAG_NAME
+          raise 'boundingbox 태그를 정확한 이름으로 생성할 수 없습니다.'
+        end
+
+        root.layer = tag
+        { message: created ? 'boundingbox 태그를 생성하고 BoundingBox Group에 지정했습니다.' :
+          '기존 boundingbox 태그를 BoundingBox Group에 지정했습니다.' }
+      end
+    end
+
+    def move_bounding_box_to_origin
+      return selection_error('점검이 완료된 후 Group을 이동하세요.') if @inspection_session
+
+      model = Sketchup.active_model
+      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+      invalidate_targets(model)
+
+      targets = %w[modeling rm bounding_box].map { |role| target_for(role) }
+      unless targets.all? { |target| valid_bounding_box_target?(target, model) }
+        return selection_error('중심 보정에는 Modeling, RM, BoundingBox Group을 모두 지정해야 합니다.')
+      end
+
+      center = bounding_box_inspector.world_center_xy(
+        @bounding_box_target[:entity],
+        @bounding_box_target[:ancestor_path]
+      )
+      return selection_error('BoundingBox 중심 좌표를 계산할 수 없습니다.') unless center
+
+      delta = [-center[0], -center[1], 0.0]
+      if delta[0].abs <= BoundingBoxInspector::LINEAR_TOLERANCE_INCHES &&
+         delta[1].abs <= BoundingBoxInspector::LINEAR_TOLERANCE_INCHES
+        return selection_error('BoundingBox의 X, Y 중심이 이미 (0, 0)입니다.')
+      end
+
+      distinct_targets = targets.uniq { |target| target[:entity] }
+      top_level_targets = distinct_targets.reject do |target|
+        distinct_targets.any? do |other|
+          other != target && target[:ancestor_path].include?(other[:entity])
+        end
+      end
+      world_translation = Geom::Transformation.translation(delta)
+      changes = top_level_targets.map do |target|
+        group = target[:entity]
+        ancestors = target[:ancestor_path]
+        raise '잠긴 Group은 이동할 수 없습니다.' if ([group] + ancestors).any? do |entity|
+          entity.respond_to?(:locked?) && entity.locked?
+        end
+        raise 'Group 변환을 수정할 수 없습니다.' unless group.respond_to?(:transformation=)
+
+        parent_transform = ancestors.reduce(Geom::Transformation.new) do |combined, entity|
+          combined * entity.transformation
+        end
+        new_transform = parent_transform.inverse * world_translation *
+          parent_transform * group.transformation
+        [group, new_transform]
+      end
+
+      operation_started = false
+      model.start_operation('Move Verification Groups to Origin', true)
+      operation_started = true
+      changes.each { |group, transformation| group.transformation = transformation }
+      inspection = bounding_box_inspector.inspect(
+        @bounding_box_target[:entity],
+        @modeling_target[:entity],
+        bounding_box_target_paths,
+        @inspection_type == 'bounding_box' ? @inspection_rule_ids : nil
+      )
+      model.commit_operation
+      operation_started = false
+      @inspection_type = 'bounding_box'
+      @inspected_root = @bounding_box_target[:entity]
+      @inspected_modeling_root = @modeling_target[:entity]
+      @inspected_bounding_box_paths = bounding_box_target_paths
+      {
+        ok: true,
+        inspection: inspection,
+        message: format('세 Group을 BB 중심 기준 X %.3f mm, Y %.3f mm 이동했습니다.', delta[0] * 25.4, delta[1] * 25.4)
+      }
+    rescue StandardError => e
+      model.abort_operation if operation_started && model&.respond_to?(:abort_operation)
+      { ok: false, message: "중심 보정 중 오류가 발생했습니다: #{e.message}" }
+    end
+
+    def remove_back_face_material(entity_id, inspection_type = nil)
+      perform_model_operation('Remove BackFace Material', inspection_type) do |root|
         removed_count = material_service.remove_back_material(root, entity_id)
         {
           removed_count: removed_count,
@@ -158,8 +384,8 @@ module SeoulSpaceVerify
       end
     end
 
-    def remove_all_back_face_materials
-      perform_material_operation('Remove All BackFace Materials') do |root|
+    def remove_all_back_face_materials(inspection_type = nil)
+      perform_model_operation('Remove All BackFace Materials', inspection_type) do |root|
         removed_count = material_service.remove_unnecessary_back_materials(root)
         {
           removed_count: removed_count,
@@ -168,8 +394,8 @@ module SeoulSpaceVerify
       end
     end
 
-    def inherit_group_material(entity_id)
-      perform_material_operation('Inherit Group Material') do |root|
+    def inherit_group_material(entity_id, inspection_type = nil)
+      perform_model_operation('Inherit Group Material', inspection_type) do |root|
         result = material_service.inherit_group_material(root, entity_id)
         result.merge(
           message: inheritance_message(result)
@@ -177,8 +403,8 @@ module SeoulSpaceVerify
       end
     end
 
-    def inherit_all_group_materials
-      perform_material_operation('Inherit All Group Materials') do |root|
+    def inherit_all_group_materials(inspection_type = nil)
+      perform_model_operation('Inherit All Group Materials', inspection_type) do |root|
         result = material_service.inherit_all_group_materials(root)
         result.merge(
           message: inheritance_message(result)
@@ -195,7 +421,15 @@ module SeoulSpaceVerify
       focus_service.focus(model, persistent_id_path)
     end
 
-    def focus_model_groups(persistent_id_paths)
+    def focus_model_face(persistent_id_path, entity_id)
+      model = Sketchup.active_model
+      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      overlay_service.clear
+      focus_service.focus_face(model, persistent_id_path, entity_id)
+    end
+
+    def focus_model_groups(persistent_id_paths, inspection_type = nil)
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
@@ -204,7 +438,9 @@ module SeoulSpaceVerify
       return focus_result unless focus_result[:ok]
 
       entity_ids = Array(persistent_id_paths).map { |path| path.to_s.split('.').last }
-      geometry = @inspector.overlap_geometry(entity_ids) if @inspector.respond_to?(:overlap_geometry)
+      if @inspector.respond_to?(:overlap_geometry)
+        geometry = @inspector.overlap_geometry(entity_ids, inspection_type)
+      end
       return focus_result.merge(overlay: false) unless geometry
 
       overlay_result = overlay_service.show(model, geometry)
@@ -220,8 +456,39 @@ module SeoulSpaceVerify
 
     private
 
-    def perform_material_operation(operation_name)
-      return selection_error('점검이 완료된 후 Material을 수정하세요.') if @inspection_session
+    def activate_inspection_context(requested_type)
+      type = requested_type.to_s
+      return selection_error('검사 유형을 확인할 수 없습니다.') unless INSPECTION_TYPES.key?(type)
+      return selection_error("먼저 #{inspection_label(type)} Group 점검을 실행하세요.") unless @inspection_rule_ids_by_type.key?(type)
+
+      selection_state = selection_payload(type)
+      return selection_state unless selection_state[:ok]
+
+      @inspection_type = type
+      @inspection_rule_ids = @inspection_rule_ids_by_type[type]
+      @overlap_scope = @inspection_overlap_scopes.fetch(type, 'all')
+      if type == 'bounding_box'
+        @inspected_root = @bounding_box_target[:entity]
+        @inspected_modeling_root = @modeling_target[:entity]
+        @inspected_bounding_box_paths = bounding_box_target_paths
+      else
+        @inspected_root = target_for(type)[:entity]
+        @inspected_modeling_root = nil
+        @inspected_bounding_box_paths = nil
+        @inspected_ancestor_path = target_for(type)[:ancestor_path]
+      end
+      { ok: true }
+    end
+
+    def perform_model_operation(operation_name, requested_type = nil, kind = 'Material')
+      return selection_error("점검이 완료된 후 #{kind}을 수정하세요.") if @inspection_session
+
+      invalidate_targets(Sketchup.active_model)
+
+      if requested_type
+        context = activate_inspection_context(requested_type)
+        return context unless context[:ok]
+      end
 
       root = @inspected_root
       return selection_error("먼저 #{inspection_label} Group 점검을 실행하세요.") unless valid_entity?(root)
@@ -238,16 +505,7 @@ module SeoulSpaceVerify
       model.commit_operation
       operation_started = false
 
-      inspection = if @inspection_rule_ids
-                     @inspector.inspect(
-                       root,
-                       inspected_ancestor_path,
-                       @inspection_rule_ids,
-                       @inspection_type
-                     )
-                   else
-                     @inspector.inspect(root, inspected_ancestor_path, nil, @inspection_type)
-                   end
+      inspection = rerun_inspection(root)
 
       {
         ok: true,
@@ -257,7 +515,7 @@ module SeoulSpaceVerify
       model.abort_operation if operation_started && model&.respond_to?(:abort_operation)
       {
         ok: false,
-        message: "Material 수정 중 오류가 발생했습니다: #{e.message}"
+        message: "#{kind} 수정 중 오류가 발생했습니다: #{e.message}"
       }
     end
 
@@ -269,6 +527,31 @@ module SeoulSpaceVerify
 
     def material_service
       @material_service ||= ModelingMaterialService.new
+    end
+
+    def bounding_box_inspector
+      @bounding_box_inspector ||= BoundingBoxInspector.new
+    end
+
+    def rerun_inspection(root)
+      if @inspection_type == 'bounding_box'
+        raise 'Modeling Group을 찾을 수 없습니다.' unless valid_entity?(@inspected_modeling_root)
+
+        return bounding_box_inspector.inspect(
+          root,
+          @inspected_modeling_root,
+          @inspected_bounding_box_paths,
+          @inspection_rule_ids
+        )
+      end
+
+      @inspector.inspect(
+        root,
+        inspected_ancestor_path,
+        @inspection_rule_ids,
+        @inspection_type,
+        @overlap_scope
+      )
     end
 
     def focus_service
@@ -288,10 +571,117 @@ module SeoulSpaceVerify
       @inspected_ancestor_path || []
     end
 
+    def bounding_box_selection_payload(model)
+      return bounding_box_target_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      bounding_box = valid_bounding_box_target?(@bounding_box_target, model) ? @bounding_box_target[:entity] : nil
+      modeling = valid_bounding_box_target?(@modeling_target, model) ? @modeling_target[:entity] : nil
+      @bounding_box_target = nil unless bounding_box
+      @modeling_target = nil unless modeling
+      message = if !bounding_box && !modeling
+                  'BoundingBox와 Modeling Group을 각각 지정하세요.'
+                elsif !bounding_box
+                  'BoundingBox Group을 지정하세요.'
+                elsif !modeling
+                  'Modeling Group을 지정하세요.'
+                elsif bounding_box == modeling
+                  'BoundingBox와 Modeling에는 서로 다른 Group을 지정하세요.'
+                end
+      {
+        ok: message.nil?,
+        inspection_type: 'bounding_box',
+        model_filename: model_filename(model),
+        selection: bounding_box && entity_summary(bounding_box),
+        targets: target_summaries(model),
+        selections: {
+          bounding_box: bounding_box && entity_summary(bounding_box),
+          modeling: modeling && entity_summary(modeling)
+        },
+        message: message
+      }
+    end
+
+    def bounding_box_target_error(message)
+      model = Sketchup.active_model
+      payload = model ? selection_payload(@inspection_type) : {
+        inspection_type: @inspection_type,
+        model_filename: model_filename(model),
+        selections: { bounding_box: nil, modeling: nil },
+        targets: { bounding_box: nil, modeling: nil, rm: nil }
+      }
+      payload.merge(ok: false, message: message)
+    end
+
+    def target_for(role)
+      instance_variable_get("@#{role}_target")
+    end
+
+    def target_ancestor_path(role)
+      @inspected_ancestor_path = target_for(role)[:ancestor_path]
+    end
+
+    def target_summaries(model)
+      %w[modeling rm bounding_box].each_with_object({}) do |role, summaries|
+        target = target_for(role)
+        summaries[role.to_sym] = entity_summary(target[:entity]) if valid_bounding_box_target?(target, model)
+      end
+    end
+
+    def invalidate_targets(model)
+      invalidated = false
+      %w[modeling rm bounding_box].each do |role|
+        target = target_for(role)
+        next unless target && !valid_bounding_box_target?(target, model)
+
+        instance_variable_set("@#{role}_target", nil)
+        invalidated = true
+      end
+      return unless invalidated
+
+      cancel_modeling_inspection
+      @inspected_root = nil
+      @inspected_modeling_root = nil
+      @inspected_bounding_box_paths = nil
+      @inspected_ancestor_path = nil
+      @inspection_rule_ids = nil
+      @inspection_rule_ids_by_type.clear
+      @inspection_overlap_scopes.clear
+    end
+
+    def top_level_group?(entity, model)
+      return false unless group?(entity) && model
+      return entity.parent.equal?(model) if entity.respond_to?(:parent) && entity.parent
+      return model.entities.to_a.include?(entity) if model.respond_to?(:entities)
+
+      true
+    end
+
+    def valid_bounding_box_target?(target, model)
+      target && target[:model].equal?(model) && valid_entity?(target[:entity]) &&
+        top_level_group?(target[:entity], model)
+    end
+
+    def bounding_box_target_paths
+      {
+        bounding_box: @bounding_box_target[:ancestor_path],
+        modeling: @modeling_target[:ancestor_path]
+      }
+    end
+
+    def inspection_rule_definitions
+      return BoundingBoxInspector::RULE_DEFINITIONS if @inspection_type == 'bounding_box'
+
+      ModelingInspector::RULE_DEFINITIONS
+    end
+
     def normalize_inspection_type(inspection_type)
       candidate = inspection_type.to_s
       candidate = @inspection_type.to_s if candidate.empty?
       INSPECTION_TYPES.key?(candidate) ? candidate : 'modeling'
+    end
+
+    def normalize_overlap_scope(overlap_scope)
+      overlap_scope.to_s == 'visible' ? 'visible' : 'all'
     end
 
     def inspection_label(inspection_type = @inspection_type)
@@ -317,7 +707,14 @@ module SeoulSpaceVerify
     end
 
     def selection_error(message)
-      { ok: false, message: message }
+      { ok: false, message: message, model_filename: model_filename(Sketchup.active_model) }
+    end
+
+    def model_filename(model)
+      return '열린 모델 없음' unless model
+
+      path = model.respond_to?(:path) ? model.path.to_s : ''
+      path.empty? ? '저장되지 않은 모델' : File.basename(path.tr('\\', '/'))
     end
 
     def entity_name(entity)
@@ -325,6 +722,13 @@ module SeoulSpaceVerify
       return name unless name.empty?
 
       "Group ##{entity_identifier(entity)}"
+    end
+
+    def entity_summary(entity)
+      {
+        name: entity_name(entity),
+        entity_id: entity_identifier(entity)
+      }
     end
 
     def entity_identifier(entity)

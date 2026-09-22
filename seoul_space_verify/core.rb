@@ -37,6 +37,7 @@ module SeoulSpaceVerify
   require_relative 'material_transparency_cache'
   require_relative 'face_orientation_inspector'
   require_relative 'solid_overlap_inspector'
+  require_relative 'bounding_box_inspector'
   require_relative 'modeling_inspector'
   require_relative 'modeling_material_service'
   require_relative 'model_focus_service'

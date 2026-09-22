@@ -6,43 +6,64 @@
   var pendingInheritance = null;
   var inspectionRunning = false;
   var progressRules = [];
-  var selectionValid = false;
+  var targetSelections = {};
+  var inspectionQueue = [];
+  var inspectionResults = {};
   var activeInspectionType = 'modeling';
+  var resultsModalReturnFocus = null;
+  var inheritanceReturnFocus = null;
   var inspectionTypes = {
     modeling: {
       eyebrow: '01 · MODELING',
       label: 'Modeling',
       title: 'Modeling 점검',
-      description: '선택한 모델링 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.'
+      description: '선택한 모델링 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      placeholderTitle: '점검할 Modeling Group을 선택하세요'
     },
     rm: {
       eyebrow: '02 · RM',
       label: 'RM',
       title: 'RM 점검',
-      description: '선택한 RM 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.'
+      description: '선택한 RM 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      placeholderTitle: '점검할 RM Group을 선택하세요'
+    },
+    bounding_box: {
+      eyebrow: '03 · BOUNDING BOX',
+      label: 'BoundingBox',
+      title: 'BoundingBox 점검',
+      description: 'BoundingBox 형상, 중심 좌표, 내부 재질, 실제 Modeling Bounds와의 일치를 점검합니다.',
+      placeholderTitle: '점검할 BoundingBox와 Modeling Group을 선택하세요'
     }
   };
 
   function cacheElements() {
     elements.overallStatus = document.getElementById('overall-status');
+    elements.modelFilename = document.getElementById('model-filename');
     elements.inspectionNavItems = Array.prototype.slice.call(
       document.querySelectorAll('[data-inspection-type]')
     );
     elements.workspaceEyebrow = document.getElementById('workspace-eyebrow');
     elements.workspaceTitle = document.getElementById('workspace-title');
     elements.workspaceDescription = document.getElementById('workspace-description');
-    elements.selectionTitle = document.getElementById('selection-title');
-    elements.selectionGuide = document.getElementById('selection-guide');
-    elements.inspectionOptionGrid = document.getElementById('inspection-option-grid');
     elements.placeholderTitle = document.getElementById('placeholder-title');
-    elements.selectionName = document.getElementById('selection-name');
+    elements.targetChecks = Array.prototype.slice.call(document.querySelectorAll('[data-target-check]'));
+    elements.targetCaptureButtons = Array.prototype.slice.call(document.querySelectorAll('[data-capture-role]'));
     elements.selectionMessage = document.getElementById('selection-message');
+    elements.resultsModal = document.getElementById('results-modal');
+    elements.resultsModalHeading = document.getElementById('results-modal-heading');
+    elements.resultsModalContent = document.getElementById('results-modal-content');
+    elements.resultsModalClose = document.getElementById('results-modal-close');
+    elements.resultsActionMessage = document.getElementById('results-action-message');
     elements.refreshSelection = document.getElementById('refresh-selection-button');
     elements.inspect = document.getElementById('inspect-button');
-    elements.inspectionOptions = document.getElementById('inspection-options');
-    elements.inspectionOptionCount = document.getElementById('inspection-option-count');
+    elements.inspectionOptionCounts = Array.prototype.slice.call(
+      document.querySelectorAll('[data-option-count]')
+    );
     elements.inspectionRuleInputs = Array.prototype.slice.call(
       document.querySelectorAll('[data-inspection-rule]')
+    );
+    elements.solidOverlapScopes = Array.prototype.slice.call(
+      document.querySelectorAll('.inspection-scope-select')
     );
     elements.placeholder = document.getElementById('inspection-placeholder');
     elements.results = document.getElementById('inspection-results');
@@ -62,6 +83,39 @@
     elements.inheritanceConfirm = document.getElementById('inheritance-confirm-button');
   }
 
+  function mountResultsModal() {
+    elements.resultsModalHeading.appendChild(document.querySelector('.workspace-header'));
+    elements.resultsModalContent.appendChild(elements.placeholder);
+    elements.resultsModalContent.appendChild(elements.results);
+  }
+
+  function updateModalState() {
+    document.body.classList.toggle('modal-open',
+      !elements.resultsModal.hidden || !elements.inheritanceModal.hidden);
+  }
+
+  function openResultsModal(returnFocus) {
+    if (elements.resultsModal.hidden) {
+      resultsModalReturnFocus = returnFocus || document.activeElement;
+    }
+    elements.resultsModal.hidden = false;
+    updateModalState();
+    elements.resultsModalClose.focus();
+  }
+
+  function closeResultsModal() {
+    if (elements.resultsModal.hidden) return;
+
+    restoreFocusIfActive();
+    elements.resultsModal.hidden = true;
+    updateModalState();
+    if (resultsModalReturnFocus && resultsModalReturnFocus.isConnected &&
+        elements.inheritanceModal.hidden) {
+      resultsModalReturnFocus.focus();
+    }
+    resultsModalReturnFocus = null;
+  }
+
   function setOverallStatus(text, state) {
     elements.overallStatus.className = 'status' + (state ? ' ' + state : '');
     elements.overallStatus.innerHTML = '<i aria-hidden="true"></i>' + escapeHtml(text);
@@ -71,40 +125,29 @@
     var config = inspectionTypes[type] || inspectionTypes.modeling;
     activeInspectionType = inspectionTypes[type] ? type : 'modeling';
     elements.workspaceEyebrow.textContent = config.eyebrow;
-    elements.workspaceTitle.textContent = config.title;
+    elements.workspaceTitle.textContent = config.title + ' 결과';
     elements.workspaceDescription.textContent = config.description;
-    elements.selectionTitle.textContent = config.label + ' Group 선택';
-    elements.selectionGuide.textContent = 'SketchUp 모델에서 점검할 ' + config.label + ' Group 하나를 선택하세요.';
-    elements.inspectionOptionGrid.setAttribute('aria-label', config.label + ' 점검 항목');
-    elements.placeholderTitle.textContent = '점검할 ' + config.label + ' Group을 선택하세요';
+    elements.placeholderTitle.textContent = config.placeholderTitle;
     elements.progressBar.setAttribute('aria-label', config.label + ' 점검 진행률');
-    elements.inspectionNavItems.forEach(function (button) {
-      var active = button.getAttribute('data-inspection-type') === activeInspectionType;
-      button.classList.toggle('active', active);
-      if (active) {
-        button.setAttribute('aria-current', 'page');
-      } else {
-        button.removeAttribute('aria-current');
-      }
-    });
+    updateResultButtons();
+    updateRuleVisibility();
+    updateInspectionOptions();
   }
 
   function switchInspectionType(type) {
     if (inspectionRunning || !inspectionTypes[type] || type === activeInspectionType) return;
 
-    focusActive = false;
-    clearFocusVisual();
+    restoreFocusIfActive();
     activeInspectionType = type;
-    selectionValid = false;
     progressRules = [];
     applyInspectionType(type);
-    resetResults();
-    elements.selectionName.textContent = '선택 확인 중...';
-    elements.selectionName.classList.add('invalid');
-    elements.selectionMessage.textContent = '';
-    elements.inspect.disabled = true;
-    setOverallStatus('선택 확인', '');
-    global.sketchup.refreshSelection(activeInspectionType);
+    if (inspectionResults[type]) {
+      renderInspection(inspectionResults[type]);
+    } else {
+      resetResults();
+      setOverallStatus(roleReady(type) ? '점검 가능' : '대상 필요', roleReady(type) ? 'ready' : '');
+    }
+    updateInspectionOptions();
   }
 
   function resetResults() {
@@ -114,33 +157,55 @@
   }
 
   function renderSelection(payload) {
+    elements.resultsActionMessage.textContent = '';
+    if (payload.model_filename != null) {
+      elements.modelFilename.textContent = payload.model_filename;
+      elements.modelFilename.title = payload.model_filename;
+    }
     if (payload.inspection_type && inspectionTypes[payload.inspection_type]) {
       applyInspectionType(payload.inspection_type);
     }
     focusActive = false;
     inspectionRunning = false;
     progressRules = [];
-    selectionValid = payload.ok;
-    elements.refreshSelection.disabled = false;
+    inspectionQueue = [];
+    inspectionResults = {};
+    var previousTargets = targetSelections;
+    targetSelections = payload.targets || {};
+    elements.targetChecks.forEach(function (input) {
+      var target = targetSelections[input.value];
+      var name = document.getElementById('target-name-' + input.value);
+      var newlyAssigned = !!target && !previousTargets[input.value];
+      input.disabled = !target;
+      if (!target) input.checked = false;
+      else if (newlyAssigned) input.checked = true;
+      name.textContent = target ? target.name : '미지정';
+      name.title = target ? target.name : '';
+      name.classList.toggle('invalid', !target);
+    });
+    setTargetControlsDisabled(false);
     setOptionControlsDisabled(false);
     resetResults();
-    elements.selectionMessage.classList.remove('success');
+    elements.selectionMessage.classList.toggle('success', !!payload.captured_role);
     updateInspectionOptions();
+    elements.selectionMessage.textContent = payload.message || '';
+    setOverallStatus(roleReady(activeInspectionType) ? '점검 가능' : '대상 필요',
+      roleReady(activeInspectionType) ? 'ready' : '');
+  }
 
-    if (payload.ok) {
-      elements.selectionName.textContent = payload.selection.name;
-      elements.selectionName.title = payload.selection.name;
-      elements.selectionName.classList.remove('invalid');
-      elements.selectionMessage.textContent = '';
-      setOverallStatus('점검 가능', 'ready');
-      return;
-    }
+  function targetSignature(targets) {
+    return JSON.stringify(['modeling', 'rm', 'bounding_box'].map(function (role) {
+      var target = targets && targets[role];
+      return target ? [role, target.entity_id, target.name] : [role, null, null];
+    }));
+  }
 
-    elements.selectionName.textContent = '선택된 Group 없음';
-    elements.selectionName.removeAttribute('title');
-    elements.selectionName.classList.add('invalid');
-    elements.selectionMessage.textContent = payload.message || inspectionTypes[activeInspectionType].label + ' Group을 선택하세요.';
-    setOverallStatus('선택 필요', '');
+  function renderTargetStatus(payload) {
+    if (inspectionRunning) return;
+    if (targetSignature(payload.targets) === targetSignature(targetSelections) &&
+        payload.model_filename === elements.modelFilename.textContent) return;
+
+    renderSelection(payload);
   }
 
   function renderInspection(payload) {
@@ -148,20 +213,28 @@
     inspectionRunning = false;
     progressRules = [];
     elements.progress.hidden = true;
-    elements.refreshSelection.disabled = false;
+    setTargetControlsDisabled(false);
     setOptionControlsDisabled(false);
     elements.selectionMessage.classList.remove('success');
     elements.inspect.disabled = false;
     elements.inspect.textContent = '다시 점검';
 
     if (!payload.ok) {
-      resetResults();
+      inspectionQueue = [];
+      if (payload.targets) renderSelection(payload);
+      else resetResults();
       elements.selectionMessage.textContent = payload.message || '점검을 완료하지 못했습니다.';
+      elements.resultsActionMessage.textContent = elements.selectionMessage.textContent;
+      elements.resultsActionMessage.classList.remove('success');
       setOverallStatus('점검 오류', 'fail');
+      updateInspectionOptions();
       return;
     }
 
     elements.selectionMessage.textContent = '';
+    elements.resultsActionMessage.textContent = '';
+    inspectionResults[activeInspectionType] = payload;
+    updateResultButtons();
     elements.placeholder.hidden = true;
     elements.results.hidden = false;
     elements.summaryStatus.textContent = payload.passed ? '통과' : '확인 필요';
@@ -174,6 +247,7 @@
 
     bindRuleToggles();
     bindMaterialActions();
+    updateInspectionOptions();
   }
 
   function renderInspectionStart(payload) {
@@ -184,10 +258,11 @@
     inspectionRunning = true;
     progressRules = [];
     elements.selectionMessage.textContent = '';
+    elements.resultsActionMessage.textContent = '';
     elements.selectionMessage.classList.remove('success');
     elements.inspect.disabled = true;
     elements.inspect.textContent = '점검 중...';
-    elements.refreshSelection.disabled = true;
+    setTargetControlsDisabled(true);
     setOptionControlsDisabled(true);
     elements.placeholder.hidden = true;
     elements.results.hidden = false;
@@ -204,7 +279,9 @@
       progressLabel += ' · 말단 Solid ' + String(payload.solid_count) + '개';
     }
     if (selected.indexOf('solid_overlap') !== -1) {
-      progressLabel += ' · Overlap 후보 ' + String(payload.overlap_pair_count) + '쌍';
+      var overlapScopeLabel = payload.overlap_scope === 'visible' ? '표시된 Solid만' : '전체';
+      progressLabel += ' · ' + overlapScopeLabel + ' · Overlap 후보 ' +
+        String(payload.overlap_pair_count) + '쌍';
     }
     updateProgress(0, payload.total, progressLabel);
     setOverallStatus('점검 중', 'ready');
@@ -213,14 +290,17 @@
   function renderInspectionProgress(payload) {
     if (!payload.ok) {
       inspectionRunning = false;
+      inspectionQueue = [];
       elements.inspect.disabled = false;
       elements.inspect.textContent = '다시 점검';
-      elements.refreshSelection.disabled = false;
+      setTargetControlsDisabled(false);
       setOptionControlsDisabled(false);
       updateInspectionOptions();
       elements.progress.hidden = true;
       elements.selectionMessage.classList.remove('success');
       elements.selectionMessage.textContent = payload.message || '점검을 완료하지 못했습니다.';
+      elements.resultsActionMessage.textContent = elements.selectionMessage.textContent;
+      elements.resultsActionMessage.classList.remove('success');
       elements.summaryStatus.textContent = '오류';
       elements.summaryStatus.className = 'fail';
       setOverallStatus('점검 오류', 'fail');
@@ -238,6 +318,7 @@
 
     if (payload.completed && payload.inspection) {
       renderInspection(payload.inspection);
+      if (inspectionQueue.length) runNextInspection();
     }
   }
 
@@ -251,24 +332,116 @@
     elements.progressBar.setAttribute('aria-valuenow', String(percent));
   }
 
-  function selectedRuleIds() {
+  function selectedRuleIds(type) {
+    var inspectionType = type || activeInspectionType;
     return elements.inspectionRuleInputs.filter(function (input) {
-      return input.checked;
+      return ruleAppliesToType(input, inspectionType) && input.checked;
     }).map(function (input) {
       return input.value;
     });
   }
 
+  function ruleAppliesToType(input, type) {
+    var card = input.closest('[data-card-type]');
+    return !!card && card.getAttribute('data-card-type') === type;
+  }
+
+  function roleReady(type) {
+    return !!targetSelections[type] &&
+      (type !== 'bounding_box' || !!targetSelections.modeling);
+  }
+
+  function selectedInspectionTypes() {
+    return elements.targetChecks.filter(function (input) {
+      return input.checked && !input.disabled;
+    }).map(function (input) {
+      return input.value;
+    });
+  }
+
+  function updateResultButtons() {
+    elements.inspectionNavItems.forEach(function (button) {
+      var type = button.getAttribute('data-inspection-type');
+      var available = !inspectionRunning && roleReady(type) && !!inspectionResults[type];
+      var active = available && type === activeInspectionType;
+      button.disabled = !available;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+      button.title = available ? '검사 결과 열기' :
+        (roleReady(type) ? '점검을 실행하면 결과를 볼 수 있습니다.' : '먼저 Group을 지정하세요.');
+    });
+  }
+
+  function setTargetControlsDisabled(disabled) {
+    elements.refreshSelection.disabled = disabled;
+    elements.targetCaptureButtons.forEach(function (button) {
+      button.disabled = disabled;
+    });
+    updateResultButtons();
+    elements.targetChecks.forEach(function (input) {
+      input.disabled = disabled || !targetSelections[input.value];
+    });
+  }
+
+  function runNextInspection() {
+    var type = inspectionQueue.shift();
+    if (!type) return;
+
+    inspectionRunning = true;
+    activeInspectionType = type;
+    applyInspectionType(type);
+    setTargetControlsDisabled(true);
+    setOptionControlsDisabled(true);
+    elements.inspect.disabled = true;
+    elements.inspect.textContent = '점검 중...';
+    setOverallStatus('점검 중', 'ready');
+    global.sketchup.runModelingInspection(
+      selectedRuleIds(type),
+      type,
+      overlapScopeForType(type)
+    );
+  }
+
+  function overlapScopeForType(type) {
+    var card = document.querySelector('[data-card-type="' + type + '"]');
+    var scope = card ? card.querySelector('.inspection-scope-select') : null;
+    return scope ? scope.value : 'all';
+  }
+
+  function updateRuleVisibility() {
+    setOptionControlsDisabled(inspectionRunning);
+  }
+
   function updateInspectionOptions() {
-    var selectedCount = selectedRuleIds().length;
-    elements.inspectionOptionCount.textContent = String(selectedCount) + ' / ' +
-      String(elements.inspectionRuleInputs.length);
-    elements.inspect.disabled = inspectionRunning || !selectionValid || selectedCount === 0;
+    elements.inspectionOptionCounts.forEach(function (count) {
+      var type = count.getAttribute('data-option-count');
+      var available = elements.inspectionRuleInputs.filter(function (input) {
+        return ruleAppliesToType(input, type);
+      }).length;
+      count.textContent = String(selectedRuleIds(type).length) + ' / ' + String(available) + '개 선택';
+    });
+    var chosenTypes = selectedInspectionTypes();
+    var runnable = chosenTypes.length > 0 && chosenTypes.every(function (type) {
+      return roleReady(type) && selectedRuleIds(type).length > 0;
+    });
+    elements.inspect.disabled = inspectionRunning || !runnable;
+    updateOverlapScopeControl();
   }
 
   function setOptionControlsDisabled(disabled) {
     elements.inspectionRuleInputs.forEach(function (input) {
-      input.disabled = disabled;
+      var card = input.closest('[data-card-type]');
+      input.disabled = disabled || !roleReady(card.getAttribute('data-card-type'));
+    });
+    updateOverlapScopeControl();
+  }
+
+  function updateOverlapScopeControl() {
+    elements.solidOverlapScopes.forEach(function (scope) {
+      var card = scope.closest('[data-card-type]');
+      var overlapRule = card.querySelector('input[value="solid_overlap"]');
+      scope.disabled = inspectionRunning || !roleReady(card.getAttribute('data-card-type')) ||
+        !overlapRule.checked;
     });
   }
 
@@ -326,6 +499,8 @@
 
     if (!passed && check.id === 'edge_material') {
       button = '<button id="remove-edge-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
+    } else if (!passed && check.id === 'bounding_box_material') {
+      button = '<button id="remove-bounding-box-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'back_face_material') {
       button = '<button id="remove-all-back-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 일괄 제거</button>';
     } else if (!passed && check.id === 'group_material') {
@@ -346,6 +521,7 @@
       ? issue.focus_pid_paths.filter(Boolean)
       : [];
     var focusable = isFocusableIssue(issue) && (issue.focus_pid_path || pairPaths.length > 1);
+    var faceFocusable = issue.code === 'unpainted_front_face' && issue.entity_id != null;
     var rowClass = 'issue-row draggable-log' + (focusable ? ' focus-card' : '');
     var focusAttribute = '';
     var focusTitle = '드래그하여 오류 로그 복사';
@@ -355,7 +531,12 @@
       focusTitle = '클릭하여 두 Solid와 겹침 영역 표시 · 드래그하여 오류 로그 복사';
     } else if (focusable) {
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
-      focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
+      if (faceFocusable) {
+        focusAttribute += ' data-focus-entity-id="' + escapeHtml(String(issue.entity_id)) + '"';
+        focusTitle = '클릭하여 Face 선택 및 Zoom · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
+      } else {
+        focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
+      }
     }
 
     return [
@@ -386,6 +567,17 @@
 
   function issueActionMarkup(issue) {
     var disabled = inspectionRunning ? ' disabled' : '';
+
+    if (issue.code === 'bounding_box_tag_missing') {
+      return '<button id="assign-bounding-box-tag-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>태그 생성·부여</button>';
+    }
+
+    if (issue.code === 'bounding_box_center_offset') {
+      var allTargetsReady = targetSelections.modeling && targetSelections.rm && targetSelections.bounding_box;
+      var moveDisabled = inspectionRunning || !allTargetsReady ? ' disabled' : '';
+      var moveTitle = allTargetsReady ? 'Modeling, RM, BB를 함께 이동' : 'Modeling, RM, BB Group을 모두 지정하세요';
+      return '<button id="move-bounding-box-to-origin-button" class="primary-button compact" data-card-action="true" type="button" title="' + moveTitle + '"' + moveDisabled + '>0,0으로 이동</button>';
+    }
 
     if (issue.code === 'back_face_material') {
       return '<button class="danger-button compact remove-back-material-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>재질 제거</button>';
@@ -426,7 +618,13 @@
       annotation: '주석 객체',
       raw_geometry: 'RAW GEOMETRY',
       invalid_leaf_entity: '허용 안 됨',
-      invalid_hierarchy_entity: '허용 안 됨'
+      invalid_hierarchy_entity: '허용 안 됨',
+      bounding_box_not_solid: 'NON-SOLID',
+      bounding_box_not_aabb: 'NOT AABB',
+      bounding_box_center_offset: 'CENTER OFFSET',
+      bounding_box_tag_missing: 'TAG 미지정',
+      bounding_box_model_mismatch: 'BOUNDS 불일치',
+      bounding_box_bounds_unavailable: 'BOUNDS ERROR'
     };
 
     return labels[code] || code;
@@ -449,10 +647,19 @@
     if (inspectionRunning) return;
 
     bindAction('remove-edge-materials-button', function () {
-      global.sketchup.removeEdgeMaterials();
+      global.sketchup.removeEdgeMaterials(activeInspectionType);
+    });
+    bindAction('remove-bounding-box-materials-button', function () {
+      global.sketchup.removeBoundingBoxMaterials(activeInspectionType);
+    });
+    bindAction('assign-bounding-box-tag-button', function () {
+      global.sketchup.assignBoundingBoxTag();
+    });
+    bindAction('move-bounding-box-to-origin-button', function () {
+      global.sketchup.moveBoundingBoxToOrigin();
     });
     bindAction('remove-all-back-materials-button', function () {
-      global.sketchup.removeAllBackFaceMaterials();
+      global.sketchup.removeAllBackFaceMaterials(activeInspectionType);
     });
     bindAction('inherit-all-group-materials-button', function () {
       openInheritanceModal({ mode: 'all' });
@@ -461,7 +668,7 @@
     elements.ruleList.querySelectorAll('.remove-back-material-button').forEach(function (button) {
       button.addEventListener('click', function () {
         button.disabled = true;
-        global.sketchup.removeBackFaceMaterial(button.getAttribute('data-entity-id'));
+        global.sketchup.removeBackFaceMaterial(button.getAttribute('data-entity-id'), activeInspectionType);
       });
     });
     elements.ruleList.querySelectorAll('.inherit-group-material-button').forEach(function (button) {
@@ -486,8 +693,11 @@
 
   function renderMaterialAction(payload) {
     if (!payload.ok) {
+      if (payload.targets) renderSelection(payload);
       elements.selectionMessage.classList.remove('success');
-      elements.selectionMessage.textContent = payload.message || 'Material을 수정하지 못했습니다.';
+      elements.selectionMessage.textContent = payload.message || '모델을 수정하지 못했습니다.';
+      elements.resultsActionMessage.textContent = elements.selectionMessage.textContent;
+      elements.resultsActionMessage.classList.remove('success');
       setOverallStatus('수정 오류', 'fail');
       bindMaterialActions();
       return;
@@ -496,19 +706,46 @@
     renderInspection(payload.inspection);
     elements.selectionMessage.textContent = payload.message;
     elements.selectionMessage.classList.add('success');
+    elements.resultsActionMessage.textContent = payload.message;
+    elements.resultsActionMessage.classList.add('success');
+  }
+
+  function renderGroupMoveAction(payload) {
+    if (!payload.ok) {
+      elements.selectionMessage.classList.remove('success');
+      elements.selectionMessage.textContent = payload.message || 'Group을 이동하지 못했습니다.';
+      elements.resultsActionMessage.textContent = elements.selectionMessage.textContent;
+      elements.resultsActionMessage.classList.remove('success');
+      setOverallStatus('이동 오류', 'fail');
+      bindMaterialActions();
+      return;
+    }
+
+    inspectionResults = {};
+    applyInspectionType('bounding_box');
+    renderInspection(payload.inspection);
+    elements.selectionMessage.textContent = payload.message;
+    elements.selectionMessage.classList.add('success');
+    elements.resultsActionMessage.textContent = payload.message;
+    elements.resultsActionMessage.classList.add('success');
   }
 
   function openInheritanceModal(action) {
     pendingInheritance = action;
+    inheritanceReturnFocus = document.activeElement;
     elements.inheritanceModal.hidden = false;
-    document.body.classList.add('modal-open');
+    updateModalState();
     elements.inheritanceConfirm.focus();
   }
 
   function closeInheritanceModal() {
     pendingInheritance = null;
     elements.inheritanceModal.hidden = true;
-    document.body.classList.remove('modal-open');
+    updateModalState();
+    if (inheritanceReturnFocus && inheritanceReturnFocus.isConnected) {
+      inheritanceReturnFocus.focus();
+    }
+    inheritanceReturnFocus = null;
   }
 
   function confirmInheritance() {
@@ -517,9 +754,9 @@
     var action = pendingInheritance;
     closeInheritanceModal();
     if (action.mode === 'all') {
-      global.sketchup.inheritAllGroupMaterials();
+      global.sketchup.inheritAllGroupMaterials(activeInspectionType);
     } else {
-      global.sketchup.inheritGroupMaterial(action.entityId);
+      global.sketchup.inheritGroupMaterial(action.entityId, activeInspectionType);
     }
   }
 
@@ -543,7 +780,13 @@
       focusActive = true;
       if (focusCard.hasAttribute('data-focus-paths')) {
         global.sketchup.focusModelGroups(
-          focusCard.getAttribute('data-focus-paths').split('|').filter(Boolean)
+          focusCard.getAttribute('data-focus-paths').split('|').filter(Boolean),
+          activeInspectionType
+        );
+      } else if (focusCard.hasAttribute('data-focus-entity-id')) {
+        global.sketchup.focusModelFace(
+          focusCard.getAttribute('data-focus-path'),
+          focusCard.getAttribute('data-focus-entity-id')
         );
       } else {
         global.sketchup.focusModelGroup(focusCard.getAttribute('data-focus-path'));
@@ -585,6 +828,8 @@
     clearFocusVisual();
     elements.selectionMessage.classList.remove('success');
     elements.selectionMessage.textContent = payload.message || 'Group Focus를 변경하지 못했습니다.';
+    elements.resultsActionMessage.textContent = elements.selectionMessage.textContent;
+    elements.resultsActionMessage.classList.remove('success');
   }
 
   function escapeHtml(value) {
@@ -601,22 +846,40 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     cacheElements();
+    mountResultsModal();
     global.SeoulSpaceDialogGuard.install();
     applyInspectionType(activeInspectionType);
 
     elements.refreshSelection.addEventListener('click', function () {
       global.sketchup.refreshSelection(activeInspectionType);
     });
+
+    elements.targetCaptureButtons.forEach(function (button) {
+      button.addEventListener('click', function () {
+        global.sketchup.captureGroupTarget(button.getAttribute('data-capture-role'), activeInspectionType);
+      });
+    });
+    elements.targetChecks.forEach(function (input) {
+      input.addEventListener('change', updateInspectionOptions);
+    });
     elements.inspect.addEventListener('click', function () {
-      elements.inspect.disabled = true;
-      elements.inspect.textContent = '점검 중...';
-      setOverallStatus('점검 중', 'ready');
-      global.sketchup.runModelingInspection(selectedRuleIds(), activeInspectionType);
+      inspectionResults = {};
+      inspectionQueue = selectedInspectionTypes();
+      updateResultButtons();
+      resetResults();
+      openResultsModal(elements.inspect);
+      runNextInspection();
     });
     elements.inspectionNavItems.forEach(function (button) {
       button.addEventListener('click', function () {
+        if (button.disabled) return;
         switchInspectionType(button.getAttribute('data-inspection-type'));
+        openResultsModal(button);
       });
+    });
+    elements.resultsModalClose.addEventListener('click', closeResultsModal);
+    elements.resultsModal.addEventListener('click', function (event) {
+      if (event.target === event.currentTarget) closeResultsModal();
     });
     elements.inspectionRuleInputs.forEach(function (input) {
       input.addEventListener('change', updateInspectionOptions);
@@ -630,22 +893,30 @@
       if (event.target === event.currentTarget) closeInheritanceModal();
     });
     document.addEventListener('keydown', function (event) {
-      if (event.key === 'Escape' && !elements.inheritanceModal.hidden) {
+      if (event.key !== 'Escape') return;
+      if (!elements.inheritanceModal.hidden) {
         closeInheritanceModal();
+      } else if (!elements.resultsModal.hidden) {
+        closeResultsModal();
       }
     });
     document.addEventListener('click', handleFocusClick, true);
     document.addEventListener('pointerdown', handleOutsidePointerDown, true);
 
     global.sketchup.domReady();
+    global.setInterval(function () {
+      global.sketchup.checkTargets(activeInspectionType);
+    }, 1000);
   });
 
   global.SeoulSpaceVerify = {
     renderSelection: renderSelection,
+    renderTargetStatus: renderTargetStatus,
     renderInspection: renderInspection,
     renderInspectionStart: renderInspectionStart,
     renderInspectionProgress: renderInspectionProgress,
     renderMaterialAction: renderMaterialAction,
+    renderGroupMoveAction: renderGroupMoveAction,
     renderFocusResult: renderFocusResult
   };
 }(window));

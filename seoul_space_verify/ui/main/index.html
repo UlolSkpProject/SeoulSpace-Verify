@@ -8,92 +8,124 @@
 </head>
 <body>
   <div class="app-shell">
-    <aside class="sidebar" aria-label="점검 영역">
+    <header class="app-header">
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">S</span>
         <div>
-          <strong>Seoul Space</strong>
-          <span>Verify</span>
+          <strong>Seoul Space Verify</strong>
+          <span>Model validation</span>
         </div>
       </div>
-
-      <nav class="inspection-nav">
-        <button id="nav-modeling" class="nav-item active" data-inspection-type="modeling" type="button" aria-current="page">
-          <span class="nav-index">01</span>
-          <span>Modeling</span>
-        </button>
-        <button id="nav-rm" class="nav-item" data-inspection-type="rm" type="button">
-          <span class="nav-index">02</span>
-          <span>RM</span>
-        </button>
-        <button class="nav-item" type="button" disabled>
-          <span class="nav-index">03</span>
-          <span>Bounding Box</span>
-          <span class="badge">준비 중</span>
-        </button>
-      </nav>
-    </aside>
+      <div class="model-file" aria-live="polite">
+        <span>현재 모델</span>
+        <strong id="model-filename" title="현재 모델 파일명">확인 중...</strong>
+      </div>
+    </header>
 
     <main class="workspace">
-      <header class="workspace-header">
-        <div>
-          <p id="workspace-eyebrow" class="eyebrow">01 · MODELING</p>
-          <h1 id="workspace-title">Modeling 점검</h1>
-          <p id="workspace-description" class="description">선택한 모델링 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.</p>
-        </div>
-        <span id="overall-status" class="status"><i aria-hidden="true"></i> 선택 필요</span>
-      </header>
-
       <div class="workspace-content">
         <section class="selection-card" aria-labelledby="selection-title">
-          <div>
-            <p class="section-label">TARGET GROUP</p>
-            <h2 id="selection-title">Modeling Group 선택</h2>
-            <p id="selection-guide" class="selection-guide">SketchUp 모델에서 점검할 Modeling Group 하나를 선택하세요.</p>
+          <div class="section-heading">
+            <div>
+              <p class="section-label">TARGET GROUP</p>
+              <h2 id="selection-title">Group 선택</h2>
+              <p id="selection-guide" class="selection-guide">SketchUp에서 Group을 선택한 뒤 해당 역할에 지정하세요.</p>
+            </div>
+            <button id="refresh-selection-button" class="secondary-button" type="button">지정 상태 확인</button>
           </div>
-          <div class="selection-control">
-            <div id="selection-name" class="selection-name invalid">선택된 Group 없음</div>
-            <button id="refresh-selection-button" class="secondary-button" type="button">선택 확인</button>
-            <button id="inspect-button" class="primary-button" type="button" disabled>점검 실행</button>
+          <div class="target-controls">
+          <div class="target-row" data-target-role="modeling">
+            <strong>Modeling 그룹</strong>
+            <span id="target-name-modeling" class="target-name invalid">미지정</span>
+            <button class="secondary-button target-capture-button" data-capture-role="modeling" type="button" aria-label="현재 선택을 Modeling Group으로 지정">현재 선택 지정</button>
+          </div>
+          <div class="target-row" data-target-role="rm">
+            <strong>RM 그룹</strong>
+            <span id="target-name-rm" class="target-name invalid">미지정</span>
+            <button class="secondary-button target-capture-button" data-capture-role="rm" type="button" aria-label="현재 선택을 RM Group으로 지정">현재 선택 지정</button>
+          </div>
+          <div class="target-row" data-target-role="bounding_box">
+            <strong>BoundingBox 그룹</strong>
+            <span id="target-name-bounding_box" class="target-name invalid">미지정</span>
+            <button class="secondary-button target-capture-button" data-capture-role="bounding_box" type="button" aria-label="현재 선택을 BoundingBox Group으로 지정">현재 선택 지정</button>
+          </div>
           </div>
           <p id="selection-message" class="message" role="status"></p>
         </section>
 
-        <details id="inspection-options" class="inspection-options" open>
-          <summary>
-            <span>
-              <strong>점검 항목 선택</strong>
-              <small>실행할 검사만 선택하세요.</small>
-            </span>
-            <span id="inspection-option-count" class="option-count">2 / 4</span>
-          </summary>
-          <div id="inspection-option-grid" class="inspection-option-grid" role="group" aria-label="Modeling 점검 항목">
-            <label class="inspection-option" for="check-solid-leaf">
-              <input id="check-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked>
-              <span><strong>SolidGroup 확인</strong><small>말단 Group의 Solid 여부와 계층 구조</small></span>
-            </label>
-            <label class="inspection-option" for="check-material">
-              <input id="check-material" data-inspection-rule type="checkbox" value="material" checked>
-              <span><strong>재질 검사</strong><small>FrontFace, Group, Edge, BackFace</small></span>
-            </label>
-            <label class="inspection-option" for="check-reversed-face">
-              <input id="check-reversed-face" data-inspection-rule type="checkbox" value="reversed_face">
-              <span>
-                <strong>뒤집힌 Face 검사</strong>
-                <small>말단 Solid의 Face 방향</small>
-                <small class="option-duration">형상이 복잡할수록 처리 시간이 길어질 수 있습니다.</small>
-              </span>
-            </label>
-            <label class="inspection-option" for="check-solid-overlap">
-              <input id="check-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
-              <span>
-                <strong>Solid 겹침 검사</strong>
-                <small>말단 Solid 사이의 체적 교차</small>
-                <small class="option-duration severe">Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.</small>
-              </span>
-            </label>
+        <section id="inspection-options" class="inspection-options" aria-labelledby="inspection-options-title">
+          <div class="section-heading">
+            <div>
+              <p class="section-label">INSPECTION</p>
+              <h2 id="inspection-options-title">점검 항목 선택</h2>
+            </div>
+            <small>검사할 카드를 체크하고 세부 항목을 선택하세요.</small>
           </div>
-        </details>
+          <div id="inspection-option-grid" class="inspection-option-grid" role="group" aria-label="점검 항목">
+            <article class="inspection-type-card" data-card-type="modeling">
+              <div class="inspection-type-heading">
+                <label><input id="target-check-modeling" data-target-check type="checkbox" value="modeling" disabled><span>Modeling 검사</span></label>
+              </div>
+              <div class="inspection-type-rules">
+                <label class="inspection-option" for="check-solid-leaf"><input id="check-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>SolidGroup 확인</strong><small>말단 Group과 계층 구조</small></span></label>
+                <label class="inspection-option" for="check-material"><input id="check-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face · Group · Edge</small></span></label>
+                <label class="inspection-option" for="check-reversed-face"><input id="check-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small></span></label>
+                <div class="inspection-option inspection-option-with-scope">
+                  <input id="check-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
+                  <span><label for="check-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small>
+                    <select id="solid-overlap-scope" class="inspection-scope-select" aria-label="Modeling Solid 겹침 검사 범위" disabled><option value="all">전체</option><option value="visible">표시된 Solid만</option></select>
+                  </span>
+                </div>
+              </div>
+              <small class="card-rule-count" data-option-count="modeling">2 / 4개 선택</small>
+              <button id="nav-modeling" class="inspection-view-button" data-inspection-type="modeling" type="button" aria-pressed="false" disabled>결과 보기</button>
+            </article>
+            <article class="inspection-type-card" data-card-type="rm">
+              <div class="inspection-type-heading">
+                <label><input id="target-check-rm" data-target-check type="checkbox" value="rm" disabled><span>RM 검사</span></label>
+              </div>
+              <div class="inspection-type-rules">
+                <label class="inspection-option" for="check-rm-solid-leaf"><input id="check-rm-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>SolidGroup 확인</strong><small>말단 Group과 계층 구조</small></span></label>
+                <label class="inspection-option" for="check-rm-material"><input id="check-rm-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face · Group · Edge</small></span></label>
+                <label class="inspection-option" for="check-rm-reversed-face"><input id="check-rm-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small></span></label>
+                <div class="inspection-option inspection-option-with-scope">
+                  <input id="check-rm-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
+                  <span><label for="check-rm-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small>
+                    <select id="rm-solid-overlap-scope" class="inspection-scope-select" aria-label="RM Solid 겹침 검사 범위" disabled><option value="all">전체</option><option value="visible">표시된 Solid만</option></select>
+                  </span>
+                </div>
+              </div>
+              <small class="card-rule-count" data-option-count="rm">2 / 4개 선택</small>
+              <button id="nav-rm" class="inspection-view-button" data-inspection-type="rm" type="button" aria-pressed="false" disabled>결과 보기</button>
+            </article>
+            <article class="inspection-type-card" data-card-type="bounding_box">
+              <div class="inspection-type-heading">
+                <label><input id="target-check-bounding-box" data-target-check type="checkbox" value="bounding_box" disabled><span>BoundingBox 검사</span></label>
+              </div>
+              <div class="inspection-type-rules">
+                <label class="inspection-option" for="check-bounding-box-solid-aabb"><input id="check-bounding-box-solid-aabb" data-inspection-rule type="checkbox" value="bounding_box_solid_aabb" checked><span><strong>SolidGroup · AABB</strong><small>Solid와 축 정렬 직육면체</small></span></label>
+                <label class="inspection-option" for="check-bounding-box-center"><input id="check-bounding-box-center" data-inspection-rule type="checkbox" value="bounding_box_center" checked><span><strong>중심 좌표 확인</strong><small>X, Y 좌표가 0, 0인지 확인</small></span></label>
+                <label class="inspection-option" for="check-bounding-box-material"><input id="check-bounding-box-material" data-inspection-rule type="checkbox" value="bounding_box_material" checked><span><strong>내부 재질 확인</strong><small>Face 앞·뒷면과 Edge</small></span></label>
+                <label class="inspection-option" for="check-bounding-box-model-bounds"><input id="check-bounding-box-model-bounds" data-inspection-rule type="checkbox" value="bounding_box_model_bounds" checked><span><strong>Modeling Bounds 일치</strong><small>실제 Modeling Group과 비교</small></span></label>
+                <label class="inspection-option" for="check-bounding-box-tag"><input id="check-bounding-box-tag" data-inspection-rule type="checkbox" value="bounding_box_tag" checked><span><strong>BoundingBox 태그</strong><small>그룹에 boundingbox 태그 지정</small></span></label>
+              </div>
+              <small class="card-rule-count" data-option-count="bounding_box">5 / 5개 선택</small>
+              <button id="nav-bounding-box" class="inspection-view-button" data-inspection-type="bounding_box" type="button" aria-pressed="false" disabled>결과 보기</button>
+            </article>
+          </div>
+          <div class="inspection-run">
+            <span id="overall-status" class="status"><i aria-hidden="true"></i> 선택 필요</span>
+            <button id="inspect-button" class="primary-button" type="button" disabled>점검 실행</button>
+          </div>
+        </section>
+
+        <div class="workspace-header">
+          <div>
+            <p id="workspace-eyebrow" class="eyebrow">01 · MODELING</p>
+            <h2 id="workspace-title">Modeling 점검 결과</h2>
+            <p id="workspace-description" class="description">선택한 모델링 그룹의 검사 결과를 표시합니다.</p>
+          </div>
+        </div>
 
         <section id="inspection-placeholder" class="empty-state">
           <div class="empty-icon" aria-hidden="true">
@@ -136,10 +168,22 @@
       </div>
 
       <footer class="workspace-footer">
-        <span>Seoul Space Verify 0.5.1</span>
+        <span>Seoul Space Verify 0.6.0</span>
         <button id="close-button" class="secondary-button" type="button">닫기</button>
       </footer>
     </main>
+  </div>
+
+  <div id="results-modal" class="modal-backdrop results-modal-backdrop" role="presentation" hidden>
+    <section class="modal results-modal" role="dialog" aria-modal="true" aria-labelledby="workspace-title">
+      <div class="modal-header results-modal-header">
+        <div id="results-modal-heading"></div>
+        <button id="results-modal-close" class="modal-close" type="button" aria-label="결과 창 닫기">×</button>
+      </div>
+      <div id="results-modal-content" class="results-modal-content">
+        <p id="results-action-message" class="message" role="status"></p>
+      </div>
+    </section>
   </div>
 
   <div id="inheritance-modal" class="modal-backdrop" role="presentation" hidden>

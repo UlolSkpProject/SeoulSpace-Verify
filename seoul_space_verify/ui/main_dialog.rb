@@ -6,10 +6,10 @@ require 'json'
 module SeoulSpaceVerify
   module UI
     class MainDialog
-      WIDTH = 780
-      HEIGHT = 580
-      MIN_WIDTH = 680
-      MIN_HEIGHT = 480
+      WIDTH = 980
+      HEIGHT = 700
+      MIN_WIDTH = 760
+      MIN_HEIGHT = 500
 
       def initialize(application)
         @application = application
@@ -57,27 +57,48 @@ module SeoulSpaceVerify
         dlg.add_action_callback('refreshSelection') do |_context, inspection_type|
           push_selection(inspection_type)
         end
-        dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type|
-          push_inspection(rule_ids, inspection_type)
+        dlg.add_action_callback('checkTargets') do |_context, inspection_type|
+          execute('renderTargetStatus', @application.selection_payload(inspection_type))
         end
-        dlg.add_action_callback('removeEdgeMaterials') { remove_edge_materials }
-        dlg.add_action_callback('removeBackFaceMaterial') do |_context, entity_id|
-          material_action(@application.remove_back_face_material(entity_id))
+        dlg.add_action_callback('captureGroupTarget') do |_context, role, inspection_type|
+          cancel_inspection
+          execute('renderSelection', @application.capture_group_target(role, inspection_type))
         end
-        dlg.add_action_callback('removeAllBackFaceMaterials') do
-          material_action(@application.remove_all_back_face_materials)
+        dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope|
+          push_inspection(rule_ids, inspection_type, overlap_scope)
         end
-        dlg.add_action_callback('inheritGroupMaterial') do |_context, entity_id|
-          material_action(@application.inherit_group_material(entity_id))
+        dlg.add_action_callback('removeEdgeMaterials') do |_context, inspection_type|
+          material_action(@application.remove_edge_materials(inspection_type))
         end
-        dlg.add_action_callback('inheritAllGroupMaterials') do
-          material_action(@application.inherit_all_group_materials)
+        dlg.add_action_callback('removeBoundingBoxMaterials') do |_context, inspection_type|
+          material_action(@application.remove_bounding_box_materials(inspection_type))
+        end
+        dlg.add_action_callback('assignBoundingBoxTag') do
+          material_action(@application.assign_bounding_box_tag)
+        end
+        dlg.add_action_callback('moveBoundingBoxToOrigin') do
+          execute('renderGroupMoveAction', @application.move_bounding_box_to_origin)
+        end
+        dlg.add_action_callback('removeBackFaceMaterial') do |_context, entity_id, inspection_type|
+          material_action(@application.remove_back_face_material(entity_id, inspection_type))
+        end
+        dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type|
+          material_action(@application.remove_all_back_face_materials(inspection_type))
+        end
+        dlg.add_action_callback('inheritGroupMaterial') do |_context, entity_id, inspection_type|
+          material_action(@application.inherit_group_material(entity_id, inspection_type))
+        end
+        dlg.add_action_callback('inheritAllGroupMaterials') do |_context, inspection_type|
+          material_action(@application.inherit_all_group_materials(inspection_type))
         end
         dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path|
           focus_model_group(persistent_id_path)
         end
-        dlg.add_action_callback('focusModelGroups') do |_context, persistent_id_paths|
-          focus_model_groups(persistent_id_paths)
+        dlg.add_action_callback('focusModelFace') do |_context, persistent_id_path, entity_id|
+          focus_model_face(persistent_id_path, entity_id)
+        end
+        dlg.add_action_callback('focusModelGroups') do |_context, persistent_id_paths, inspection_type|
+          focus_model_groups(persistent_id_paths, inspection_type)
         end
         dlg.add_action_callback('restoreModelFocus') { restore_model_focus }
         dlg.add_action_callback('closeDialog') { close }
@@ -94,9 +115,13 @@ module SeoulSpaceVerify
         execute('renderSelection', @application.refresh_selection(inspection_type))
       end
 
-      def push_inspection(rule_ids, inspection_type = 'modeling')
+      def push_inspection(rule_ids, inspection_type = 'modeling', overlap_scope = 'all')
         cancel_inspection
-        payload = @application.start_selected_group_inspection(rule_ids, inspection_type)
+        payload = @application.start_selected_group_inspection(
+          rule_ids,
+          inspection_type,
+          overlap_scope
+        )
         unless payload[:ok]
           execute('renderInspection', payload)
           return
@@ -130,10 +155,6 @@ module SeoulSpaceVerify
         @application.cancel_modeling_inspection
       end
 
-      def remove_edge_materials
-        material_action(@application.remove_edge_materials)
-      end
-
       def material_action(payload)
         execute('renderMaterialAction', payload)
       end
@@ -145,10 +166,17 @@ module SeoulSpaceVerify
         )
       end
 
-      def focus_model_groups(persistent_id_paths)
+      def focus_model_face(persistent_id_path, entity_id)
         execute(
           'renderFocusResult',
-          @application.focus_model_groups(persistent_id_paths)
+          @application.focus_model_face(persistent_id_path, entity_id)
+        )
+      end
+
+      def focus_model_groups(persistent_id_paths, inspection_type = nil)
+        execute(
+          'renderFocusResult',
+          @application.focus_model_groups(persistent_id_paths, inspection_type)
         )
       end
 
