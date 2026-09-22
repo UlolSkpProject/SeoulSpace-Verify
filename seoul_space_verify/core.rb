@@ -118,8 +118,12 @@ module SeoulSpaceVerify
       @command = ::UI::Command.new(
         SeoulSpacePluginsMenu.text('SeoulSpace Verify', '모델 점검')
       ) { show_dialog }
-      @command.tooltip = EXTENSION_NAME
-      @command.status_bar_text = 'SeoulSpace 모델 점검 창을 엽니다.'
+      description = SeoulSpacePluginsMenu.text(
+        'Check the validity of Modeling, RM, and Bounding Box structures.',
+        'Modeling, RM, Bounding Box의 유효성을 점검합니다.'
+      )
+      @command.tooltip = description
+      @command.status_bar_text = description
 
       icon_path = File.join(ROOT_PATH, 'icons', 'verify.svg')
       if File.file?(icon_path)
