@@ -429,13 +429,33 @@ h2 {
 }
 
 .inspection-type-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 11px;
+  overflow: hidden;
+  padding: 11px 11px 14px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--background);
+}
+
+.card-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  overflow: hidden;
+  background: rgba(155, 207, 114, 0.14);
+}
+
+.card-progress-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--accent);
+  transition: width 120ms linear;
 }
 
 .inspection-type-card:has(.inspection-view-button.active) {
