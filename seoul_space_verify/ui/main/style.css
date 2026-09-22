@@ -239,7 +239,7 @@ h2 {
 
 .status.fail {
   color: var(--danger);
-  border-color: rgba(240, 124, 114, 0.4);
+  border-color: rgba(249, 112, 102, 0.4);
 }
 
 .status.fail i {
@@ -721,14 +721,14 @@ h2 {
 }
 
 .danger-button {
-  border: 1px solid rgba(240, 124, 114, 0.55);
+  border: 1px solid rgba(249, 112, 102, 0.55);
   color: var(--danger);
   background: var(--danger-soft);
 }
 
 .danger-button:hover:not(:disabled) {
   border-color: var(--danger);
-  background: rgba(240, 124, 114, 0.18);
+  background: rgba(249, 112, 102, 0.18);
 }
 
 .danger-button:disabled {
