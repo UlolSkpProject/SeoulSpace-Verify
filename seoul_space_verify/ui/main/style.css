@@ -214,9 +214,17 @@ h2 {
   border-color: rgba(138, 180, 248, 0.35);
 }
 
-.status.ready i,
-.status.pass i {
+.status.ready i {
   background: var(--accent);
+}
+
+.status.pass {
+  color: var(--success);
+  border-color: rgba(62, 188, 113, 0.4);
+}
+
+.status.pass i {
+  background: var(--success);
 }
 
 .status.running i {
@@ -671,22 +679,22 @@ h2 {
 .primary-button,
 .secondary-button,
 .danger-button {
-  height: 32px;
+  height: var(--control-height);
   padding: 0 13px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   cursor: pointer;
   white-space: nowrap;
 }
 
 .primary-button {
-  border: 1px solid var(--accent);
-  color: #172012;
-  background: var(--accent);
+  border: 1px solid #5378af;
+  color: #eef5ff;
+  background: #315b91;
   font-weight: 700;
 }
 
 .primary-button:hover:not(:disabled) {
-  background: #addd87;
+  background: #3a68a2;
 }
 
 .primary-button:disabled {
@@ -698,7 +706,7 @@ h2 {
 
 .primary-button.compact,
 .danger-button.compact {
-  height: 25px;
+  height: 28px;
   padding: 0 8px;
   font-size: 10px;
   font-weight: 700;
@@ -818,7 +826,7 @@ h2 {
 }
 
 .result-summary strong.pass {
-  color: var(--accent);
+  color: var(--success);
 }
 
 .result-summary strong.fail {
@@ -915,8 +923,8 @@ h2 {
   height: 23px;
   place-items: center;
   border-radius: 50%;
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--success);
+  background: var(--success-soft);
   font-weight: 800;
 }
 
@@ -997,8 +1005,8 @@ h2 {
   height: 20px;
   place-items: center;
   border-radius: 50%;
-  color: var(--accent);
-  background: var(--accent-soft);
+  color: var(--success);
+  background: var(--success-soft);
   font-size: 10px;
   font-weight: 800;
 }
@@ -1025,7 +1033,7 @@ h2 {
 }
 
 .material-check-count {
-  color: var(--accent);
+  color: var(--success);
   font-size: 11px;
 }
 
