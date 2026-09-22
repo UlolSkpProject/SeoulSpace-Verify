@@ -1,21 +1,27 @@
 :root {
   color-scheme: dark;
-  --background: #171918;
-  --sidebar: #1e211f;
-  --surface: #242825;
-  --surface-raised: #292e2a;
-  --surface-hover: #303631;
-  --border: #373c38;
-  --border-strong: #4b524c;
-  --text: #ecefea;
-  --muted: #929a93;
-  --accent: #9bcf72;
-  --accent-soft: rgba(155, 207, 114, 0.12);
-  --warning: #e7a857;
-  --warning-soft: rgba(231, 168, 87, 0.13);
-  --progress-blue: #5aa9ff;
-  --danger: #f07c72;
-  --danger-soft: rgba(240, 124, 114, 0.1);
+  --background: #1c1c1b;
+  --sidebar: #242422;
+  --surface: #242422;
+  --surface-raised: #2b2a28;
+  --surface-hover: #30302d;
+  --border: #373633;
+  --border-strong: #4a4945;
+  --text: #d8d6d0;
+  --text-strong: #e8e6e0;
+  --muted: #85827b;
+  --accent: #8ab4f8;
+  --accent-soft: rgba(138, 180, 248, 0.12);
+  --warning: #f0c36a;
+  --warning-soft: rgba(240, 195, 106, 0.13);
+  --progress-blue: #8ab4f8;
+  --danger: #f97066;
+  --danger-soft: rgba(249, 112, 102, 0.1);
+  --success: #3ebc71;
+  --radius: 7px;
+  --control-height: 34px;
+  --ui-font: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", Arial, sans-serif;
+  --mono-font: Consolas, "Malgun Gothic", monospace;
 }
 
 *, *::before, *::after {
@@ -35,7 +41,7 @@ body {
 body {
   color: var(--text);
   background: var(--background);
-  font-family: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  font-family: var(--ui-font);
   font-size: 13px;
 }
 
@@ -161,7 +167,7 @@ p {
 .section-label {
   margin-bottom: 6px;
   color: var(--accent);
-  font-family: Consolas, monospace;
+  font-family: var(--mono-font);
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.1em;
@@ -296,7 +302,7 @@ h2 {
   gap: 8px;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--background);
 }
 
@@ -439,7 +445,7 @@ h2 {
   border-radius: 999px;
   color: var(--accent);
   background: var(--accent-soft);
-  font-family: Consolas, monospace;
+  font-family: var(--mono-font);
   font-size: 10px;
 }
 
@@ -557,7 +563,7 @@ h2 {
   overflow: hidden;
   padding: 9px 10px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--surface);
   cursor: pointer;
 }
@@ -845,7 +851,7 @@ h2 {
 .progress-copy strong,
 .progress-detail {
   color: var(--accent);
-  font-family: Consolas, monospace;
+  font-family: var(--mono-font);
   font-size: 10px;
 }
 
@@ -954,7 +960,7 @@ h2 {
 .material-check {
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: var(--surface);
 }
 
@@ -1085,7 +1091,7 @@ h2 {
   border-radius: 4px;
   color: var(--danger);
   background: var(--danger-soft);
-  font-family: Consolas, monospace;
+  font-family: var(--mono-font);
   font-size: 9px;
   text-align: center;
   text-overflow: ellipsis;
@@ -1104,7 +1110,7 @@ h2 {
 .issue-path {
   grid-column: 2 / 4;
   color: var(--muted);
-  font-family: Consolas, "Malgun Gothic", monospace;
+  font-family: var(--mono-font);
   font-size: 10px;
 }
 
@@ -1116,7 +1122,7 @@ h2 {
   color: var(--muted);
   background: var(--background);
   cursor: grab;
-  font-family: Consolas, monospace;
+  font-family: var(--mono-font);
   font-size: 11px;
   user-select: text;
   -webkit-user-select: text;
