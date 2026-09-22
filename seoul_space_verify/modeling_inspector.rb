@@ -55,6 +55,14 @@ module SeoulSpaceVerify
           publish: true,
           action: -> { inspector.send(:inspect_material_contexts, contexts) }
         } if enabled_rule_ids.include?(:material)
+        @steps << {
+          rule_id: :edge,
+          rule_current: 1,
+          rule_total: 1,
+          label: 'Edge 검사',
+          publish: true,
+          action: -> { inspector.send(:inspect_edge_contexts, contexts) }
+        } if enabled_rule_ids.include?(:edge)
         @steps.concat(reversed_steps) if enabled_rule_ids.include?(:reversed_face)
         @steps.concat(overlap_steps) if enabled_rule_ids.include?(:solid_overlap)
         @total_steps = @steps.length
@@ -171,7 +179,11 @@ module SeoulSpaceVerify
       },
       material: {
         title: '재질 검사',
-        description: '앞면 재질 누락과 Group, Edge, 불투명 앞면의 뒷면 재질을 확인합니다.'
+        description: '앞면 재질 누락과 Group, 불투명 앞면의 뒷면 재질을 확인합니다.'
+      },
+      edge: {
+        title: 'Edge 검사',
+        description: 'Edge Material과 Soften Coplanar 사용 여부를 확인합니다.'
       },
       reversed_face: {
         title: '뒤집힌 Face 검사',
@@ -192,11 +204,6 @@ module SeoulSpaceVerify
         title: 'Group Material',
         description: 'Group 단위에 적용된 Material을 확인합니다.'
       },
-      edge_material: {
-        title: 'Edge Material',
-        description: 'Edge 단위에 적용된 Material을 확인합니다.',
-        show_details: false
-      },
       back_face_material: {
         title: '뒷면 재질',
         description: '불투명한 앞면의 뒷면 재질을 확인합니다.'
@@ -206,11 +213,29 @@ module SeoulSpaceVerify
     RM_MATERIAL_CHECK_DEFINITIONS = MATERIAL_CHECK_DEFINITIONS.reject do |key, _definition|
       key == :back_face_material
     end.merge(
+      edge_material: {
+        title: 'Edge Material',
+        description: 'Edge 단위에 적용된 Material을 확인합니다.',
+        show_details: false
+      },
       missing_back_face_material: {
         title: '뒷면 재질 누락',
         description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.'
       }
     ).freeze
+
+    EDGE_CHECK_DEFINITIONS = {
+      edge_material: {
+        title: 'Edge Material',
+        description: 'Edge 단위에 적용된 Material을 확인합니다.',
+        show_details: false
+      },
+      soften_coplanar: {
+        title: 'Soften Coplanar',
+        description: 'soft가 활성화된 Edge를 확인합니다. GLTF 작업을 위해 항상 false여야 합니다.',
+        show_details: false
+      }
+    }.freeze
 
     def initialize(
       face_orientation_inspector = FaceOrientationInspector.new,
@@ -304,6 +329,10 @@ module SeoulSpaceVerify
       reverse_reversed_faces_in_group(root)
     end
 
+    def disable_all_soft_edges(root)
+      disable_soft_edges_in_group(root)
+    end
+
     private
 
     def reverse_reversed_faces_in_group(group)
@@ -323,6 +352,23 @@ module SeoulSpaceVerify
       end
 
       child_groups.sum { |child| reverse_reversed_faces_in_group(child) }
+    end
+
+    def disable_soft_edges_in_group(group)
+      count = 0
+      group.entities.to_a.each do |entity|
+        case entity_type(entity)
+        when 'Edge'
+          next unless soft_edge?(entity)
+          raise 'Edge의 Soften 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
+
+          entity.soft = false
+          count += 1
+        when 'Group'
+          count += disable_soft_edges_in_group(entity)
+        end
+      end
+      count
     end
 
     def build_rules
@@ -355,14 +401,27 @@ module SeoulSpaceVerify
         }
       end
 
+      rules[:edge][:checks] = EDGE_CHECK_DEFINITIONS.map do |key, definition|
+        {
+          id: key.to_s,
+          title: definition[:title],
+          description: definition[:description],
+          count: 0,
+          truncated: false,
+          show_details: definition.fetch(:show_details, true),
+          items: []
+        }
+      end
+
       rules
     end
 
     def normalize_rule_ids(rule_ids)
-      return RULE_DEFINITIONS.keys if rule_ids.nil?
+      available_rule_ids = rm_inspection? ? RULE_DEFINITIONS.keys.reject { |key| key == :edge } : RULE_DEFINITIONS.keys
+      return available_rule_ids if rule_ids.nil?
 
       requested = Array(rule_ids).map(&:to_s)
-      selected = RULE_DEFINITIONS.keys.select { |key| requested.include?(key.to_s) }
+      selected = available_rule_ids.select { |key| requested.include?(key.to_s) }
       raise ArgumentError, '점검할 항목을 하나 이상 선택하세요.' if selected.empty?
 
       selected
@@ -535,6 +594,30 @@ module SeoulSpaceVerify
       end
     end
 
+    def inspect_edge_contexts(contexts)
+      contexts.each do |context|
+        context[:entities].each do |entity|
+          next unless entity_type(entity) == 'Edge'
+
+          add_issue(
+            :edge,
+            'edge_material',
+            entity,
+            context[:path],
+            'Edge 단위에 Material이 적용되어 있습니다.'
+          ) if material?(entity)
+
+          add_issue(
+            :edge,
+            'soften_coplanar',
+            entity,
+            context[:path],
+            'Edge의 Soften Coplanar 상태가 활성화되어 있습니다.'
+          ) if soft_edge?(entity)
+        end
+      end
+    end
+
     def inspect_structure_contexts(contexts)
       contexts.each do |context|
         context[:entities].each do |entity|
@@ -632,7 +715,7 @@ module SeoulSpaceVerify
           )
         end
       when 'Edge'
-        return unless material?(entity)
+        return unless rm_inspection? && material?(entity)
 
         add_issue(
           :material,
@@ -760,6 +843,10 @@ module SeoulSpaceVerify
 
     def back_material?(entity)
       entity.respond_to?(:back_material) && !entity.back_material.nil?
+    end
+
+    def soft_edge?(entity)
+      entity.respond_to?(:soft?) && entity.soft?
     end
 
     def unnecessary_back_material?(face, inherited_material)
