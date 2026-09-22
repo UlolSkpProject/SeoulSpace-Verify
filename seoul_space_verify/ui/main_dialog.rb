@@ -60,6 +60,16 @@ module SeoulSpaceVerify
         dlg.add_action_callback('checkTargets') do |_context, inspection_type|
           execute('renderTargetStatus', @application.selection_payload(inspection_type))
         end
+        dlg.add_action_callback('groupTargetOptions') do |_context, role, inspection_type|
+          execute('receiveGroupTargetOptions', @application.group_target_options(role, inspection_type))
+        end
+        dlg.add_action_callback('chooseGroupTarget') do |_context, role, entity_id, inspection_type|
+          cancel_inspection
+          execute(
+            'receiveGroupTargetSelection',
+            @application.choose_group_target(role, entity_id, inspection_type)
+          )
+        end
         dlg.add_action_callback('captureGroupTarget') do |_context, role, inspection_type|
           cancel_inspection
           execute('renderSelection', @application.capture_group_target(role, inspection_type))
