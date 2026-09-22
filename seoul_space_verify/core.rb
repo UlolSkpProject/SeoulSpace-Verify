@@ -119,7 +119,7 @@ module SeoulSpaceVerify
         @command.large_icon = icon_path
       end
 
-      SeoulSpacePluginsMenu.add_group { |menu| menu.add_item(@command) }
+      SeoulSpacePluginsMenu.register(:verify, order: 30) { |menu| menu.add_item(@command) }
 
       SeoulSpaceToolbar.register(:verify, order: 30, items: [@command])
 
