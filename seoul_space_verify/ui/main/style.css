@@ -885,6 +885,16 @@ h2 {
   background: var(--surface);
 }
 
+.rule-header-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.rule-action-button {
+  margin-right: 12px;
+}
+
 .rule-header {
   display: grid;
   grid-template-columns: 27px minmax(0, 1fr) auto;
