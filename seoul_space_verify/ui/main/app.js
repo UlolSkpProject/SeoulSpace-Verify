@@ -666,6 +666,8 @@
 
     if (!passed && check.id === 'edge_material') {
       button = '<button id="remove-edge-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
+    } else if (!passed && check.id === 'soften_coplanar') {
+      button = '<button id="disable-soften-coplanar-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 false</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
       button = '<button id="remove-bounding-box-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'back_face_material') {
@@ -836,6 +838,9 @@
 
     bindAction('remove-edge-materials-button', function () {
       global.sketchup.removeEdgeMaterials(activeInspectionType);
+    });
+    bindAction('disable-soften-coplanar-button', function () {
+      global.sketchup.disableSoftenCoplanar(activeInspectionType);
     });
     bindAction('remove-bounding-box-materials-button', function () {
       global.sketchup.removeBoundingBoxMaterials(activeInspectionType);
