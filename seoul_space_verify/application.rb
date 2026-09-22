@@ -356,6 +356,19 @@ module SeoulSpaceVerify
       end
     end
 
+    def disable_soften_coplanar(inspection_type = nil)
+      type = (inspection_type || @inspection_type).to_s
+      return selection_error('Soften Coplanar 수정은 Modeling 검사에서만 사용할 수 있습니다.') unless type == 'modeling'
+
+      perform_model_operation('Disable Soften Coplanar', type, 'Edge') do |root|
+        changed_count = @inspector.disable_all_soft_edges(root)
+        {
+          changed_count: changed_count,
+          message: "Soften Coplanar가 활성화된 Edge #{changed_count}개를 false로 변경했습니다."
+        }
+      end
+    end
+
     def remove_bounding_box_materials(inspection_type = nil)
       perform_model_operation('Remove BoundingBox Materials', inspection_type) do |root|
         removed_count = bounding_box_inspector.remove_materials(root)
