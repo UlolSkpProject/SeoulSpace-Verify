@@ -12,7 +12,7 @@ module SeoulSpaceVerify
     INSPECTION_TYPES = {
       'modeling' => 'Modeling',
       'rm' => 'RM',
-      'bounding_box' => 'BoundingBox'
+      'bounding_box' => 'Bounding Box'
     }.freeze
 
     def initialize(
@@ -166,7 +166,7 @@ module SeoulSpaceVerify
 
       other = role.to_s == 'bounding_box' ? @modeling_target : @bounding_box_target
       if role.to_s != 'rm' && valid_bounding_box_target?(other, model) && other[:entity] == target
-        return bounding_box_target_error('BoundingBox와 Modeling에는 서로 다른 Group을 지정하세요.')
+        return bounding_box_target_error('Bounding Box와 Modeling에는 서로 다른 Group을 지정하세요.')
       end
 
       cancel_modeling_inspection
@@ -189,7 +189,7 @@ module SeoulSpaceVerify
       payload[:captured_role] = role.to_s
       payload[:message] = "#{inspection_label(role)} Group을 지정했습니다."
       if role.to_s == 'bounding_box' && !payload.dig(:targets, :modeling)
-        payload[:message] += ' BoundingBox 검사에는 Modeling 그룹도 지정하세요.'
+        payload[:message] += ' Bounding Box 점검에는 Modeling 그룹도 지정하세요.'
       end
       payload
     end
@@ -361,17 +361,17 @@ module SeoulSpaceVerify
         removed_count = bounding_box_inspector.remove_materials(root)
         {
           removed_count: removed_count,
-          message: "BoundingBox 내부 Face와 Edge의 재질 #{removed_count}개를 제거했습니다."
+          message: "Bounding Box 내부 Face와 Edge의 재질 #{removed_count}개를 제거했습니다."
         }
       end
     end
 
     def assign_bounding_box_tag
-      perform_model_operation('Assign BoundingBox Tag', 'bounding_box', '태그') do |root|
+      perform_model_operation('Assign Bounding Box Tag', 'bounding_box', '태그') do |root|
         model = Sketchup.active_model
-        raise 'BoundingBox Group의 태그를 변경할 수 없습니다.' unless root.respond_to?(:layer=)
+        raise 'Bounding Box Group의 Tag를 변경할 수 없습니다.' unless root.respond_to?(:layer=)
         raise 'SketchUp 모델의 태그 목록에 접근할 수 없습니다.' unless model.respond_to?(:layers)
-        raise '잠긴 BoundingBox Group은 태그를 변경할 수 없습니다.' if root.respond_to?(:locked?) && root.locked?
+        raise '잠긴 Bounding Box Group은 Tag를 변경할 수 없습니다.' if root.respond_to?(:locked?) && root.locked?
 
         layers = model.layers
         tag = layers[BoundingBoxInspector::TAG_NAME]
@@ -382,8 +382,8 @@ module SeoulSpaceVerify
         end
 
         root.layer = tag
-        { message: created ? 'boundingbox 태그를 생성하고 BoundingBox Group에 지정했습니다.' :
-          '기존 boundingbox 태그를 BoundingBox Group에 지정했습니다.' }
+        { message: created ? 'boundingbox Tag를 생성하고 Bounding Box Group에 지정했습니다.' :
+          '기존 boundingbox Tag를 Bounding Box Group에 지정했습니다.' }
       end
     end
 
@@ -396,19 +396,19 @@ module SeoulSpaceVerify
 
       targets = %w[modeling rm bounding_box].map { |role| target_for(role) }
       unless targets.all? { |target| valid_bounding_box_target?(target, model) }
-        return selection_error('중심 보정에는 Modeling, RM, BoundingBox Group을 모두 지정해야 합니다.')
+        return selection_error('중심 보정에는 Modeling, RM, Bounding Box Group을 모두 지정해야 합니다.')
       end
 
       center = bounding_box_inspector.world_center_xy(
         @bounding_box_target[:entity],
         @bounding_box_target[:ancestor_path]
       )
-      return selection_error('BoundingBox 중심 좌표를 계산할 수 없습니다.') unless center
+      return selection_error('Bounding Box 중심 좌표를 계산할 수 없습니다.') unless center
 
       delta = [-center[0], -center[1], 0.0]
       if delta[0].abs <= BoundingBoxInspector::LINEAR_TOLERANCE_INCHES &&
          delta[1].abs <= BoundingBoxInspector::LINEAR_TOLERANCE_INCHES
-        return selection_error('BoundingBox의 X, Y 중심이 이미 (0, 0)입니다.')
+        return selection_error('Bounding Box의 X, Y 중심이 이미 (0, 0)입니다.')
       end
 
       distinct_targets = targets.uniq { |target| target[:entity] }
@@ -465,7 +465,7 @@ module SeoulSpaceVerify
         removed_count = material_service.remove_back_material(root, entity_id)
         {
           removed_count: removed_count,
-          message: "BackFace Material #{removed_count}개를 제거했습니다."
+          message: "뒷면 재질 #{removed_count}개를 제거했습니다."
         }
       end
     end
@@ -475,7 +475,7 @@ module SeoulSpaceVerify
         removed_count = material_service.remove_unnecessary_back_materials(root)
         {
           removed_count: removed_count,
-          message: "불필요한 BackFace Material #{removed_count}개를 제거했습니다."
+          message: "불필요한 뒷면 재질 #{removed_count}개를 제거했습니다."
         }
       end
     end
@@ -607,8 +607,8 @@ module SeoulSpaceVerify
 
     def inheritance_message(result)
       "Group Material #{result[:cleared_groups]}개를 해제하고 " \
-        "FrontFace #{result[:painted_faces]}개, " \
-        "BackFace #{result[:painted_back_faces]}개에 상속했습니다."
+        "앞면 #{result[:painted_faces]}개, " \
+        "뒷면 #{result[:painted_back_faces]}개에 상속했습니다."
     end
 
     def material_service
@@ -665,13 +665,13 @@ module SeoulSpaceVerify
       @bounding_box_target = nil unless bounding_box
       @modeling_target = nil unless modeling
       message = if !bounding_box && !modeling
-                  'BoundingBox와 Modeling Group을 각각 지정하세요.'
+                  'Bounding Box와 Modeling Group을 각각 지정하세요.'
                 elsif !bounding_box
-                  'BoundingBox Group을 지정하세요.'
+                  'Bounding Box Group을 지정하세요.'
                 elsif !modeling
                   'Modeling Group을 지정하세요.'
                 elsif bounding_box == modeling
-                  'BoundingBox와 Modeling에는 서로 다른 Group을 지정하세요.'
+                  'Bounding Box와 Modeling에는 서로 다른 Group을 지정하세요.'
                 end
       {
         ok: message.nil?,
