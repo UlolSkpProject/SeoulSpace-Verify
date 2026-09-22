@@ -497,12 +497,24 @@
   function updateResultButtons() {
     elements.inspectionNavItems.forEach(function (button) {
       var type = button.getAttribute('data-inspection-type');
-      var hasResult = roleReady(type) && !!inspectionResults[type];
+      var result = roleReady(type) ? inspectionResults[type] : null;
+      var hasResult = !!result;
+      var passed = hasResult && result.passed === true;
+      var needsAttention = hasResult && !passed;
       var available = !inspectionRunning && hasResult;
       var active = available && type === activeInspectionType;
       var card = button.closest('.inspection-type-card');
-      if (card) card.classList.toggle('has-result', hasResult);
+
+      if (card) {
+        card.classList.toggle('has-result', hasResult);
+        card.classList.toggle('result-pass', passed);
+        card.classList.toggle('result-warning', needsAttention);
+      }
+
       button.disabled = !available;
+      button.classList.toggle('has-result', hasResult);
+      button.classList.toggle('result-pass', passed);
+      button.classList.toggle('result-warning', needsAttention);
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
       button.title = available ? '검사 결과 열기' :
