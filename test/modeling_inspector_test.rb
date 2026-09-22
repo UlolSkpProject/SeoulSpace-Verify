@@ -15,6 +15,9 @@ class ModelingInspectorTest < Minitest::Test
     :hidden,
     :layer,
     :softened,
+    :smoothed,
+    :faces,
+    :normal,
     keyword_init: true
   ) do
     def manifold?
@@ -31,6 +34,20 @@ class ModelingInspectorTest < Minitest::Test
 
     def soft=(value)
       self.softened = value == true
+    end
+
+    def smooth?
+      smoothed == true
+    end
+
+    def smooth=(value)
+      self.smoothed = value == true
+    end
+  end
+
+  FakeNormal = Struct.new(:axis) do
+    def parallel?(other)
+      axis.abs == other.axis.abs
     end
   end
 
@@ -305,7 +322,11 @@ class ModelingInspectorTest < Minitest::Test
 
   def test_modeling_edge_rule_reports_material_and_soften_coplanar_separately
     material_edge = entity('Edge', material: :edge)
-    soft_edge = entity('Edge', softened: true)
+    coplanar_faces = [
+      entity('Face', normal: FakeNormal.new(1)),
+      entity('Face', normal: FakeNormal.new(-1))
+    ]
+    soft_edge = entity('Edge', softened: true, smoothed: true, faces: coplanar_faces)
     leaf = group('Leaf', entities: [entity('Face', material: :front), material_edge, soft_edge], solid: true)
     root = group('Modeling', entities: [leaf])
 
@@ -322,18 +343,46 @@ class ModelingInspectorTest < Minitest::Test
     assert_empty checks.fetch('soften_coplanar')[:items]
   end
 
-  def test_disable_all_soft_edges_changes_only_soft_edges
-    soft_edge = entity('Edge', softened: true)
-    normal_edge = entity('Edge', softened: false)
-    nested_soft_edge = entity('Edge', softened: true)
-    nested = group('Nested', entities: [nested_soft_edge], solid: true)
-    root = group('Modeling', entities: [soft_edge, normal_edge, nested])
+  def test_disable_all_soften_coplanar_edges_preserves_smooth_normals_and_non_coplanar_soft_edges
+    coplanar_faces = [
+      entity('Face', normal: FakeNormal.new(1)),
+      entity('Face', normal: FakeNormal.new(-1))
+    ]
+    angled_faces = [
+      entity('Face', normal: FakeNormal.new(1)),
+      entity('Face', normal: FakeNormal.new(2))
+    ]
+    coplanar_soft = entity(
+      'Edge',
+      softened: true,
+      smoothed: true,
+      faces: coplanar_faces
+    )
+    angled_soft = entity(
+      'Edge',
+      softened: true,
+      smoothed: true,
+      faces: angled_faces
+    )
+    normal_edge = entity('Edge', softened: false, smoothed: false, faces: coplanar_faces)
+    nested_coplanar_soft = entity(
+      'Edge',
+      softened: true,
+      smoothed: false,
+      faces: coplanar_faces
+    )
+    nested = group('Nested', entities: [nested_coplanar_soft], solid: true)
+    root = group('Modeling', entities: [coplanar_soft, angled_soft, normal_edge, nested])
 
-    count = @inspector.disable_all_soft_edges(root)
+    count = @inspector.disable_all_soften_coplanar_edges(root)
 
     assert_equal 2, count
-    refute soft_edge.soft?
-    refute nested_soft_edge.soft?
+    refute coplanar_soft.soft?
+    assert coplanar_soft.smooth?
+    refute nested_coplanar_soft.soft?
+    refute nested_coplanar_soft.smooth?
+    assert angled_soft.soft?
+    assert angled_soft.smooth?
     refute normal_edge.soft?
   end
 
@@ -553,7 +602,10 @@ class ModelingInspectorTest < Minitest::Test
     material: nil,
     hidden: false,
     layer: nil,
-    softened: false
+    softened: false,
+    smoothed: false,
+    faces: nil,
+    normal: nil
   )
     entity(
       'Group',
@@ -563,7 +615,10 @@ class ModelingInspectorTest < Minitest::Test
       material: material,
       hidden: hidden,
       layer: layer,
-      softened: softened
+      softened: softened,
+      smoothed: smoothed,
+      faces: faces,
+      normal: normal
     )
   end
 
