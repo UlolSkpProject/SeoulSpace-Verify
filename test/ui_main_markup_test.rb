@@ -96,6 +96,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_match(/\.inspection-type-card\.result-warning\s*\{[\s\S]*?border-color:/, style)
     assert_match(/\.inspection-view-button\.has-result\.result-pass\s*\{[\s\S]*?color:\s*var\(--accent\);/, style)
     assert_match(/\.inspection-view-button\.has-result\.result-warning\s*\{[\s\S]*?color:\s*var\(--warning\);/, style)
+    refute_includes style, '.inspection-view-button.active'
+    refute_includes style, ':has(.inspection-view-button.active)'
   end
 
   def test_result_buttons_follow_each_cards_options_and_results_have_modal
