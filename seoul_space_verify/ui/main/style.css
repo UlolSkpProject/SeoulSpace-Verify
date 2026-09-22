@@ -457,8 +457,13 @@ h2 {
   background: var(--background);
 }
 
-.inspection-type-card:has(.inspection-view-button.active) {
+.inspection-type-card.has-result {
   border-color: rgba(155, 207, 114, 0.48);
+  box-shadow: inset 0 0 0 1px rgba(155, 207, 114, 0.08);
+}
+
+.inspection-type-card.has-result:has(.inspection-view-button.active) {
+  border-color: rgba(155, 207, 114, 0.7);
 }
 
 .inspection-type-heading {
