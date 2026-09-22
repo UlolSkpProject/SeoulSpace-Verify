@@ -14,6 +14,7 @@ class ModelingInspectorTest < Minitest::Test
     :manifold,
     :hidden,
     :layer,
+    :softened,
     keyword_init: true
   ) do
     def manifold?
@@ -22,6 +23,14 @@ class ModelingInspectorTest < Minitest::Test
 
     def hidden?
       hidden == true
+    end
+
+    def soft?
+      softened == true
+    end
+
+    def soft=(value)
+      self.softened = value == true
     end
   end
 
@@ -104,7 +113,8 @@ class ModelingInspectorTest < Minitest::Test
 
     refute result[:passed]
     assert_equal 4, rules.fetch('solid_leaf')[:count]
-    assert_equal 4, rules.fetch('material')[:count]
+    assert_equal 3, rules.fetch('material')[:count]
+    assert_equal 1, rules.fetch('edge')[:count]
     refute rules.key?('structure')
 
     codes = all_issue_codes(result)
@@ -113,12 +123,13 @@ class ModelingInspectorTest < Minitest::Test
       unpainted_front_face
       group_material
       back_face_material
+      edge_material
       component
       annotation
       raw_geometry
     ].each { |code| assert_includes codes, code }
 
-    edge_check = rules.fetch('material')[:checks].find { |check| check[:id] == 'edge_material' }
+    edge_check = rules.fetch('edge')[:checks].find { |check| check[:id] == 'edge_material' }
     assert_equal 1, edge_check[:count]
     assert_empty edge_check[:items]
 
@@ -292,6 +303,53 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal [solid], inspected_groups
   end
 
+  def test_modeling_edge_rule_reports_material_and_soften_coplanar_separately
+    material_edge = entity('Edge', material: :edge)
+    soft_edge = entity('Edge', softened: true)
+    leaf = group('Leaf', entities: [entity('Face', material: :front), material_edge, soft_edge], solid: true)
+    root = group('Modeling', entities: [leaf])
+
+    result = @inspector.inspect(root, [], ['edge'], 'modeling')
+    rule = result[:rules].fetch(0)
+    checks = rule[:checks].to_h { |check| [check[:id], check] }
+
+    refute result[:passed]
+    assert_equal 'edge', rule[:id]
+    assert_equal 2, rule[:count]
+    assert_equal 1, checks.fetch('edge_material')[:count]
+    assert_equal 1, checks.fetch('soften_coplanar')[:count]
+    assert_empty checks.fetch('edge_material')[:items]
+    assert_empty checks.fetch('soften_coplanar')[:items]
+  end
+
+  def test_disable_all_soft_edges_changes_only_soft_edges
+    soft_edge = entity('Edge', softened: true)
+    normal_edge = entity('Edge', softened: false)
+    nested_soft_edge = entity('Edge', softened: true)
+    nested = group('Nested', entities: [nested_soft_edge], solid: true)
+    root = group('Modeling', entities: [soft_edge, normal_edge, nested])
+
+    count = @inspector.disable_all_soft_edges(root)
+
+    assert_equal 2, count
+    refute soft_edge.soft?
+    refute nested_soft_edge.soft?
+    refute normal_edge.soft?
+  end
+
+  def test_rm_material_rule_keeps_edge_material_and_does_not_expose_edge_rule
+    edge = entity('Edge', material: :edge)
+    leaf = group('Leaf', entities: [entity('Face', material: :front, back_material: :back), edge], solid: true)
+    root = group('RM', entities: [leaf])
+
+    result = @inspector.inspect(root, [], nil, 'rm')
+    rules = result[:rules].to_h { |rule| [rule[:id], rule] }
+    edge_check = rules.fetch('material')[:checks].find { |check| check[:id] == 'edge_material' }
+
+    refute rules.key?('edge')
+    assert_equal 1, edge_check[:count]
+  end
+
   def test_incremental_inspection_advances_once_per_solid_for_reversed_faces
     inspected_groups = []
     orientation_inspector = Object.new
@@ -310,15 +368,16 @@ class ModelingInspectorTest < Minitest::Test
     events << session.advance until session.complete?
 
     assert_equal 2, session.solid_count
-    assert_equal 5, session.total_steps
-    assert_equal [1, 2, 3, 4, 5], events.map { |event| event[:current] }
-    assert_equal %w[solid_leaf material reversed_face reversed_face solid_overlap],
+    assert_equal 6, session.total_steps
+    assert_equal [1, 2, 3, 4, 5, 6], events.map { |event| event[:current] }
+    assert_equal %w[solid_leaf material edge reversed_face reversed_face solid_overlap],
                  events.map { |event| event[:rule_id] }
-    assert_equal [1, 1, 1, 2, 1], events.map { |event| event[:rule_current] }
-    assert_equal [1, 1, 2, 2, 1], events.map { |event| event[:rule_total] }
+    assert_equal [1, 1, 1, 1, 2, 1], events.map { |event| event[:rule_current] }
+    assert_equal [1, 1, 1, 2, 2, 1], events.map { |event| event[:rule_total] }
     assert_equal [
       'solid_leaf',
       'material',
+      'edge',
       nil,
       'reversed_face',
       'solid_overlap'
@@ -493,7 +552,8 @@ class ModelingInspectorTest < Minitest::Test
     solid: false,
     material: nil,
     hidden: false,
-    layer: nil
+    layer: nil,
+    softened: false
   )
     entity(
       'Group',
@@ -502,7 +562,8 @@ class ModelingInspectorTest < Minitest::Test
       manifold: solid,
       material: material,
       hidden: hidden,
-      layer: layer
+      layer: layer,
+      softened: softened
     )
   end
 
