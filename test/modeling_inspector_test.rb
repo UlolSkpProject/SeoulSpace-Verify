@@ -287,6 +287,10 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 2, session.solid_count
     assert_equal 5, session.total_steps
     assert_equal [1, 2, 3, 4, 5], events.map { |event| event[:current] }
+    assert_equal %w[solid_leaf material reversed_face reversed_face solid_overlap],
+                 events.map { |event| event[:rule_id] }
+    assert_equal [1, 1, 1, 2, 1], events.map { |event| event[:rule_current] }
+    assert_equal [1, 1, 2, 2, 1], events.map { |event| event[:rule_total] }
     assert_equal [
       'solid_leaf',
       'material',
