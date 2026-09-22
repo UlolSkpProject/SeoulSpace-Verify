@@ -100,6 +100,20 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes style, ':has(.inspection-view-button.active)'
   end
 
+  def test_reversed_face_rule_has_bulk_reverse_action
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "rule.id !== 'reversed_face'"
+    assert_includes script, 'id="reverse-all-reversed-faces-button"'
+    assert_includes script, '>면 일괄 뒤집기</button>'
+    assert_includes script, 'global.sketchup.reverseAllReversedFaces(activeInspectionType);'
+    assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces')"
+    assert_includes script, "card.querySelector(':scope > .issue-list, :scope > .material-check-list')"
+    assert_match(/\.rule-header-row\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) auto;/, style)
+  end
+
   def test_result_buttons_follow_each_cards_options_and_results_have_modal
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     cards = html.scan(/<article class="inspection-type-card".*?<\/article>/m)
