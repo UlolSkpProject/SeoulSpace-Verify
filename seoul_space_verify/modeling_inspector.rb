@@ -232,7 +232,7 @@ module SeoulSpaceVerify
       },
       soften_coplanar: {
         title: 'Soften Coplanar',
-        description: 'soft가 활성화된 Edge를 확인합니다. GLTF 작업을 위해 항상 false여야 합니다.',
+        description: '서로 coplanar한 두 Face 사이에서 soft가 활성화된 Edge를 확인합니다.',
         show_details: false
       }
     }.freeze
@@ -329,8 +329,8 @@ module SeoulSpaceVerify
       reverse_reversed_faces_in_group(root)
     end
 
-    def disable_all_soft_edges(root)
-      disable_soft_edges_in_group(root)
+    def disable_all_soften_coplanar_edges(root)
+      disable_soften_coplanar_edges_in_group(root)
     end
 
     private
@@ -354,18 +354,18 @@ module SeoulSpaceVerify
       child_groups.sum { |child| reverse_reversed_faces_in_group(child) }
     end
 
-    def disable_soft_edges_in_group(group)
+    def disable_soften_coplanar_edges_in_group(group)
       count = 0
       group.entities.to_a.each do |entity|
         case entity_type(entity)
         when 'Edge'
-          next unless soft_edge?(entity)
-          raise 'Edge의 Soften 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
+          next unless soften_coplanar_edge?(entity)
+          raise 'Edge의 Soften Coplanar 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
 
           entity.soft = false
           count += 1
         when 'Group'
-          count += disable_soft_edges_in_group(entity)
+          count += disable_soften_coplanar_edges_in_group(entity)
         end
       end
       count
@@ -612,8 +612,8 @@ module SeoulSpaceVerify
             'soften_coplanar',
             entity,
             context[:path],
-            'Edge의 Soften Coplanar 상태가 활성화되어 있습니다.'
-          ) if soft_edge?(entity)
+            'Coplanar Face 사이 Edge의 soft 상태가 활성화되어 있습니다.'
+          ) if soften_coplanar_edge?(entity)
         end
       end
     end
@@ -847,6 +847,24 @@ module SeoulSpaceVerify
 
     def soft_edge?(entity)
       entity.respond_to?(:soft?) && entity.soft?
+    end
+
+    def soften_coplanar_edge?(entity)
+      return false unless soft_edge?(entity)
+      return false unless entity.respond_to?(:faces)
+
+      faces = entity.faces.to_a
+      return false unless faces.length == 2
+      return false unless faces.all? { |face| face.respond_to?(:normal) }
+
+      first_normal = faces[0].normal
+      second_normal = faces[1].normal
+      return false unless first_normal && second_normal
+      return false unless first_normal.respond_to?(:parallel?)
+
+      first_normal.parallel?(second_normal)
+    rescue StandardError
+      false
     end
 
     def unnecessary_back_material?(face, inherited_material)
