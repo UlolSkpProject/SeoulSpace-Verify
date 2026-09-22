@@ -238,7 +238,7 @@
     progressRules = [];
     inspectionQueue = [];
     inspectionResults = {};
-    resetCardProgress();
+    resetRuleProgress();
     var previousTargets = targetSelections;
     targetSelections = payload.targets || {};
     elements.targetChecks.forEach(function (input) {
@@ -353,13 +353,12 @@
         String(payload.overlap_pair_count) + '쌍';
     }
     updateProgress(0, payload.total, progressLabel);
-    setCardProgress(payload.inspection_type || activeInspectionType, 0, payload.total);
-    setOverallStatus('점검 중', 'ready');
+    prepareRuleProgress(payload.inspection_type || activeInspectionType, selected);
+    setOverallStatus('점검 중', 'running');
   }
 
   function renderInspectionProgress(payload) {
     if (!payload.ok) {
-      setCardProgress(activeInspectionType, 0, 1);
       inspectionRunning = false;
       inspectionQueue = [];
       elements.inspect.disabled = false;
@@ -379,7 +378,7 @@
     }
 
     updateProgress(payload.current, payload.total, payload.label);
-    setCardProgress(activeInspectionType, payload.current, payload.total);
+    updateRuleProgress(activeInspectionType, payload);
     elements.summaryCount.textContent = String(payload.issue_count);
 
     if (payload.rule) {
@@ -404,18 +403,67 @@
     elements.progressBar.setAttribute('aria-valuenow', String(percent));
   }
 
-  function setCardProgress(type, current, total) {
-    var progress = document.querySelector('[data-card-progress="' + type + '"] .card-progress-fill');
-    if (!progress) return;
+  function ruleProgressRow(type, ruleId) {
+    var card = document.querySelector('[data-card-type="' + type + '"]');
+    if (!card) return null;
 
-    var safeTotal = Math.max(Number(total) || 0, 1);
-    var ratio = Math.max(0, Math.min(1, Number(current) / safeTotal));
-    progress.style.width = String(ratio * 100) + '%';
+    var input = Array.prototype.find.call(
+      card.querySelectorAll('[data-inspection-rule]'),
+      function (candidate) { return candidate.value === ruleId; }
+    );
+    return input ? input.closest('.inspection-option') : null;
   }
 
-  function resetCardProgress() {
-    document.querySelectorAll('.card-progress-fill').forEach(function (fill) {
-      fill.style.width = '0';
+  function prepareRuleProgress(type, ruleIds) {
+    Array.prototype.forEach.call(
+      document.querySelectorAll('[data-card-type="' + type + '"] .inspection-option'),
+      function (row) {
+        row.classList.remove('rule-progress', 'active', 'complete');
+        row.style.removeProperty('--rule-progress');
+      }
+    );
+
+    (ruleIds || []).forEach(function (ruleId) {
+      var row = ruleProgressRow(type, ruleId);
+      if (!row) return;
+      row.classList.add('rule-progress');
+      row.style.setProperty('--rule-progress', '0%');
+    });
+
+    var first = ruleIds && ruleIds.length ? ruleProgressRow(type, ruleIds[0]) : null;
+    if (first) first.classList.add('active');
+  }
+
+  function updateRuleProgress(type, payload) {
+    if (!payload.rule_id) return;
+
+    var row = ruleProgressRow(type, payload.rule_id);
+    if (!row) return;
+
+    var total = Math.max(Number(payload.rule_total) || 0, 1);
+    var current = Math.max(0, Math.min(total, Number(payload.rule_current) || 0));
+    var complete = current >= total;
+    row.classList.add('rule-progress');
+    row.classList.toggle('active', !complete);
+    row.classList.toggle('complete', complete);
+    row.style.setProperty('--rule-progress', String((current / total) * 100) + '%');
+
+    if (complete) activateNextRuleProgress(type, payload.rule_id);
+  }
+
+  function activateNextRuleProgress(type, completedRuleId) {
+    var rules = selectedRuleIds(type);
+    var index = rules.indexOf(completedRuleId);
+    if (index < 0 || index + 1 >= rules.length) return;
+
+    var next = ruleProgressRow(type, rules[index + 1]);
+    if (next && !next.classList.contains('complete')) next.classList.add('active');
+  }
+
+  function resetRuleProgress() {
+    document.querySelectorAll('.inspection-option.rule-progress').forEach(function (row) {
+      row.classList.remove('rule-progress', 'active', 'complete');
+      row.style.removeProperty('--rule-progress');
     });
   }
 
@@ -481,7 +529,7 @@
     setOptionControlsDisabled(true);
     elements.inspect.disabled = true;
     elements.inspect.textContent = '점검 중...';
-    setOverallStatus('점검 중', 'ready');
+    setOverallStatus('점검 중', 'running');
     global.sketchup.runModelingInspection(
       selectedRuleIds(type),
       type,
@@ -978,7 +1026,7 @@
       inspectionQueue = selectedInspectionTypes();
       updateResultButtons();
       resetResults();
-      resetCardProgress();
+      resetRuleProgress();
       runNextInspection();
     });
     elements.inspectionNavItems.forEach(function (button) {
