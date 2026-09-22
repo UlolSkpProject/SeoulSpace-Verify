@@ -58,6 +58,21 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes script, "var moveTitle = allTargetsReady ? 'Modeling, RM, BB를 함께 이동'"
   end
 
+  def test_each_inspection_card_has_thin_progress_line_without_numeric_label
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    %w[modeling rm bounding_box].each do |type|
+      assert_includes html, %(data-card-progress="#{type}")
+    end
+    assert_equal 3, html.scan(/class="card-progress"/).length
+    assert_includes script, 'setCardProgress(activeInspectionType, payload.current, payload.total);'
+    assert_includes script, 'resetCardProgress();'
+    assert_match(/\.card-progress\s*\{[\s\S]*?height:\s*3px;/, style)
+    assert_match(/\.card-progress-fill\s*\{[\s\S]*?transition:\s*width 120ms linear;/, style)
+  end
+
   def test_result_buttons_follow_each_cards_options_and_results_have_modal
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     cards = html.scan(/<article class="inspection-type-card".*?<\/article>/m)
