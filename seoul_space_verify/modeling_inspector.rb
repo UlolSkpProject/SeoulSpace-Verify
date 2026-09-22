@@ -40,7 +40,7 @@ module SeoulSpaceVerify
           rule_id: :solid_leaf,
           rule_current: 1,
           rule_total: 1,
-          label: 'SolidGroup 확인',
+          label: 'Solid Group 확인',
           publish: true,
           action: lambda {
             inspector.send(:inspect_solid_contexts, contexts)
@@ -166,12 +166,12 @@ module SeoulSpaceVerify
 
     RULE_DEFINITIONS = {
       solid_leaf: {
-        title: 'SolidGroup 확인',
+        title: 'Solid Group 확인',
         description: '말단 Group의 Solid 여부와 Group 계층 구조를 함께 확인합니다.'
       },
       material: {
         title: '재질 검사',
-        description: 'FrontFace 누락과 Group, Edge, 불투명 FrontFace의 BackFace Material을 확인합니다.'
+        description: '앞면 재질 누락과 Group, Edge, 불투명 앞면의 뒷면 재질을 확인합니다.'
       },
       reversed_face: {
         title: '뒤집힌 Face 검사',
@@ -185,8 +185,8 @@ module SeoulSpaceVerify
 
     MATERIAL_CHECK_DEFINITIONS = {
       unpainted_front_face: {
-        title: 'FrontFace Material 누락',
-        description: '상위 Group에서도 상속받을 재질이 없는 FrontFace를 확인합니다.'
+        title: '앞면 재질 누락',
+        description: '상위 Group에서도 상속받을 재질이 없는 앞면을 확인합니다.'
       },
       group_material: {
         title: 'Group Material',
@@ -198,8 +198,8 @@ module SeoulSpaceVerify
         show_details: false
       },
       back_face_material: {
-        title: 'BackFace Material',
-        description: '불투명한 FrontFace의 BackFace Material을 확인합니다.'
+        title: '뒷면 재질',
+        description: '불투명한 앞면의 뒷면 재질을 확인합니다.'
       }
     }.freeze
 
@@ -207,8 +207,8 @@ module SeoulSpaceVerify
       key == :back_face_material
     end.merge(
       missing_back_face_material: {
-        title: 'BackFace Material 누락',
-        description: 'BackFace에 Material이 지정되지 않은 Face를 확인합니다.'
+        title: '뒷면 재질 누락',
+        description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.'
       }
     ).freeze
 
@@ -317,7 +317,7 @@ module SeoulSpaceVerify
 
       if rm_inspection?
         rules[:material][:description] =
-          'FrontFace와 BackFace 누락 및 Group, Edge Material을 확인합니다.'
+          '앞면과 뒷면 재질 누락 및 Group, Edge 재질을 확인합니다.'
       end
 
       rules[:material][:checks] = material_check_definitions.map do |key, definition|
@@ -584,7 +584,7 @@ module SeoulSpaceVerify
             'unpainted_front_face',
             entity,
             owner_path,
-            'FrontFace와 상위 Group에 상속 가능한 Material이 없습니다.',
+            '앞면과 상위 Group에 상속 가능한 재질이 없습니다.',
             focus_path: instance_path
           )
         end
@@ -595,7 +595,7 @@ module SeoulSpaceVerify
             'missing_back_face_material',
             entity,
             owner_path,
-            'BackFace에 Material이 지정되어 있지 않습니다.',
+            '뒷면에 재질이 지정되어 있지 않습니다.',
             focus_path: instance_path
           )
         elsif !rm_inspection? && unnecessary_back_material?(entity, inherited_material)
@@ -604,7 +604,7 @@ module SeoulSpaceVerify
             'back_face_material',
             entity,
             owner_path,
-            '불투명한 FrontFace의 BackFace에 불필요한 Material이 적용되어 있습니다.',
+            '불투명한 앞면의 뒷면에 불필요한 재질이 적용되어 있습니다.',
             focus_path: instance_path
           )
         end
