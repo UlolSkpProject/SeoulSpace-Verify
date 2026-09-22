@@ -58,19 +58,28 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes script, "var moveTitle = allTargetsReady ? 'Modeling, RM, BB를 함께 이동'"
   end
 
-  def test_each_inspection_card_has_thin_progress_line_without_numeric_label
-    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+  def test_each_inspection_row_has_blue_progress_and_green_completion
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
-    %w[modeling rm bounding_box].each do |type|
-      assert_includes html, %(data-card-progress="#{type}")
-    end
-    assert_equal 3, html.scan(/class="card-progress"/).length
-    assert_includes script, 'setCardProgress(activeInspectionType, payload.current, payload.total);'
-    assert_includes script, 'resetCardProgress();'
-    assert_match(/\.card-progress\s*\{[\s\S]*?height:\s*3px;/, style)
-    assert_match(/\.card-progress-fill\s*\{[\s\S]*?transition:\s*width 120ms linear;/, style)
+    assert_includes script, 'prepareRuleProgress(payload.inspection_type || activeInspectionType, selected);'
+    assert_includes script, 'updateRuleProgress(activeInspectionType, payload);'
+    assert_includes script, "row.style.setProperty('--rule-progress'"
+    assert_includes script, "row.classList.toggle('complete', complete);"
+    assert_match(/\.inspection-option\.rule-progress::after[\s\S]*?background:\s*var\(--progress-blue\);/, style)
+    assert_match(/\.inspection-option\.rule-progress\.complete::after[\s\S]*?background:\s*var\(--accent\);/, style)
+    refute_includes script, 'setCardProgress'
+    refute_includes style, '.card-progress'
+  end
+
+  def test_running_status_dot_is_blue_and_blinks
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "setOverallStatus('점검 중', 'running');"
+    assert_match(/\.status\.running i[\s\S]*?background:\s*var\(--progress-blue\);/, style)
+    assert_match(/\.status\.running i[\s\S]*?animation:\s*inspection-status-pulse/, style)
+    assert_includes style, '@keyframes inspection-status-pulse'
   end
 
   def test_result_buttons_follow_each_cards_options_and_results_have_modal
