@@ -1223,8 +1223,8 @@ h2 {
 
 .modal-close {
   flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   color: var(--muted);
