@@ -695,7 +695,7 @@ class ApplicationTest < Minitest::Test
     inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
     inspector = FakeInspector.new(inspection)
     fixed_root = nil
-    inspector.define_singleton_method(:disable_all_soft_edges) do |root|
+    inspector.define_singleton_method(:disable_all_soften_coplanar_edges) do |root|
       fixed_root = root
       5
     end
