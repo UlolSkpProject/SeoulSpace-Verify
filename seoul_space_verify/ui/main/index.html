@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Seoul Space Verify</title>
+  <title>SeoulSpace Verify</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -12,7 +12,7 @@
       <div class="brand">
         <span class="brand-mark" aria-hidden="true">S</span>
         <div>
-          <strong>Seoul Space Verify</strong>
+          <strong>SeoulSpace Verify</strong>
           <span>Model validation</span>
         </div>
       </div>
@@ -45,9 +45,9 @@
             <button class="secondary-button target-capture-button" data-capture-role="rm" type="button" aria-label="RM Group 선택">그룹 선택</button>
           </div>
           <div class="target-row" data-target-role="bounding_box">
-            <strong>BoundingBox 그룹</strong>
+            <strong>Bounding Box 그룹</strong>
             <span id="target-name-bounding_box" class="target-name invalid">미지정</span>
-            <button class="secondary-button target-capture-button" data-capture-role="bounding_box" type="button" aria-label="BoundingBox Group 선택">그룹 선택</button>
+            <button class="secondary-button target-capture-button" data-capture-role="bounding_box" type="button" aria-label="Bounding Box Group 선택">그룹 선택</button>
           </div>
           </div>
           <p id="selection-message" class="message" role="status"></p>
@@ -67,7 +67,7 @@
                 <label><input id="target-check-modeling" data-target-check type="checkbox" value="modeling" disabled><span>Modeling 검사</span></label>
               </div>
               <div class="inspection-type-rules">
-                <label class="inspection-option" for="check-solid-leaf"><input id="check-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>SolidGroup 확인</strong><small>말단 Group과 계층 구조</small></span></label>
+                <label class="inspection-option" for="check-solid-leaf"><input id="check-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>Solid Group 확인</strong><small>말단 Group과 계층 구조</small></span></label>
                 <label class="inspection-option" for="check-material"><input id="check-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face · Group · Edge</small></span></label>
                 <label class="inspection-option" for="check-reversed-face"><input id="check-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small></span></label>
                 <div class="inspection-option inspection-option-with-scope">
@@ -85,7 +85,7 @@
                 <label><input id="target-check-rm" data-target-check type="checkbox" value="rm" disabled><span>RM 검사</span></label>
               </div>
               <div class="inspection-type-rules">
-                <label class="inspection-option" for="check-rm-solid-leaf"><input id="check-rm-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>SolidGroup 확인</strong><small>말단 Group과 계층 구조</small></span></label>
+                <label class="inspection-option" for="check-rm-solid-leaf"><input id="check-rm-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>Solid Group 확인</strong><small>말단 Group과 계층 구조</small></span></label>
                 <label class="inspection-option" for="check-rm-material"><input id="check-rm-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face · Group · Edge</small></span></label>
                 <label class="inspection-option" for="check-rm-reversed-face"><input id="check-rm-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small></span></label>
                 <div class="inspection-option inspection-option-with-scope">
@@ -100,14 +100,14 @@
             </article>
             <article class="inspection-type-card" data-card-type="bounding_box">
               <div class="inspection-type-heading">
-                <label><input id="target-check-bounding-box" data-target-check type="checkbox" value="bounding_box" disabled><span>BoundingBox 검사</span></label>
+                <label><input id="target-check-bounding-box" data-target-check type="checkbox" value="bounding_box" disabled><span>Bounding Box 검사</span></label>
               </div>
               <div class="inspection-type-rules">
-                <label class="inspection-option" for="check-bounding-box-solid-aabb"><input id="check-bounding-box-solid-aabb" data-inspection-rule type="checkbox" value="bounding_box_solid_aabb" checked><span><strong>SolidGroup · AABB</strong><small>Solid와 축 정렬 직육면체</small></span></label>
+                <label class="inspection-option" for="check-bounding-box-solid-aabb"><input id="check-bounding-box-solid-aabb" data-inspection-rule type="checkbox" value="bounding_box_solid_aabb" checked><span><strong>Solid Group · AABB</strong><small>Solid와 축 정렬 직육면체</small></span></label>
                 <label class="inspection-option" for="check-bounding-box-center"><input id="check-bounding-box-center" data-inspection-rule type="checkbox" value="bounding_box_center" checked><span><strong>중심 좌표 확인</strong><small>X, Y 좌표가 0, 0인지 확인</small></span></label>
                 <label class="inspection-option" for="check-bounding-box-material"><input id="check-bounding-box-material" data-inspection-rule type="checkbox" value="bounding_box_material" checked><span><strong>내부 재질 확인</strong><small>Face 앞·뒷면과 Edge</small></span></label>
                 <label class="inspection-option" for="check-bounding-box-model-bounds"><input id="check-bounding-box-model-bounds" data-inspection-rule type="checkbox" value="bounding_box_model_bounds" checked><span><strong>Modeling Bounds 일치</strong><small>실제 Modeling Group과 비교</small></span></label>
-                <label class="inspection-option" for="check-bounding-box-tag"><input id="check-bounding-box-tag" data-inspection-rule type="checkbox" value="bounding_box_tag" checked><span><strong>BoundingBox 태그</strong><small>그룹에 boundingbox 태그 지정</small></span></label>
+                <label class="inspection-option" for="check-bounding-box-tag"><input id="check-bounding-box-tag" data-inspection-rule type="checkbox" value="bounding_box_tag" checked><span><strong>Bounding Box 태그</strong><small>그룹에 boundingbox 태그 지정</small></span></label>
               </div>
               <small class="card-rule-count" data-option-count="bounding_box">5 / 5개 선택</small>
               <button id="nav-bounding-box" class="inspection-view-button" data-inspection-type="bounding_box" type="button" aria-pressed="false" disabled>결과 보기</button>
@@ -168,7 +168,7 @@
       </div>
 
       <footer class="workspace-footer">
-        <span>Seoul Space Verify 0.6.0</span>
+        <span>SeoulSpace Verify 0.6.0</span>
         <button id="close-button" class="secondary-button" type="button">닫기</button>
       </footer>
     </main>
@@ -210,7 +210,7 @@
       </div>
       <div class="modal-content">
         <p>Group의 재질이 재질이 없는 하위 Face에 적용됩니다.</p>
-        <p class="modal-note">투명 재질은 FrontFace와 BackFace에 함께 적용되고, 불투명 재질은 FrontFace에만 적용됩니다.</p>
+        <p class="modal-note">투명 재질은 앞면와 뒷면에 함께 적용되고, 불투명 재질은 앞면에만 적용됩니다.</p>
       </div>
       <div class="modal-actions">
         <button id="inheritance-cancel-button" class="secondary-button" type="button">취소</button>
