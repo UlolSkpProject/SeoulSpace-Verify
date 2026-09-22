@@ -38,6 +38,8 @@ module SeoulSpaceVerify
         @steps = []
         @steps << {
           rule_id: :solid_leaf,
+          rule_current: 1,
+          rule_total: 1,
           label: 'SolidGroup 확인',
           publish: true,
           action: lambda {
@@ -47,6 +49,8 @@ module SeoulSpaceVerify
         } if enabled_rule_ids.include?(:solid_leaf)
         @steps << {
           rule_id: :material,
+          rule_current: 1,
+          rule_total: 1,
           label: '재질 검사',
           publish: true,
           action: -> { inspector.send(:inspect_material_contexts, contexts) }
@@ -70,6 +74,9 @@ module SeoulSpaceVerify
           total: total_steps,
           percent: ((@current_step.to_f / total_steps) * 100).round,
           label: step[:label],
+          rule_id: step[:rule_id].to_s,
+          rule_current: step[:rule_current],
+          rule_total: step[:rule_total],
           issue_count: @inspector.send(:current_issue_count),
           rule: step[:publish] ? @inspector.send(:rule_result, step[:rule_id]) : nil
         }
@@ -94,6 +101,8 @@ module SeoulSpaceVerify
       def reversed_step(context, index, count)
         {
           rule_id: :reversed_face,
+          rule_current: index + 1,
+          rule_total: count,
           label: "뒤집힌 Face 검사 #{index + 1} / #{count} Solid",
           publish: index == count - 1,
           action: -> { @inspector.send(:inspect_reversed_context, context) }
@@ -103,6 +112,8 @@ module SeoulSpaceVerify
       def empty_reversed_step
         {
           rule_id: :reversed_face,
+          rule_current: 1,
+          rule_total: 1,
           label: '뒤집힌 Face 검사 0 / 0 Solid',
           publish: true,
           action: -> {}
@@ -112,6 +123,8 @@ module SeoulSpaceVerify
       def overlap_step(pair, index, count)
         {
           rule_id: :solid_overlap,
+          rule_current: index + 1,
+          rule_total: count,
           label: "Solid 겹침 검사 #{index + 1} / #{count} Pair",
           publish: index == count - 1,
           action: -> { @inspector.send(:inspect_overlap_pair, pair) }
@@ -121,6 +134,8 @@ module SeoulSpaceVerify
       def empty_overlap_step
         {
           rule_id: :solid_overlap,
+          rule_current: 1,
+          rule_total: 1,
           label: 'Solid 겹침 검사 0 / 0 Pair',
           publish: true,
           action: -> {}
