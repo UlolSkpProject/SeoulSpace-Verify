@@ -29,7 +29,7 @@
             <div>
               <p class="section-label">TARGET GROUP</p>
               <h2 id="selection-title">Group 선택</h2>
-              <p id="selection-guide" class="selection-guide">SketchUp에서 Group을 선택한 뒤 해당 역할에 지정하세요.</p>
+              <p id="selection-guide" class="selection-guide">버튼을 눌러 Outliner의 최상위 Group 중 하나를 역할별로 지정하세요.</p>
             </div>
             <button id="refresh-selection-button" class="secondary-button" type="button">지정 상태 확인</button>
           </div>
@@ -37,17 +37,17 @@
           <div class="target-row" data-target-role="modeling">
             <strong>Modeling 그룹</strong>
             <span id="target-name-modeling" class="target-name invalid">미지정</span>
-            <button class="secondary-button target-capture-button" data-capture-role="modeling" type="button" aria-label="현재 선택을 Modeling Group으로 지정">현재 선택 지정</button>
+            <button class="secondary-button target-capture-button" data-capture-role="modeling" type="button" aria-label="Modeling Group 선택">그룹 선택</button>
           </div>
           <div class="target-row" data-target-role="rm">
             <strong>RM 그룹</strong>
             <span id="target-name-rm" class="target-name invalid">미지정</span>
-            <button class="secondary-button target-capture-button" data-capture-role="rm" type="button" aria-label="현재 선택을 RM Group으로 지정">현재 선택 지정</button>
+            <button class="secondary-button target-capture-button" data-capture-role="rm" type="button" aria-label="RM Group 선택">그룹 선택</button>
           </div>
           <div class="target-row" data-target-role="bounding_box">
             <strong>BoundingBox 그룹</strong>
             <span id="target-name-bounding_box" class="target-name invalid">미지정</span>
-            <button class="secondary-button target-capture-button" data-capture-role="bounding_box" type="button" aria-label="현재 선택을 BoundingBox Group으로 지정">현재 선택 지정</button>
+            <button class="secondary-button target-capture-button" data-capture-role="bounding_box" type="button" aria-label="BoundingBox Group 선택">그룹 선택</button>
           </div>
           </div>
           <p id="selection-message" class="message" role="status"></p>
@@ -183,6 +183,20 @@
       <div id="results-modal-content" class="results-modal-content">
         <p id="results-action-message" class="message" role="status"></p>
       </div>
+    </section>
+  </div>
+
+  <div id="group-picker-modal" class="modal-backdrop" role="presentation" hidden>
+    <section class="modal group-picker-modal" role="dialog" aria-modal="true" aria-labelledby="group-picker-title">
+      <div class="modal-header group-picker-header">
+        <div>
+          <p class="eyebrow">TARGET GROUP</p>
+          <h2 id="group-picker-title">Group 선택</h2>
+        </div>
+        <button id="group-picker-close" class="modal-close" type="button" aria-label="Group 선택 창 닫기">×</button>
+      </div>
+      <div id="group-picker-options" class="group-picker-options"></div>
+      <p id="group-picker-error" class="group-picker-error" role="alert"></p>
     </section>
   </div>
 
