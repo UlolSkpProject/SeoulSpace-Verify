@@ -460,6 +460,16 @@ module SeoulSpaceVerify
       { ok: false, message: "중심 보정 중 오류가 발생했습니다: #{e.message}" }
     end
 
+    def reverse_all_reversed_faces(inspection_type = nil)
+      perform_model_operation('Reverse All Reversed Faces', inspection_type, '면') do |root|
+        reversed_count = @inspector.reverse_all_reversed_faces(root)
+        {
+          reversed_count: reversed_count,
+          message: "뒤집힌 Face #{reversed_count}개를 일괄 뒤집었습니다."
+        }
+      end
+    end
+
     def remove_back_face_material(entity_id, inspection_type = nil)
       perform_model_operation('Remove BackFace Material', inspection_type) do |root|
         removed_count = material_service.remove_back_material(root, entity_id)
