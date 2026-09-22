@@ -300,7 +300,30 @@ module SeoulSpaceVerify
       (cache || {})[overlap_cache_key(entity_ids)]
     end
 
+    def reverse_all_reversed_faces(root)
+      reverse_reversed_faces_in_group(root)
+    end
+
     private
+
+    def reverse_reversed_faces_in_group(group)
+      entities = group.entities.to_a
+      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
+
+      if child_groups.empty?
+        return 0 unless solid?(group)
+
+        faces = @face_orientation_inspector.reversed_faces(group)
+        faces.each do |face|
+          raise '뒤집힌 Face를 수정할 수 없습니다.' unless face.respond_to?(:reverse!)
+
+          face.reverse!
+        end
+        return faces.length
+      end
+
+      child_groups.sum { |child| reverse_reversed_faces_in_group(child) }
+    end
 
     def build_rules
       rules = RULE_DEFINITIONS.each_with_object({}) do |(key, definition), memo|
