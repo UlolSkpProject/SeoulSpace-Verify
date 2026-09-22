@@ -605,6 +605,7 @@
 
     return [
       '<article class="rule-card ', passed ? 'pass' : 'fail', '">',
+      '<div class="rule-header-row">',
       '<button class="rule-header" type="button" aria-expanded="true"',
       collapsible ? '' : ' disabled', '>',
       '<span class="rule-icon" aria-hidden="true">', passed ? '&#10003;' : '!', '</span>',
@@ -612,9 +613,19 @@
       '<span>', escapeHtml(rule.description), '</span></span>',
       '<span class="rule-count">', passed ? '통과' : escapeHtml(String(rule.count)) + '건', '</span>',
       '</button>',
+      ruleActions(rule, passed),
+      '</div>',
       details,
       '</article>'
     ].join('');
+  }
+
+  function ruleActions(rule, passed) {
+    if (passed || rule.id !== 'reversed_face') return '';
+
+    var disabled = inspectionRunning ? ' disabled' : '';
+    return '<button id="reverse-all-reversed-faces-button" class="primary-button compact rule-action-button" data-card-action="true" type="button"' +
+      disabled + '>면 일괄 뒤집기</button>';
   }
 
   function issueListMarkup(check, passed) {
@@ -795,7 +806,10 @@
   function bindRuleToggles() {
     elements.ruleList.querySelectorAll('.rule-header:not(:disabled)').forEach(function (button) {
       button.addEventListener('click', function () {
-        var details = button.nextElementSibling;
+        var card = button.closest('.rule-card');
+        var details = card
+          ? card.querySelector(':scope > .issue-list, :scope > .material-check-list')
+          : null;
         if (!details) return;
 
         var expanded = button.getAttribute('aria-expanded') === 'true';
@@ -831,6 +845,9 @@
     });
     bindAction('move-bounding-box-to-origin-button', function () {
       global.sketchup.moveBoundingBoxToOrigin();
+    });
+    bindAction('reverse-all-reversed-faces-button', function () {
+      global.sketchup.reverseAllReversedFaces(activeInspectionType);
     });
     bindAction('remove-all-back-materials-button', function () {
       global.sketchup.removeAllBackFaceMaterials(activeInspectionType);
