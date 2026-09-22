@@ -497,8 +497,11 @@
   function updateResultButtons() {
     elements.inspectionNavItems.forEach(function (button) {
       var type = button.getAttribute('data-inspection-type');
-      var available = !inspectionRunning && roleReady(type) && !!inspectionResults[type];
+      var hasResult = roleReady(type) && !!inspectionResults[type];
+      var available = !inspectionRunning && hasResult;
       var active = available && type === activeInspectionType;
+      var card = button.closest('.inspection-type-card');
+      if (card) card.classList.toggle('has-result', hasResult);
       button.disabled = !available;
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
