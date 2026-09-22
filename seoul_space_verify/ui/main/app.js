@@ -238,6 +238,7 @@
     progressRules = [];
     inspectionQueue = [];
     inspectionResults = {};
+    resetCardProgress();
     var previousTargets = targetSelections;
     targetSelections = payload.targets || {};
     elements.targetChecks.forEach(function (input) {
@@ -352,11 +353,13 @@
         String(payload.overlap_pair_count) + '쌍';
     }
     updateProgress(0, payload.total, progressLabel);
+    setCardProgress(payload.inspection_type || activeInspectionType, 0, payload.total);
     setOverallStatus('점검 중', 'ready');
   }
 
   function renderInspectionProgress(payload) {
     if (!payload.ok) {
+      setCardProgress(activeInspectionType, 0, 1);
       inspectionRunning = false;
       inspectionQueue = [];
       elements.inspect.disabled = false;
@@ -376,6 +379,7 @@
     }
 
     updateProgress(payload.current, payload.total, payload.label);
+    setCardProgress(activeInspectionType, payload.current, payload.total);
     elements.summaryCount.textContent = String(payload.issue_count);
 
     if (payload.rule) {
@@ -398,6 +402,21 @@
     elements.progressDetail.textContent = String(current) + ' / ' + String(total);
     elements.progressFill.style.width = String(percent) + '%';
     elements.progressBar.setAttribute('aria-valuenow', String(percent));
+  }
+
+  function setCardProgress(type, current, total) {
+    var progress = document.querySelector('[data-card-progress="' + type + '"] .card-progress-fill');
+    if (!progress) return;
+
+    var safeTotal = Math.max(Number(total) || 0, 1);
+    var ratio = Math.max(0, Math.min(1, Number(current) / safeTotal));
+    progress.style.width = String(ratio * 100) + '%';
+  }
+
+  function resetCardProgress() {
+    document.querySelectorAll('.card-progress-fill').forEach(function (fill) {
+      fill.style.width = '0';
+    });
   }
 
   function selectedRuleIds(type) {
@@ -959,6 +978,7 @@
       inspectionQueue = selectedInspectionTypes();
       updateResultButtons();
       resetResults();
+      resetCardProgress();
       runNextInspection();
     });
     elements.inspectionNavItems.forEach(function (button) {
