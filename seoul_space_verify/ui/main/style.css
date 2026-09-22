@@ -11,6 +11,7 @@
   --muted: #929a93;
   --accent: #9bcf72;
   --accent-soft: rgba(155, 207, 114, 0.12);
+  --progress-blue: #5aa9ff;
   --danger: #f07c72;
   --danger-soft: rgba(240, 124, 114, 0.1);
 }
@@ -207,6 +208,24 @@ h2 {
 .status.ready i,
 .status.pass i {
   background: var(--accent);
+}
+
+.status.running i {
+  background: var(--progress-blue);
+  box-shadow: 0 0 0 3px rgba(90, 169, 255, 0.12);
+  animation: inspection-status-pulse 0.8s ease-in-out infinite;
+}
+
+@keyframes inspection-status-pulse {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+
+  50% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
 }
 
 .status.fail {
@@ -429,33 +448,13 @@ h2 {
 }
 
 .inspection-type-card {
-  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
-  overflow: hidden;
-  padding: 11px 11px 14px;
+  padding: 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--background);
-}
-
-.card-progress {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  height: 3px;
-  overflow: hidden;
-  background: rgba(155, 207, 114, 0.14);
-}
-
-.card-progress-fill {
-  display: block;
-  width: 0;
-  height: 100%;
-  background: var(--accent);
-  transition: width 120ms linear;
 }
 
 .inspection-type-card:has(.inspection-view-button.active) {
@@ -536,15 +535,47 @@ h2 {
 }
 
 .inspection-option {
+  position: relative;
   display: flex;
   align-items: flex-start;
   gap: 9px;
   min-width: 0;
+  overflow: hidden;
   padding: 9px 10px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--surface);
   cursor: pointer;
+}
+
+.inspection-option.rule-progress::before,
+.inspection-option.rule-progress::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 3px;
+  pointer-events: none;
+}
+
+.inspection-option.rule-progress::before {
+  background: rgba(90, 169, 255, 0.14);
+}
+
+.inspection-option.rule-progress::after {
+  right: auto;
+  width: var(--rule-progress, 0%);
+  background: var(--progress-blue);
+  transition: width 120ms linear, background 120ms linear;
+}
+
+.inspection-option.rule-progress.complete::before {
+  background: rgba(155, 207, 114, 0.14);
+}
+
+.inspection-option.rule-progress.complete::after {
+  background: var(--accent);
 }
 
 .inspection-option:hover {
