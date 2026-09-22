@@ -122,7 +122,7 @@ module SeoulSpaceVerify
         'Check the validity of Modeling, RM, and Bounding Box structures.',
         'Modeling, RM, Bounding Box의 유효성을 점검합니다.'
       )
-      @command.tooltip = description
+      @command.tooltip = SeoulSpacePluginsMenu.text('Model Check', '모델 점검')
       @command.status_bar_text = description
 
       icon_path = File.join(ROOT_PATH, 'icons', 'verify.svg')
