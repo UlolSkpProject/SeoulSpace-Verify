@@ -18,6 +18,7 @@
   --danger: #f97066;
   --danger-soft: rgba(249, 112, 102, 0.1);
   --success: #3ebc71;
+  --success-soft: rgba(62, 188, 113, 0.12);
   --radius: 7px;
   --control-height: 34px;
   --ui-font: "Pretendard", "Malgun Gothic", "Apple SD Gothic Neo", Arial, sans-serif;
@@ -461,18 +462,18 @@ h2 {
   min-width: 0;
   padding: 11px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--background);
 }
 
 .inspection-type-card.result-pass {
-  border-color: rgba(155, 207, 114, 0.48);
-  box-shadow: inset 0 0 0 1px rgba(155, 207, 114, 0.08);
+  border-color: rgba(62, 188, 113, 0.48);
+  box-shadow: inset 0 0 0 1px rgba(62, 188, 113, 0.08);
 }
 
 .inspection-type-card.result-warning {
-  border-color: rgba(231, 168, 87, 0.58);
-  box-shadow: inset 0 0 0 1px rgba(231, 168, 87, 0.09);
+  border-color: rgba(240, 195, 106, 0.58);
+  box-shadow: inset 0 0 0 1px rgba(240, 195, 106, 0.09);
 }
 
 .inspection-type-heading {
@@ -508,7 +509,7 @@ h2 {
   margin-top: 12px;
   padding: 5px 8px;
   border: 1px solid var(--border);
-  border-radius: 5px;
+  border-radius: var(--radius);
   color: var(--muted);
   background: transparent;
   font-size: 12px;
@@ -516,14 +517,14 @@ h2 {
 }
 
 .inspection-view-button.has-result.result-pass {
-  color: var(--accent);
-  border-color: rgba(155, 207, 114, 0.48);
-  background: var(--accent-soft);
+  color: var(--success);
+  border-color: rgba(62, 188, 113, 0.48);
+  background: var(--success-soft);
 }
 
 .inspection-view-button.has-result.result-warning {
   color: var(--warning);
-  border-color: rgba(231, 168, 87, 0.58);
+  border-color: rgba(240, 195, 106, 0.58);
   background: var(--warning-soft);
 }
 
@@ -591,11 +592,11 @@ h2 {
 }
 
 .inspection-option.rule-progress.complete::before {
-  background: rgba(155, 207, 114, 0.14);
+  background: rgba(62, 188, 113, 0.14);
 }
 
 .inspection-option.rule-progress.complete::after {
-  background: var(--accent);
+  background: var(--success);
 }
 
 .inspection-option:hover {
@@ -648,7 +649,7 @@ h2 {
   height: 22px;
   padding: 0 20px 0 7px;
   border: 1px solid var(--border-strong);
-  border-radius: 5px;
+  border-radius: var(--radius);
   color: var(--text);
   background: var(--surface-raised);
   font: inherit;
@@ -1282,7 +1283,7 @@ h2 {
   min-height: 36px;
   padding: 7px 10px;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius);
   color: var(--text);
   background: transparent;
   text-align: left;
