@@ -121,6 +121,27 @@ class BoundingBoxInspectorTest < Minitest::Test
     assert_equal 5, result[:rules].length
   end
 
+  def test_incremental_events_include_rule_progress_metadata
+    bounding_box = box_group('BoundingBox')
+    modeling = box_group('Modeling', persistent_id: 2)
+    session = @inspector.begin_inspection(
+      bounding_box,
+      modeling,
+      [],
+      %w[bounding_box_center bounding_box_tag]
+    )
+
+    first = session.advance
+    second = session.advance
+
+    assert_equal 'bounding_box_center', first[:rule_id]
+    assert_equal 1, first[:rule_current]
+    assert_equal 1, first[:rule_total]
+    assert_equal 'bounding_box_tag', second[:rule_id]
+    assert_equal 1, second[:rule_current]
+    assert_equal 1, second[:rule_total]
+  end
+
   def test_bounding_box_tag_rule_requires_exact_tag_on_group
     bounding_box = box_group('BoundingBox')
     modeling = box_group('Modeling', persistent_id: 2)
