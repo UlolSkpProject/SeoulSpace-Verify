@@ -2,6 +2,7 @@
 # encoding: UTF-8
 
 require 'sketchup.rb'
+require_relative 'seoul_space_toolbar'
 
 unless defined?(SeoulSpacePluginsMenu)
   module SeoulSpacePluginsMenu
@@ -73,9 +74,7 @@ module SeoulSpaceVerify
 
       SeoulSpacePluginsMenu.add_group { |menu| menu.add_item(@command) }
 
-      @toolbar = ::UI::Toolbar.new(EXTENSION_NAME)
-      @toolbar.add_item(@command)
-      @toolbar.restore
+      SeoulSpaceToolbar.register(:verify, order: 30, items: [@command])
 
       @ui_registered = true
     end
