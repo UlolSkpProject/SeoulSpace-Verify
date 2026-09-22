@@ -555,7 +555,7 @@ class ApplicationTest < Minitest::Test
     assert_equal 'boundingbox', bounding_box.layer.name
     assert_equal 1, model.layers.items.length
     assert_equal inspection, created[:inspection]
-    assert_equal [[:start, 'Assign BoundingBox Tag', true], [:commit]], model.operations
+    assert_equal [[:start, 'Assign Bounding Box Tag', true], [:commit]], model.operations
 
     bounding_box.layer = FakeTag.new('other')
     reused = application.assign_bounding_box_tag
