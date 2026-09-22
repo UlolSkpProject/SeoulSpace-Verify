@@ -631,7 +631,10 @@ class ModelingInspectorTest < Minitest::Test
     manifold: false,
     hidden: false,
     layer: nil,
-    softened: false
+    softened: false,
+    smoothed: false,
+    faces: nil,
+    normal: nil
   )
     @next_id += 1
     FakeEntity.new(
@@ -644,7 +647,10 @@ class ModelingInspectorTest < Minitest::Test
       manifold: manifold,
       hidden: hidden,
       layer: layer,
-      softened: softened
+      softened: softened,
+      smoothed: smoothed,
+      faces: faces,
+      normal: normal
     )
   end
 end
