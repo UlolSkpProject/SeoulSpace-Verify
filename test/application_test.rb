@@ -264,6 +264,52 @@ class ApplicationTest < Minitest::Test
     end
   end
 
+  def test_group_target_options_list_only_top_level_groups_and_mark_current_role
+    modeling = FakeMoveGroup.new('Modeling', 101)
+    room_data = FakeMoveGroup.new('Room Data', 102)
+    component = entity('ComponentInstance', 'Component')
+    model = FakeModel.new([])
+    model.define_singleton_method(:entities) { [modeling, component, room_data] }
+    Sketchup.active_model = model
+
+    assigned = @application.choose_group_target('modeling', '101')
+    assert assigned[:ok], assigned[:message]
+
+    payload = @application.group_target_options('modeling')
+    assert payload[:ok], payload[:message]
+    assert_equal %w[Modeling Room Data], payload[:options].map { |option| option[:name] }
+    assert_equal [true, false], payload[:options].map { |option| option[:selected] }
+  end
+
+  def test_choose_group_target_does_not_depend_on_current_sketchup_selection
+    modeling = FakeMoveGroup.new('Modeling', 201)
+    rm = FakeMoveGroup.new('RM', 202)
+    model = FakeModel.new([])
+    model.define_singleton_method(:entities) { [modeling, rm] }
+    Sketchup.active_model = model
+
+    result = @application.choose_group_target('rm', '202')
+
+    assert result[:ok], result[:message]
+    assert_equal 'RM', result.dig(:targets, :rm, :name)
+    assert_empty model.selection
+  end
+
+  def test_choose_group_target_rejects_entity_outside_top_level_group_list
+    top_level = FakeMoveGroup.new('Top', 301)
+    nested = FakeMoveGroup.new('Nested', 302)
+    parent = FakeMoveGroup.new('Parent', 303)
+    nested.parent = parent
+    model = FakeModel.new([])
+    model.define_singleton_method(:entities) { [top_level] }
+    Sketchup.active_model = model
+
+    result = @application.choose_group_target('modeling', '302')
+
+    refute result[:ok]
+    assert_nil result.dig(:targets, :modeling)
+  end
+
   def test_deleted_target_is_invalidated_and_does_not_reappear
     target = entity('Group', 'RM')
     model = FakeModel.new([target])
