@@ -11,6 +11,8 @@
   --muted: #929a93;
   --accent: #9bcf72;
   --accent-soft: rgba(155, 207, 114, 0.12);
+  --warning: #e7a857;
+  --warning-soft: rgba(231, 168, 87, 0.13);
   --progress-blue: #5aa9ff;
   --danger: #f07c72;
   --danger-soft: rgba(240, 124, 114, 0.1);
@@ -457,13 +459,22 @@ h2 {
   background: var(--background);
 }
 
-.inspection-type-card.has-result {
+.inspection-type-card.result-pass {
   border-color: rgba(155, 207, 114, 0.48);
   box-shadow: inset 0 0 0 1px rgba(155, 207, 114, 0.08);
 }
 
-.inspection-type-card.has-result:has(.inspection-view-button.active) {
-  border-color: rgba(155, 207, 114, 0.7);
+.inspection-type-card.result-warning {
+  border-color: rgba(231, 168, 87, 0.58);
+  box-shadow: inset 0 0 0 1px rgba(231, 168, 87, 0.09);
+}
+
+.inspection-type-card.result-pass:has(.inspection-view-button.active) {
+  border-color: rgba(155, 207, 114, 0.78);
+}
+
+.inspection-type-card.result-warning:has(.inspection-view-button.active) {
+  border-color: rgba(231, 168, 87, 0.82);
 }
 
 .inspection-type-heading {
@@ -506,10 +517,21 @@ h2 {
   cursor: pointer;
 }
 
-.inspection-view-button.active {
+.inspection-view-button.has-result.result-pass {
   color: var(--accent);
-  border-color: rgba(155, 207, 114, 0.4);
+  border-color: rgba(155, 207, 114, 0.48);
   background: var(--accent-soft);
+}
+
+.inspection-view-button.has-result.result-warning {
+  color: var(--warning);
+  border-color: rgba(231, 168, 87, 0.58);
+  background: var(--warning-soft);
+}
+
+.inspection-view-button.active {
+  box-shadow: 0 0 0 1px currentColor;
+  font-weight: 700;
 }
 
 .inspection-view-button:disabled {
