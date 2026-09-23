@@ -17,6 +17,18 @@ class UIMainMarkupTest < Minitest::Test
     refute_match(/<svg\b/i, html)
   end
 
+  def test_reversed_face_and_solid_overlap_guidance_are_visible_for_modeling_and_rm
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_equal 2, html.scan('형상이 복잡할수록 처리 시간이 길어질 수 있습니다.').length
+    assert_equal 2, html.scan('Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.').length
+    assert_equal 2, html.scan('class="option-duration"').length
+    assert_equal 2, html.scan('class="option-duration severe"').length
+    assert_includes style, '.inspection-option .option-duration'
+    assert_includes style, '.inspection-option .option-duration.severe'
+  end
+
   def test_target_name_ids_match_role_keys
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
 
