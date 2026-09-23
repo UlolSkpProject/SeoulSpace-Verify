@@ -1,6 +1,19 @@
 require 'minitest/autorun'
 
 class UIMainMarkupTest < Minitest::Test
+  def test_verify_uses_single_toolbar_icon_everywhere
+    icon_dir = File.expand_path('../seoul_space_verify/icons', __dir__)
+    icon_files = Dir.children(icon_dir).sort
+    core = File.read(File.expand_path('../seoul_space_verify/core.rb', __dir__), encoding: 'UTF-8')
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+
+    assert_equal ['verify.svg'], icon_files
+    assert_includes core, "icon_path = File.join(ROOT_PATH, 'icons', 'verify.svg')"
+    assert_includes core, '@command.small_icon = icon_path'
+    assert_includes core, '@command.large_icon = icon_path'
+    assert_includes html, '<img src="../../icons/verify.svg" alt="">'
+  end
+
   def test_target_name_ids_match_role_keys
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
 
