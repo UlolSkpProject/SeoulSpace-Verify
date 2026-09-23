@@ -51,6 +51,19 @@ class ApplicationTest < Minitest::Test
       @active_path = nil
       @operations = []
       @layers = FakeTags.new
+      @entities_by_pid = {}
+      Array(selection).each { |entity| register_entity(entity) }
+    end
+
+    def register_entity(entity)
+      if entity.respond_to?(:persistent_id) && entity.persistent_id
+        @entities_by_pid[entity.persistent_id.to_i] = entity
+      end
+      entity
+    end
+
+    def find_entity_by_persistent_id(persistent_id)
+      @entities_by_pid[persistent_id.to_i]
     end
 
     def start_operation(name, transparent)
@@ -144,10 +157,15 @@ class ApplicationTest < Minitest::Test
     end
   end
   FakeMaterialService = Struct.new(:removed_count) do
-    attr_reader :last_root
+    attr_reader :last_root, :last_entity
 
     def remove_edge_materials(root)
       @last_root = root
+      removed_count
+    end
+
+    def remove_back_material_entity(entity)
+      @last_entity = entity
       removed_count
     end
   end
@@ -764,19 +782,36 @@ class ApplicationTest < Minitest::Test
     assert_includes result[:message], 'Modeling 검사에서만'
   end
 
-  def test_reversed_face_bulk_fix_is_undoable_and_reruns_inspection
-    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+  def test_reversed_face_bulk_fix_uses_direct_entity_lookup_and_only_reruns_reversed_rule
+    rerun_rule_ids = nil
+    inspection = {
+      ok: true,
+      passed: true,
+      issue_count: 0,
+      rules: [{ id: 'reversed_face', count: 0, items: [] }]
+    }
     inspector = FakeInspector.new(inspection)
-    reversed_root = nil
-    reversed_ids = nil
-    inspector.define_singleton_method(:reverse_all_reversed_faces) do |root, entity_ids|
-      reversed_root = root
-      reversed_ids = entity_ids
-      4
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
     end
+
     application = SeoulSpaceVerify::Application.new(inspector)
     modeling = entity('Group', 'Modeling')
+    face_class = Struct.new(:typename, :persistent_id, :reverse_count) do
+      def valid?
+        true
+      end
+
+      def reverse!
+        self.reverse_count += 1
+      end
+    end
+    first = face_class.new('Face', 101, 0)
+    second = face_class.new('Face', 202, 0)
     model = FakeModel.new([modeling])
+    model.register_entity(first)
+    model.register_entity(second)
     Sketchup.active_model = model
     capture_target(application, 'modeling', modeling)
     application.inspect_selected_group
@@ -784,14 +819,51 @@ class ApplicationTest < Minitest::Test
     result = application.reverse_all_reversed_faces('modeling', %w[101 202])
 
     assert result[:ok]
-    assert_equal 4, result[:reversed_count]
-    assert_same modeling, reversed_root
-    assert_equal %w[101 202], reversed_ids
+    assert result[:partial_inspection]
+    assert_equal 2, result[:reversed_count]
+    assert_equal 1, first.reverse_count
+    assert_equal 1, second.reverse_count
+    assert_equal ['reversed_face'], rerun_rule_ids
     assert_equal inspection, result[:inspection]
     assert_equal [
       [:start, 'Reverse All Reversed Faces', true],
       [:commit]
     ], model.operations
+  end
+
+  def test_back_face_material_fix_uses_direct_entity_lookup_and_only_reruns_material_rule
+    rerun_rule_ids = nil
+    inspection = {
+      ok: true,
+      passed: true,
+      issue_count: 0,
+      rules: [{ id: 'material', count: 0, items: [] }]
+    }
+    inspector = FakeInspector.new(inspection)
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
+    end
+    material_service = FakeMaterialService.new(1)
+    application = SeoulSpaceVerify::Application.new(inspector, material_service)
+
+    modeling = entity('Group', 'Modeling')
+    face = entity('Face', 'BackFace')
+    face.persistent_id = 777
+    model = FakeModel.new([modeling])
+    model.register_entity(face)
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group
+
+    result = application.remove_back_face_material('777', 'modeling')
+
+    assert result[:ok]
+    assert result[:partial_inspection]
+    assert_equal 1, result[:removed_count]
+    assert_same face, material_service.last_entity
+    assert_equal ['material'], rerun_rule_ids
+    assert_equal inspection, result[:inspection]
   end
 
   def test_reversed_face_bulk_fix_requires_current_result_ids
