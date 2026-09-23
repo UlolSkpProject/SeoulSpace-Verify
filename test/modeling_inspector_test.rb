@@ -230,7 +230,8 @@ class ModelingInspectorTest < Minitest::Test
     refute_includes check_ids, 'back_face_material'
     assert_equal 1, material[:count]
     assert_equal 1, missing_check[:count]
-    assert_equal missing_back.persistent_id, missing_check[:items].first[:entity_id]
+    assert_equal root.persistent_id, missing_check[:items].first[:entity_id]
+    assert_equal [missing_back.persistent_id], missing_check[:items].first[:entity_ids]
     assert_equal root.persistent_id.to_s, missing_check[:items].first[:focus_pid_path]
   end
 
@@ -246,7 +247,30 @@ class ModelingInspectorTest < Minitest::Test
     raw_check = solid_group[:checks].find { |check| check[:id] == 'raw_geometry' }
     raw_issue = raw_check[:items].first
 
+    assert_equal owner.persistent_id, raw_issue[:entity_id]
+    assert_equal [raw_face.persistent_id], raw_issue[:entity_ids]
     assert_equal [ancestor, root, owner].map(&:persistent_id).join('.'), raw_issue[:focus_pid_path]
+  end
+
+  def test_raw_geometry_is_grouped_by_deepest_owner_group
+    raw_face = entity('Face', material: :front)
+    raw_edge = entity('Edge')
+    child = group('Child', entities: [entity('Face', material: :front)], solid: true)
+    owner = group('Owner', entities: [child, raw_face, raw_edge])
+    root = group('Modeling', entities: [owner])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    rule = result[:rules].first
+    raw_check = rule[:checks].find { |check| check[:id] == 'raw_geometry' }
+
+    assert_equal 1, rule[:count]
+    assert_equal 1, raw_check[:count]
+    assert_equal 1, raw_check[:items].length
+    issue = raw_check[:items].first
+    assert_equal owner.persistent_id, issue[:entity_id]
+    assert_equal [raw_face.persistent_id, raw_edge.persistent_id].sort, issue[:entity_ids].sort
+    assert_equal 'Raw-Geometry (Edge, Face) 2개가 있습니다.', issue[:message]
+    assert_equal [root, owner].map(&:persistent_id).join('.'), issue[:focus_pid_path]
   end
 
   def test_solid_group_rule_ignores_entities_outside_the_three_defined_checks
@@ -281,7 +305,31 @@ class ModelingInspectorTest < Minitest::Test
     front_check = material[:checks].find { |check| check[:id] == 'unpainted_front_face' }
 
     assert_equal 1, front_check[:count]
-    assert_equal missing_face.persistent_id, front_check[:items].first[:entity_id]
+    assert_equal missing_group.persistent_id, front_check[:items].first[:entity_id]
+    assert_equal [missing_face.persistent_id], front_check[:items].first[:entity_ids]
+  end
+
+  def test_missing_front_material_faces_are_grouped_by_deepest_owner_group
+    missing_a = entity('Face')
+    missing_b = entity('Face')
+    group_a = group('Missing A', entities: [missing_a, missing_b], solid: true)
+    missing_c = entity('Face')
+    group_b = group('Missing B', entities: [missing_c], solid: true)
+    root = group('Modeling', entities: [group_a, group_b])
+
+    result = @inspector.inspect(root, [], ['material'])
+    material = result[:rules].first
+    front_check = material[:checks].find { |check| check[:id] == 'unpainted_front_face' }
+
+    assert_equal 2, material[:count]
+    assert_equal 2, front_check[:count]
+    assert_equal 2, front_check[:items].length
+
+    first = front_check[:items].find { |item| item[:entity_id] == group_a.persistent_id }
+    second = front_check[:items].find { |item| item[:entity_id] == group_b.persistent_id }
+    assert_equal [missing_a.persistent_id, missing_b.persistent_id].sort, first[:entity_ids].sort
+    assert_equal [missing_c.persistent_id], second[:entity_ids]
+    assert_equal '앞면 재질이 누락된 Face 2개가 있습니다.', first[:message]
   end
 
   def test_reversed_face_is_reported_with_leaf_group_focus_path
