@@ -1058,6 +1058,32 @@ h2 {
   color: var(--danger);
 }
 
+.action-progress {
+  position: relative;
+  height: 3px;
+  overflow: hidden;
+  background: rgba(138, 180, 248, 0.14);
+}
+
+.action-progress > span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 38%;
+  background: var(--progress-blue);
+  animation: action-progress-slide 0.9s ease-in-out infinite;
+}
+
+@keyframes action-progress-slide {
+  0% {
+    left: -38%;
+  }
+
+  100% {
+    left: 100%;
+  }
+}
+
 .material-check .issue-list {
   background: rgba(23, 25, 24, 0.45);
 }
