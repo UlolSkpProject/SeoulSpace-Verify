@@ -193,8 +193,8 @@ class ApplicationTest < Minitest::Test
   class FakeFocusService
     attr_reader :focused_group, :focused_paths, :focused_face
 
-    def focus(_model, path, focus_mode = nil)
-      @focused_group = [path, focus_mode]
+    def focus(_model, path, focus_mode = nil, focus_entity_ids = nil)
+      @focused_group = [path, focus_mode, focus_entity_ids]
       { ok: true }
     end
 
@@ -900,7 +900,25 @@ class ApplicationTest < Minitest::Test
     result = application.focus_model_group('10.20', 'solid_group')
 
     assert result[:ok]
-    assert_equal ['10.20', 'solid_group'], focus_service.focused_group
+    assert_equal ['10.20', 'solid_group', nil], focus_service.focused_group
+    assert_equal 1, overlay_service.clear_count
+  end
+
+  def test_focus_model_group_delegates_grouped_entity_ids
+    focus_service = FakeFocusService.new
+    overlay_service = FakeOverlayService.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      overlay_service
+    )
+    Sketchup.active_model = FakeModel.new([])
+
+    result = application.focus_model_group('10.20', 'group_entities', %w[11 12])
+
+    assert result[:ok]
+    assert_equal ['10.20', 'group_entities', %w[11 12]], focus_service.focused_group
     assert_equal 1, overlay_service.clear_count
   end
 
