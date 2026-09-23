@@ -866,6 +866,44 @@ class ApplicationTest < Minitest::Test
     assert_equal inspection, result[:inspection]
   end
 
+  def test_bulk_back_face_material_fix_uses_cached_ids_and_only_reruns_material_rule
+    rerun_rule_ids = nil
+    inspection = {
+      ok: true,
+      passed: true,
+      issue_count: 0,
+      rules: [{ id: 'material', count: 0, items: [] }]
+    }
+    inspector = FakeInspector.new(inspection)
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
+    end
+    material_service = FakeMaterialService.new(1)
+    application = SeoulSpaceVerify::Application.new(inspector, material_service)
+
+    modeling = entity('Group', 'Modeling')
+    first = entity('Face', 'Back A')
+    second = entity('Face', 'Back B')
+    first.persistent_id = 701
+    second.persistent_id = 702
+    model = FakeModel.new([modeling])
+    model.register_entity(first)
+    model.register_entity(second)
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group
+
+    result = application.remove_all_back_face_materials('modeling', %w[701 702])
+
+    assert result[:ok]
+    assert result[:partial_inspection]
+    assert_equal 2, result[:removed_count]
+    assert_equal second, material_service.last_entity
+    assert_equal ['material'], rerun_rule_ids
+    assert_equal inspection, result[:inspection]
+  end
+
   def test_reversed_face_bulk_fix_requires_current_result_ids
     application = SeoulSpaceVerify::Application.new
     result = application.reverse_all_reversed_faces('modeling', [])
