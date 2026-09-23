@@ -21,10 +21,13 @@ class ModelFocusServiceTest < Minitest::Test
   class FakeModel
     attr_reader :selection, :rendering_options, :requested_paths
 
-    def initialize(active_path:, selection:, inactive_hidden:)
+    def initialize(active_path:, selection:, inactive_hidden:, draw_hidden_objects: true)
       @active_path = active_path
       @selection = FakeSelection.new(selection)
-      @rendering_options = { 'InactiveHidden' => inactive_hidden }
+      @rendering_options = {
+        'InactiveHidden' => inactive_hidden,
+        'DrawHiddenObjects' => draw_hidden_objects
+      }
       @requested_paths = []
     end
 
@@ -135,6 +138,7 @@ class ModelFocusServiceTest < Minitest::Test
     assert service.focus(model, '10.20')[:ok]
     assert_equal ['resolved:10.20'], model.active_path
     assert_equal false, model.rendering_options['InactiveHidden']
+    assert_equal true, model.rendering_options['DrawHiddenObjects']
 
     assert service.focus(model, '10.30')[:ok]
     assert_equal ['resolved:10.30'], model.active_path
@@ -145,6 +149,34 @@ class ModelFocusServiceTest < Minitest::Test
     assert result[:restored]
     assert_equal original_path, model.active_path
     assert_equal false, model.rendering_options['InactiveHidden']
+    assert_equal [selected], model.selection
+  end
+
+  def test_solid_group_focus_hides_rest_and_hidden_objects_then_restores
+    selected = FakeEntity.new(true)
+    original_path = [:existing_context]
+    model = FakeModel.new(
+      active_path: original_path,
+      selection: [selected],
+      inactive_hidden: false,
+      draw_hidden_objects: true
+    )
+    service = SeoulSpaceVerify::ModelFocusService.new
+
+    result = service.focus(model, '10.20', 'solid_group')
+
+    assert result[:ok]
+    assert_equal ['resolved:10.20'], model.active_path
+    assert_equal true, model.rendering_options['InactiveHidden']
+    assert_equal false, model.rendering_options['DrawHiddenObjects']
+
+    restored = service.restore
+
+    assert restored[:ok]
+    assert restored[:restored]
+    assert_equal original_path, model.active_path
+    assert_equal false, model.rendering_options['InactiveHidden']
+    assert_equal true, model.rendering_options['DrawHiddenObjects']
     assert_equal [selected], model.selection
   end
 
@@ -258,7 +290,7 @@ class ModelFocusServiceTest < Minitest::Test
       },
       active_path: original_path,
       selection: [selected],
-      inactive_hidden: false
+      inactive_hidden: true
     )
     service = SeoulSpaceVerify::ModelFocusService.new
 
@@ -278,7 +310,8 @@ class ModelFocusServiceTest < Minitest::Test
     assert hidden_sibling.hidden?
     assert wall_sibling.hidden?
     refute wall_sibling_child.hidden?
-    assert_equal false, model.rendering_options['DrawHiddenGeometry']
+    assert_equal false, model.rendering_options['InactiveHidden']
+    assert_equal true, model.rendering_options['DrawHiddenGeometry']
     assert_equal false, model.rendering_options['DrawHiddenObjects']
     assert_equal [target_a, target_b], model.active_view.zoomed
     assert model.active_view.invalidated
@@ -296,6 +329,7 @@ class ModelFocusServiceTest < Minitest::Test
     refute wall_sibling.hidden?
     refute wall_sibling_child.hidden?
     refute root.layer.visible?
+    assert_equal true, model.rendering_options['InactiveHidden']
     assert_equal true, model.rendering_options['DrawHiddenGeometry']
     assert_equal true, model.rendering_options['DrawHiddenObjects']
   end
