@@ -175,7 +175,7 @@ module SeoulSpaceVerify
     RULE_DEFINITIONS = {
       solid_leaf: {
         title: 'Solid Group 확인',
-        description: '말단 Group의 Solid 여부와 Group 계층 구조를 함께 확인합니다.'
+        description: '말단 Group의 Solid 여부와 Component Instance, 계층 중 Raw-Geometry 존재 여부를 확인합니다.'
       },
       material: {
         title: '재질 검사',
@@ -192,6 +192,21 @@ module SeoulSpaceVerify
       solid_overlap: {
         title: 'Solid 겹침 검사',
         description: '말단 Solid Group 사이에 체적이 겹치는 부분이 있는지 확인합니다.'
+      }
+    }.freeze
+
+    SOLID_GROUP_CHECK_DEFINITIONS = {
+      non_solid_leaf: {
+        title: 'Non-Solid',
+        description: '말단 Group이 Solid Group이 아닌 경우를 확인합니다.'
+      },
+      component: {
+        title: 'Component Instance 존재',
+        description: 'Group 계층에 포함된 Component Instance를 확인합니다.'
+      },
+      raw_geometry: {
+        title: 'Raw-Geometry (Edge, Face)',
+        description: '하위 Group이 있는 계층에 직접 포함된 Edge와 Face를 확인합니다.'
       }
     }.freeze
 
@@ -387,6 +402,18 @@ module SeoulSpaceVerify
       if rm_inspection?
         rules[:material][:description] =
           '앞면과 뒷면 재질 누락 및 Group, Edge 재질을 확인합니다.'
+      end
+
+      rules[:solid_leaf][:checks] = SOLID_GROUP_CHECK_DEFINITIONS.map do |key, definition|
+        {
+          id: key.to_s,
+          title: definition[:title],
+          description: definition[:description],
+          count: 0,
+          truncated: false,
+          show_details: definition.fetch(:show_details, true),
+          items: []
+        }
       end
 
       rules[:material][:checks] = material_check_definitions.map do |key, definition|
@@ -732,7 +759,14 @@ module SeoulSpaceVerify
       return if type == 'Group'
       return if leaf && %w[Face Edge].include?(type)
 
-      code, message = structure_issue(type, leaf)
+      code, message = case type
+                      when 'ComponentInstance'
+                        ['component', 'Component Instance가 포함되어 있습니다. Group으로 변환해야 합니다.']
+                      when 'Face', 'Edge'
+                        ['raw_geometry', '하위 Group이 있는 계층에 Raw-Geometry가 포함되어 있습니다.']
+                      end
+      return unless code
+
       add_issue(
         :solid_leaf,
         code,
@@ -741,20 +775,6 @@ module SeoulSpaceVerify
         message,
         focus_path: instance_path
       )
-    end
-
-    def structure_issue(type, leaf)
-      case type
-      when 'ComponentInstance'
-        ['component', 'Component Instance가 포함되어 있습니다. Group으로 변환해야 합니다.']
-      when 'Text', 'DimensionLinear', 'DimensionRadial'
-        ['annotation', "#{display_type(type)}가 포함되어 있습니다."]
-      when 'Face', 'Edge'
-        ['raw_geometry', '하위 Group이 있는 계층에 raw geometry가 포함되어 있습니다.']
-      else
-        code = leaf ? 'invalid_leaf_entity' : 'invalid_hierarchy_entity'
-        [code, "허용되지 않은 #{display_type(type)} 객체가 포함되어 있습니다."]
-      end
     end
 
     def add_issue(rule_id, code, entity, owner_path, message, focus_path: nil)
