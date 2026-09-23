@@ -26,7 +26,10 @@ class ModelFocusServiceTest < Minitest::Test
       @selection = FakeSelection.new(selection)
       @rendering_options = {
         'InactiveHidden' => inactive_hidden,
-        'DrawHiddenObjects' => draw_hidden_objects
+        'DrawHiddenObjects' => draw_hidden_objects,
+        'ROPDrawHiddenObjects' => draw_hidden_objects,
+        'ROPDrawHiddenGeometry' => true,
+        'ModelTransparency' => false
       }
       @requested_paths = []
     end
@@ -107,6 +110,15 @@ class ModelFocusServiceTest < Minitest::Test
     end
   end
 
+  class GroupEntityFocusModel < FakeModel
+    attr_reader :active_entities
+
+    def initialize(active_entities:, **options)
+      super(**options)
+      @active_entities = active_entities
+    end
+  end
+
   class PairModel < FakeModel
     attr_reader :entities, :active_view
 
@@ -117,6 +129,9 @@ class ModelFocusServiceTest < Minitest::Test
       @active_view = FakeView.new
       @rendering_options['DrawHiddenGeometry'] = true
       @rendering_options['DrawHiddenObjects'] = true
+      @rendering_options['ROPDrawHiddenObjects'] = true
+      @rendering_options['ROPDrawHiddenGeometry'] = true
+      @rendering_options['ModelTransparency'] = false
     end
 
     def instance_path_from_pid_path(path)
@@ -178,6 +193,81 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal true, model.rendering_options['DrawHiddenObjects']
     assert_equal [selected], model.selection
+  end
+
+  def test_group_entity_focus_shows_only_requested_entities_and_restores
+    target_a = Struct.new(:persistent_id, :hidden, :layer) do
+      def hidden?
+        hidden == true
+      end
+
+      def hidden=(value)
+        self.hidden = value
+      end
+
+      def valid?
+        true
+      end
+    end.new(11, false, FakeLayer.new)
+
+    target_b = Struct.new(:persistent_id, :hidden, :layer) do
+      def hidden?
+        hidden == true
+      end
+
+      def hidden=(value)
+        self.hidden = value
+      end
+
+      def valid?
+        true
+      end
+    end.new(12, true, FakeLayer.new)
+
+    other = Struct.new(:persistent_id, :hidden, :layer) do
+      def hidden?
+        hidden == true
+      end
+
+      def hidden=(value)
+        self.hidden = value
+      end
+
+      def valid?
+        true
+      end
+    end.new(13, false, FakeLayer.new)
+
+    model = GroupEntityFocusModel.new(
+      active_entities: [target_a, target_b, other],
+      active_path: [:existing_context],
+      selection: [],
+      inactive_hidden: false,
+      draw_hidden_objects: true
+    )
+    service = SeoulSpaceVerify::ModelFocusService.new
+
+    result = service.focus(model, '10.20', 'group_entities', %w[11 12])
+
+    assert result[:ok]
+    assert_equal true, model.rendering_options['InactiveHidden']
+    assert_equal false, model.rendering_options['DrawHiddenObjects']
+    assert_equal false, model.rendering_options['ROPDrawHiddenObjects']
+    assert_equal false, model.rendering_options['ROPDrawHiddenGeometry']
+    refute target_a.hidden?
+    refute target_b.hidden?
+    assert other.hidden?
+
+    restored = service.restore
+
+    assert restored[:ok]
+    assert_equal false, model.rendering_options['InactiveHidden']
+    assert_equal true, model.rendering_options['DrawHiddenObjects']
+    assert_equal true, model.rendering_options['ROPDrawHiddenObjects']
+    assert_equal true, model.rendering_options['ROPDrawHiddenGeometry']
+    refute target_a.hidden?
+    assert target_b.hidden?
+    refute other.hidden?
   end
 
   def test_missing_focus_path_does_not_leave_focus_state_active
@@ -313,6 +403,8 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal true, model.rendering_options['DrawHiddenGeometry']
     assert_equal false, model.rendering_options['DrawHiddenObjects']
+    assert_equal false, model.rendering_options['ROPDrawHiddenObjects']
+    assert_equal true, model.rendering_options['ModelTransparency']
     assert_equal [target_a, target_b], model.active_view.zoomed
     assert model.active_view.invalidated
 
@@ -332,6 +424,8 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal true, model.rendering_options['InactiveHidden']
     assert_equal true, model.rendering_options['DrawHiddenGeometry']
     assert_equal true, model.rendering_options['DrawHiddenObjects']
+    assert_equal true, model.rendering_options['ROPDrawHiddenObjects']
+    assert_equal false, model.rendering_options['ModelTransparency']
   end
 
   def test_focus_pair_requires_two_resolvable_paths
