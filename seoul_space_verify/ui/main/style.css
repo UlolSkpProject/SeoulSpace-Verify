@@ -599,12 +599,20 @@ h2 {
   transition: width 120ms linear, background 120ms linear;
 }
 
-.inspection-option.rule-progress.complete::before {
+.inspection-option.rule-progress.complete.progress-pass::before {
   background: rgba(62, 188, 113, 0.14);
 }
 
-.inspection-option.rule-progress.complete::after {
+.inspection-option.rule-progress.complete.progress-pass::after {
   background: var(--success);
+}
+
+.inspection-option.rule-progress.complete.progress-warning::before {
+  background: rgba(240, 195, 106, 0.16);
+}
+
+.inspection-option.rule-progress.complete.progress-warning::after {
+  background: var(--warning);
 }
 
 .inspection-option:hover {
