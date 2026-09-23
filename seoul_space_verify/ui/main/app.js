@@ -20,7 +20,7 @@
       eyebrow: '01 · MODELING',
       label: 'Modeling',
       title: 'Modeling 점검',
-      description: '선택한 Modeling 그룹의 Solid Group, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      description: '선택한 Modeling 그룹의 Solid Group, 재질, Edge, 뒤집힌 Face, Solid 겹침을 점검합니다.',
       placeholderTitle: '점검할 Modeling Group을 선택하세요'
     },
     rm: {
