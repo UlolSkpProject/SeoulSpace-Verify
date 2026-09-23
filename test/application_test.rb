@@ -155,10 +155,11 @@ class ApplicationTest < Minitest::Test
   class FakeBoundingBoxInspector
     attr_reader :bounding_box, :modeling, :ancestor_path, :rule_ids
 
-    def initialize(session: nil, result: nil, removed_count: 0)
+    def initialize(session: nil, result: nil, removed_count: 0, model_bounds_match: true)
       @session = session
       @result = result || { ok: true, passed: true, issue_count: 0, rules: [] }
       @removed_count = removed_count
+      @model_bounds_match = model_bounds_match
     end
 
     def begin_inspection(bounding_box, modeling, ancestor_path, rule_ids)
@@ -178,6 +179,10 @@ class ApplicationTest < Minitest::Test
 
     def world_center_xy(_bounding_box, _ancestor_path)
       [1.0, 2.0]
+    end
+
+    def model_bounds_match?(_bounding_box, _modeling, _ancestor_path)
+      @model_bounds_match
     end
 
     private
@@ -599,6 +604,34 @@ class ApplicationTest < Minitest::Test
     assert_equal [[:start, 'Move Verification Groups to Origin', true], [:commit]], model.operations
     assert_same bounding_box, bbox_inspector.bounding_box
     assert_same modeling, bbox_inspector.modeling
+  end
+
+  def test_bounding_box_center_correction_is_blocked_when_model_bounds_mismatch
+    bbox_inspector = FakeBoundingBoxInspector.new(model_bounds_match: false)
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    modeling = FakeMoveGroup.new('Modeling', 1)
+    rm = FakeMoveGroup.new('RM', 2)
+    bounding_box = FakeMoveGroup.new('BoundingBox', 3)
+    capture_target(application, 'modeling', modeling)
+    capture_target(application, 'rm', rm)
+    capture_target(application, 'bounding_box', bounding_box)
+
+    result = application.move_bounding_box_to_origin
+
+    refute result[:ok]
+    assert_equal 'Bounding Box가 올바르지 않기 때문에 이동할 수 없습니다.', result[:message]
+    assert_empty model.operations
+    [modeling, rm, bounding_box].each do |group|
+      assert_equal [0.0, 0.0, 0.0], group.transformation.offset
+    end
   end
 
   def test_bounding_box_center_correction_requires_all_three_targets
