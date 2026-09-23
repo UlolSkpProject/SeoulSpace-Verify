@@ -4,6 +4,7 @@
   var elements = {};
   var focusActive = false;
   var pendingInheritance = null;
+  var activeActionProgressHost = null;
   var inspectionRunning = false;
   var progressRules = [];
   var targetSelections = {};
@@ -667,7 +668,7 @@
     if (!passed && check.id === 'edge_material') {
       button = '<button id="remove-edge-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'soften_coplanar') {
-      button = '<button id="disable-soften-coplanar-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 false</button>';
+      button = '<button id="disable-soften-coplanar-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>Soften 일괄 해제</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
       button = '<button id="remove-bounding-box-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'back_face_material') {
@@ -857,13 +858,14 @@
     bindAction('remove-all-back-materials-button', function () {
       global.sketchup.removeAllBackFaceMaterials(activeInspectionType);
     });
-    bindAction('inherit-all-group-materials-button', function () {
-      openInheritanceModal({ mode: 'all' });
-    });
+    bindAction('inherit-all-group-materials-button', function (button) {
+      openInheritanceModal({ mode: 'all', actionButton: button });
+    }, { deferProgress: true, deferDisable: true });
 
     elements.ruleList.querySelectorAll('.remove-back-material-button').forEach(function (button) {
       button.addEventListener('click', function () {
         button.disabled = true;
+        startActionProgress(button);
         global.sketchup.removeBackFaceMaterial(button.getAttribute('data-entity-id'), activeInspectionType);
       });
     });
@@ -871,23 +873,56 @@
       button.addEventListener('click', function () {
         openInheritanceModal({
           mode: 'single',
-          entityId: button.getAttribute('data-entity-id')
+          entityId: button.getAttribute('data-entity-id'),
+          actionButton: button
         });
       });
     });
   }
 
-  function bindAction(id, callback) {
+  function actionProgressHost(button) {
+    return button ? button.closest('.material-check, .rule-card') : null;
+  }
+
+  function startActionProgress(button) {
+    stopActionProgress();
+
+    var host = actionProgressHost(button);
+    if (!host) return;
+
+    var progress = document.createElement('div');
+    progress.className = 'action-progress';
+    progress.setAttribute('role', 'progressbar');
+    progress.setAttribute('aria-label', '수정 작업 진행 중');
+    progress.innerHTML = '<span></span>';
+    host.classList.add('action-running');
+    host.appendChild(progress);
+    activeActionProgressHost = host;
+  }
+
+  function stopActionProgress() {
+    if (!activeActionProgressHost) return;
+
+    var progress = activeActionProgressHost.querySelector(':scope > .action-progress');
+    if (progress) progress.remove();
+    activeActionProgressHost.classList.remove('action-running');
+    activeActionProgressHost = null;
+  }
+
+  function bindAction(id, callback, options) {
     var button = document.getElementById(id);
     if (!button) return;
 
+    var settings = options || {};
     button.addEventListener('click', function () {
-      button.disabled = true;
-      callback();
+      if (!settings.deferDisable) button.disabled = true;
+      if (!settings.deferProgress) startActionProgress(button);
+      callback(button);
     });
   }
 
   function renderMaterialAction(payload) {
+    stopActionProgress();
     if (!payload.ok) {
       if (payload.targets) renderSelection(payload);
       elements.selectionMessage.classList.remove('success');
@@ -907,6 +942,7 @@
   }
 
   function renderGroupMoveAction(payload) {
+    stopActionProgress();
     if (!payload.ok) {
       elements.selectionMessage.classList.remove('success');
       elements.selectionMessage.textContent = payload.message || 'Group을 이동하지 못했습니다.';
@@ -948,7 +984,12 @@
     if (!pendingInheritance) return;
 
     var action = pendingInheritance;
+    var actionButton = action.actionButton;
     closeInheritanceModal();
+    if (actionButton) {
+      actionButton.disabled = true;
+      startActionProgress(actionButton);
+    }
     if (action.mode === 'all') {
       global.sketchup.inheritAllGroupMaterials(activeInspectionType);
     } else {
