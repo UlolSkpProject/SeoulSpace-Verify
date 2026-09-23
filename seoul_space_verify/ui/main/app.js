@@ -697,7 +697,7 @@
       ? issue.focus_pid_paths.filter(Boolean)
       : [];
     var focusable = isFocusableIssue(issue) && (issue.focus_pid_path || pairPaths.length > 1);
-    var faceFocusable = issue.code === 'unpainted_front_face' && issue.entity_id != null;
+    var groupedEntityFocus = isGroupedEntityFocusIssue(issue);
     var solidGroupFocusable = isSolidGroupIssue(issue);
     var rowClass = 'issue-row draggable-log' + (focusable ? ' focus-card' : '');
     var focusAttribute = '';
@@ -705,19 +705,21 @@
 
     if (focusable && pairPaths.length > 1) {
       focusAttribute = ' data-focus-paths="' + escapeHtml(pairPaths.join('|')) + '"';
-      focusTitle = '클릭하여 두 Solid와 겹침 영역 표시 · 드래그하여 오류 로그 복사';
+      focusTitle = '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시 · 드래그하여 오류 로그 복사';
     } else if (focusable) {
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
-      if (faceFocusable) {
-        focusAttribute += ' data-focus-entity-id="' + escapeHtml(String(issue.entity_id)) + '"';
-        focusTitle = '클릭하여 Face 선택 및 Zoom · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
+      if (groupedEntityFocus) {
+        focusAttribute += ' data-focus-mode="group_entities"';
+        focusAttribute += ' data-focus-entity-ids="' +
+          escapeHtml((issue.entity_ids || []).map(String).join('|')) + '"';
+        focusTitle = issue.code === 'raw_geometry'
+          ? '클릭하여 해당 Group의 Raw-Geometry만 표시 · 드래그하여 오류 로그 복사'
+          : '클릭하여 해당 Group의 재질 누락 Face만 표시 · 드래그하여 오류 로그 복사';
+      } else if (solidGroupFocusable) {
+        focusAttribute += ' data-focus-mode="solid_group"';
+        focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
       } else {
-        if (solidGroupFocusable) {
-          focusAttribute += ' data-focus-mode="solid_group"';
-          focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
-        } else {
-          focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
-        }
+        focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
       }
     }
 
@@ -731,11 +733,18 @@
     ].join('');
   }
 
+  function isGroupedEntityFocusIssue(issue) {
+    return [
+      'raw_geometry',
+      'unpainted_front_face',
+      'missing_back_face_material'
+    ].indexOf(issue.code) !== -1;
+  }
+
   function isSolidGroupIssue(issue) {
     return [
       'non_solid_leaf',
-      'component',
-      'raw_geometry'
+      'component'
     ].indexOf(issue.code) !== -1;
   }
 
@@ -1042,7 +1051,8 @@
       } else {
         global.sketchup.focusModelGroup(
           focusCard.getAttribute('data-focus-path'),
-          focusCard.getAttribute('data-focus-mode') || ''
+          focusCard.getAttribute('data-focus-mode') || '',
+          (focusCard.getAttribute('data-focus-entity-ids') || '').split('|').filter(Boolean)
         );
       }
       return;
