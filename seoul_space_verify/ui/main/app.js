@@ -719,6 +719,8 @@
           focusTitle = '클릭하여 해당 Group의 Raw-Geometry만 표시 · 드래그하여 오류 로그 복사';
         } else if (issue.code === 'back_face_material') {
           focusTitle = '클릭하여 해당 Group의 뒷면 재질 오류 Face만 표시 · 드래그하여 오류 로그 복사';
+        } else if (issue.code === 'reversed_face') {
+          focusTitle = '클릭하여 해당 Group의 뒤집힌 Face만 표시 · 드래그하여 오류 로그 복사';
         } else {
           focusTitle = '클릭하여 해당 Group의 재질 누락 Face만 표시 · 드래그하여 오류 로그 복사';
         }
@@ -745,7 +747,8 @@
       'raw_geometry',
       'unpainted_front_face',
       'missing_back_face_material',
-      'back_face_material'
+      'back_face_material',
+      'reversed_face'
     ].indexOf(issue.code) !== -1;
   }
 
@@ -877,6 +880,20 @@
     });
   }
 
+  function reversedFaceEntityIds() {
+    var result = inspectionResults[activeInspectionType];
+    if (!result || !Array.isArray(result.rules)) return [];
+
+    var rule = result.rules.find(function (candidate) {
+      return candidate && candidate.id === 'reversed_face';
+    });
+    if (!rule || !Array.isArray(rule.items)) return [];
+
+    return rule.items.map(function (item) {
+      return item && item.entity_id != null ? String(item.entity_id) : '';
+    }).filter(Boolean);
+  }
+
   function bindMaterialActions() {
     if (inspectionRunning) return;
 
@@ -896,7 +913,10 @@
       global.sketchup.moveBoundingBoxToOrigin();
     });
     bindAction('reverse-all-reversed-faces-button', function () {
-      global.sketchup.reverseAllReversedFaces(activeInspectionType);
+      global.sketchup.reverseAllReversedFaces(
+        activeInspectionType,
+        reversedFaceEntityIds()
+      );
     });
     bindAction('remove-all-back-materials-button', function () {
       global.sketchup.removeAllBackFaceMaterials(activeInspectionType);
