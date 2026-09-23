@@ -107,8 +107,8 @@ module SeoulSpaceVerify
         dlg.add_action_callback('inheritAllGroupMaterials') do |_context, inspection_type|
           material_action(@application.inherit_all_group_materials(inspection_type))
         end
-        dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode|
-          focus_model_group(persistent_id_path, focus_mode)
+        dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|
+          focus_model_group(persistent_id_path, focus_mode, focus_entity_ids)
         end
         dlg.add_action_callback('focusModelFace') do |_context, persistent_id_path, entity_id|
           focus_model_face(persistent_id_path, entity_id)
@@ -175,10 +175,10 @@ module SeoulSpaceVerify
         execute('renderMaterialAction', payload)
       end
 
-      def focus_model_group(persistent_id_path, focus_mode = nil)
+      def focus_model_group(persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
         execute(
           'renderFocusResult',
-          @application.focus_model_group(persistent_id_path, focus_mode)
+          @application.focus_model_group(persistent_id_path, focus_mode, focus_entity_ids)
         )
       end
 
