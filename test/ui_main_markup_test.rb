@@ -204,6 +204,15 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes style, '@keyframes action-progress-slide'
   end
 
+  def test_targeted_fix_results_merge_into_existing_inspection
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'function mergePartialInspection(partial)'
+    assert_includes script, 'payload.partial_inspection'
+    assert_includes script, 'mergePartialInspection(payload.inspection)'
+    assert_includes script, 'replacements[rule.id] || rule'
+  end
+
   def test_reversed_face_rule_has_bulk_reverse_action
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
