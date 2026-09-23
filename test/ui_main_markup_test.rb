@@ -63,17 +63,24 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "querySelectorAll('.material-check-toggle:not(:disabled)')"
   end
 
-  def test_solid_group_issue_rows_use_solid_group_focus_mode
+  def test_group_focus_modes_are_wired_for_solid_raw_and_missing_material_rows
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
 
     assert_includes script, "function isSolidGroupIssue(issue)"
+    assert_includes script, "function isGroupedEntityFocusIssue(issue)"
     assert_includes script, "'non_solid_leaf'"
     assert_includes script, "'component'"
     assert_includes script, "'raw_geometry'"
+    assert_includes script, "'unpainted_front_face'"
+    assert_includes script, "'missing_back_face_material'"
     assert_includes script, 'data-focus-mode="solid_group"'
+    assert_includes script, 'data-focus-mode="group_entities"'
+    assert_includes script, 'data-focus-entity-ids="'
     assert_includes script, "focusCard.getAttribute('data-focus-mode') || ''"
-    assert_includes dialog, "dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode|"
+    assert_includes script, "focusCard.getAttribute('data-focus-entity-ids')"
+    assert_includes script, '겹침 영역을 X-Ray로 표시'
+    assert_includes dialog, "dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|"
   end
 
   def test_origin_move_hover_only_reports_missing_rm_or_modeling
