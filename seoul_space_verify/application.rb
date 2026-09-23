@@ -522,12 +522,12 @@ module SeoulSpaceVerify
     end
 
 
-    def focus_model_group(persistent_id_path, focus_mode = nil)
+    def focus_model_group(persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
       overlay_service.clear
-      focus_service.focus(model, persistent_id_path, focus_mode)
+      focus_service.focus(model, persistent_id_path, focus_mode, focus_entity_ids)
     end
 
     def focus_model_face(persistent_id_path, entity_id)
