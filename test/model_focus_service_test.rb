@@ -201,9 +201,6 @@ class ModelFocusServiceTest < Minitest::Test
         hidden == true
       end
 
-      def hidden=(value)
-        self.hidden = value
-      end
 
       def valid?
         true
@@ -215,9 +212,6 @@ class ModelFocusServiceTest < Minitest::Test
         hidden == true
       end
 
-      def hidden=(value)
-        self.hidden = value
-      end
 
       def valid?
         true
@@ -229,9 +223,6 @@ class ModelFocusServiceTest < Minitest::Test
         hidden == true
       end
 
-      def hidden=(value)
-        self.hidden = value
-      end
 
       def valid?
         true
