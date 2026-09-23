@@ -129,10 +129,19 @@ class ModelingInspectorTest < Minitest::Test
     rules = result[:rules].to_h { |rule| [rule[:id], rule] }
 
     refute result[:passed]
-    assert_equal 4, rules.fetch('solid_leaf')[:count]
+    assert_equal 3, rules.fetch('solid_leaf')[:count]
     assert_equal 3, rules.fetch('material')[:count]
     assert_equal 1, rules.fetch('edge')[:count]
     refute rules.key?('structure')
+
+    solid_checks = rules.fetch('solid_leaf')[:checks].to_h { |check| [check[:id], check] }
+    assert_equal %w[non_solid_leaf component raw_geometry], solid_checks.keys
+    assert_equal 'Non-Solid', solid_checks.fetch('non_solid_leaf')[:title]
+    assert_equal 'Component Instance 존재', solid_checks.fetch('component')[:title]
+    assert_equal 'Raw-Geometry (Edge, Face)', solid_checks.fetch('raw_geometry')[:title]
+    assert_equal 1, solid_checks.fetch('non_solid_leaf')[:count]
+    assert_equal 1, solid_checks.fetch('component')[:count]
+    assert_equal 1, solid_checks.fetch('raw_geometry')[:count]
 
     codes = all_issue_codes(result)
     %w[
@@ -142,25 +151,21 @@ class ModelingInspectorTest < Minitest::Test
       back_face_material
       edge_material
       component
-      annotation
       raw_geometry
     ].each { |code| assert_includes codes, code }
+    refute_includes codes, 'annotation'
 
     edge_check = rules.fetch('edge')[:checks].find { |check| check[:id] == 'edge_material' }
     assert_equal 1, edge_check[:count]
     assert_empty edge_check[:items]
 
-    raw_issue = rules.fetch('solid_leaf')[:items].find { |item| item[:code] == 'raw_geometry' }
+    raw_issue = solid_checks.fetch('raw_geometry')[:items].first
     assert_equal root.persistent_id.to_s, raw_issue[:focus_pid_path]
 
-    non_solid_issue = rules.fetch('solid_leaf')[:items].find do |item|
-      item[:code] == 'non_solid_leaf'
-    end
+    non_solid_issue = solid_checks.fetch('non_solid_leaf')[:items].first
     assert_equal [root, leaf].map(&:persistent_id).join('.'), non_solid_issue[:focus_pid_path]
 
-    structure_items = rules.fetch('solid_leaf')[:items].select do |item|
-      %w[component annotation raw_geometry].include?(item[:code])
-    end
+    structure_items = %w[component raw_geometry].flat_map { |id| solid_checks.fetch(id)[:items] }
     assert structure_items.all? { |item| !item[:focus_pid_path].to_s.empty? }
 
     material_items = rules.fetch('material')[:checks].flat_map { |check| check[:items] }
@@ -238,24 +243,25 @@ class ModelingInspectorTest < Minitest::Test
 
     result = @inspector.inspect(root, [ancestor])
     solid_group = result[:rules].find { |rule| rule[:id] == 'solid_leaf' }
-    raw_issue = solid_group[:items].find { |item| item[:code] == 'raw_geometry' }
+    raw_check = solid_group[:checks].find { |check| check[:id] == 'raw_geometry' }
+    raw_issue = raw_check[:items].first
 
     assert_equal [ancestor, root, owner].map(&:persistent_id).join('.'), raw_issue[:focus_pid_path]
   end
 
-  def test_disallowed_entities_have_their_owner_group_focus_path
+  def test_solid_group_rule_ignores_entities_outside_the_three_defined_checks
     leaf_invalid = entity('ConstructionPoint')
     leaf = group('Leaf', entities: [leaf_invalid], solid: true)
     hierarchy_invalid = entity('SectionPlane')
-    root = group('Modeling', entities: [leaf, hierarchy_invalid])
+    annotation = entity('Text')
+    root = group('Modeling', entities: [leaf, hierarchy_invalid, annotation])
 
     result = @inspector.inspect(root, [], ['solid_leaf'])
-    items = result[:rules].first[:items]
-    leaf_issue = items.find { |item| item[:code] == 'invalid_leaf_entity' }
-    hierarchy_issue = items.find { |item| item[:code] == 'invalid_hierarchy_entity' }
+    rule = result[:rules].first
 
-    assert_equal [root, leaf].map(&:persistent_id).join('.'), leaf_issue[:focus_pid_path]
-    assert_equal root.persistent_id.to_s, hierarchy_issue[:focus_pid_path]
+    assert_equal 0, rule[:count]
+    assert_equal %w[non_solid_leaf component raw_geometry], rule[:checks].map { |check| check[:id] }
+    assert rule[:checks].all? { |check| check[:count].zero? && check[:items].empty? }
   end
 
   def test_unpainted_front_face_is_ignored_when_group_material_can_be_inherited
