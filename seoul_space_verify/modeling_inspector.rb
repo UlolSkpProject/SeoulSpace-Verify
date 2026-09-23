@@ -291,6 +291,7 @@ module SeoulSpaceVerify
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
       @overlap_geometry_cache = {}
+      @grouped_issue_items = {}
       @overlap_geometry_cache_by_type ||= {}
       @overlap_geometry_cache_by_type[@inspection_type] = @overlap_geometry_cache
       @overlap_parent_transformation = path_transformation(ancestor_path)
@@ -613,6 +614,7 @@ module SeoulSpaceVerify
         context[:entities].each do |entity|
           inspect_material(
             entity,
+            context[:group],
             context[:path],
             context[:instance_path],
             context[:effective_material]
@@ -648,7 +650,13 @@ module SeoulSpaceVerify
     def inspect_structure_contexts(contexts)
       contexts.each do |context|
         context[:entities].each do |entity|
-          inspect_structure(entity, context[:path], context[:leaf], context[:instance_path])
+          inspect_structure(
+            entity,
+            context[:group],
+            context[:path],
+            context[:leaf],
+            context[:instance_path]
+          )
         end
       end
     end
@@ -708,28 +716,30 @@ module SeoulSpaceVerify
       )
     end
 
-    def inspect_material(entity, owner_path, instance_path, inherited_material)
+    def inspect_material(entity, owner_group, owner_path, instance_path, inherited_material)
       case entity_type(entity)
       when 'Face'
         unless material?(entity) || inherited_material
-          add_issue(
+          add_grouped_entity_issue(
             :material,
             'unpainted_front_face',
-            entity,
+            owner_group,
             owner_path,
-            '앞면과 상위 Group에 상속 가능한 재질이 없습니다.',
-            focus_path: instance_path
+            instance_path,
+            entity,
+            '앞면 재질이 누락된 Face'
           )
         end
 
         if rm_inspection? && !back_material?(entity)
-          add_issue(
+          add_grouped_entity_issue(
             :material,
             'missing_back_face_material',
-            entity,
+            owner_group,
             owner_path,
-            '뒷면에 재질이 지정되어 있지 않습니다.',
-            focus_path: instance_path
+            instance_path,
+            entity,
+            '뒷면 재질이 누락된 Face'
           )
         elsif !rm_inspection? && unnecessary_back_material?(entity, inherited_material)
           add_issue(
@@ -754,27 +764,74 @@ module SeoulSpaceVerify
       end
     end
 
-    def inspect_structure(entity, owner_path, leaf, instance_path)
+    def inspect_structure(entity, owner_group, owner_path, leaf, instance_path)
       type = entity_type(entity)
       return if type == 'Group'
       return if leaf && %w[Face Edge].include?(type)
 
-      code, message = case type
-                      when 'ComponentInstance'
-                        ['component', 'Component Instance가 포함되어 있습니다. Group으로 변환해야 합니다.']
-                      when 'Face', 'Edge'
-                        ['raw_geometry', '하위 Group이 있는 계층에 Raw-Geometry가 포함되어 있습니다.']
-                      end
-      return unless code
+      if type == 'ComponentInstance'
+        add_issue(
+          :solid_leaf,
+          'component',
+          entity,
+          owner_path,
+          'Component Instance가 포함되어 있습니다. Group으로 변환해야 합니다.',
+          focus_path: instance_path
+        )
+      elsif %w[Face Edge].include?(type)
+        add_grouped_entity_issue(
+          :solid_leaf,
+          'raw_geometry',
+          owner_group,
+          owner_path,
+          instance_path,
+          entity,
+          'Raw-Geometry (Edge, Face)'
+        )
+      end
+    end
 
-      add_issue(
-        :solid_leaf,
-        code,
-        entity,
-        owner_path,
-        message,
-        focus_path: instance_path
-      )
+    def add_grouped_entity_issue(
+      rule_id,
+      code,
+      owner_group,
+      owner_path,
+      instance_path,
+      entity,
+      item_label
+    )
+      rule = @rules.fetch(rule_id)
+      detail_rule = detail_rule_for(rule, code)
+      focus_pid_path = persistent_id_path(instance_path)
+      key = [rule_id.to_s, code.to_s, focus_pid_path]
+      item = @grouped_issue_items[key]
+
+      unless item
+        rule[:count] += 1
+        detail_rule[:count] += 1 unless detail_rule.equal?(rule)
+        return if detail_rule[:show_details] == false
+
+        if detail_rule[:items].length >= MAX_DETAILS_PER_RULE
+          detail_rule[:truncated] = true
+          return
+        end
+
+        item = {
+          code: code,
+          type: 'Group',
+          entity_id: entity_identifier(owner_group),
+          entity_ids: [],
+          path: owner_path.join(' / '),
+          message: '',
+          focus_pid_path: focus_pid_path
+        }
+        detail_rule[:items] << item
+        @grouped_issue_items[key] = item
+      end
+
+      entity_id = entity_identifier(entity)
+      item[:entity_ids] << entity_id unless item[:entity_ids].include?(entity_id)
+      item[:message] = "#{item_label} #{item[:entity_ids].length}개가 있습니다."
     end
 
     def add_issue(rule_id, code, entity, owner_path, message, focus_path: nil)
