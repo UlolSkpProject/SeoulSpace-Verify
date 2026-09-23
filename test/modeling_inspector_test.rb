@@ -374,6 +374,30 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal [solid], inspected_groups
   end
 
+  def test_reverse_all_reversed_faces_with_ids_does_not_redetect_orientation
+    target = entity('Face', material: :front)
+    other = entity('Face', material: :front)
+    target_reverse_calls = 0
+    other_reverse_calls = 0
+    target.define_singleton_method(:reverse!) { target_reverse_calls += 1 }
+    other.define_singleton_method(:reverse!) { other_reverse_calls += 1 }
+
+    orientation_inspector = Object.new
+    orientation_inspector.define_singleton_method(:reversed_faces) do |_group|
+      raise 'bulk fix must not redetect orientation when IDs are supplied'
+    end
+
+    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
+    solid = group('Solid', entities: [target, other], solid: true)
+    root = group('Modeling', entities: [solid])
+
+    count = inspector.reverse_all_reversed_faces(root, [target.persistent_id.to_s])
+
+    assert_equal 1, count
+    assert_equal 1, target_reverse_calls
+    assert_equal 0, other_reverse_calls
+  end
+
   def test_modeling_edge_rule_reports_material_and_soften_coplanar_separately
     material_edge = entity('Edge', material: :edge)
     coplanar_faces = [
