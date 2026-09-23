@@ -710,11 +710,18 @@
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
       if (groupedEntityFocus) {
         focusAttribute += ' data-focus-mode="group_entities"';
+        var focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
+          ? issue.entity_ids
+          : [issue.entity_id];
         focusAttribute += ' data-focus-entity-ids="' +
-          escapeHtml((issue.entity_ids || []).map(String).join('|')) + '"';
-        focusTitle = issue.code === 'raw_geometry'
-          ? '클릭하여 해당 Group의 Raw-Geometry만 표시 · 드래그하여 오류 로그 복사'
-          : '클릭하여 해당 Group의 재질 누락 Face만 표시 · 드래그하여 오류 로그 복사';
+          escapeHtml(focusEntityIds.map(String).join('|')) + '"';
+        if (issue.code === 'raw_geometry') {
+          focusTitle = '클릭하여 해당 Group의 Raw-Geometry만 표시 · 드래그하여 오류 로그 복사';
+        } else if (issue.code === 'back_face_material') {
+          focusTitle = '클릭하여 해당 Group의 뒷면 재질 오류 Face만 표시 · 드래그하여 오류 로그 복사';
+        } else {
+          focusTitle = '클릭하여 해당 Group의 재질 누락 Face만 표시 · 드래그하여 오류 로그 복사';
+        }
       } else if (solidGroupFocusable) {
         focusAttribute += ' data-focus-mode="solid_group"';
         focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
@@ -737,7 +744,8 @@
     return [
       'raw_geometry',
       'unpainted_front_face',
-      'missing_back_face_material'
+      'missing_back_face_material',
+      'back_face_material'
     ].indexOf(issue.code) !== -1;
   }
 
