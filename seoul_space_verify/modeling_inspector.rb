@@ -232,7 +232,7 @@ module SeoulSpaceVerify
       },
       soften_coplanar: {
         title: 'Soften Coplanar',
-        description: '서로 coplanar한 두 Face 사이에서 soft가 활성화된 Edge를 확인합니다.',
+        description: 'Blender 작업 시 오류를 유발할 수 있어 제거가 필요한, 서로 coplanar한 두 Face 사이의 Soften Coplanar 상태를 확인합니다.',
         show_details: false
       }
     }.freeze
