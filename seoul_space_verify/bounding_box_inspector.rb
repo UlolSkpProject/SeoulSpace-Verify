@@ -164,6 +164,16 @@ module SeoulSpaceVerify
       2.times.map { |axis| (bounds[:min][axis] + bounds[:max][axis]) / 2.0 }
     end
 
+    def model_bounds_match?(bounding_box, modeling_group, ancestor_path = {})
+      bounding_box_path = ancestor_path.is_a?(Hash) ? Array(ancestor_path[:bounding_box]) : Array(ancestor_path)
+      modeling_path = ancestor_path.is_a?(Hash) ? Array(ancestor_path[:modeling]) : Array(ancestor_path)
+      bounding_box_bounds = transformed_bounds(bounding_box, bounding_box_path)
+      modeling_bounds = transformed_bounds(modeling_group, modeling_path)
+      return false unless bounding_box_bounds && modeling_bounds
+
+      bounds_equal?(bounding_box_bounds, modeling_bounds)
+    end
+
     private
 
     def run_rule(rule_id)
@@ -453,6 +463,8 @@ module SeoulSpaceVerify
         ok: true,
         root: entity_summary(root),
         modeling_root: entity_summary(@modeling_group),
+        model_bounds_match: !!(@bounding_box_bounds && @modeling_bounds &&
+          bounds_equal?(@bounding_box_bounds, @modeling_bounds)),
         passed: active_rules.all? { |rule| rule[:count].zero? },
         issue_count: current_issue_count,
         rules: active_rules
