@@ -4,12 +4,14 @@
 module SeoulSpaceVerify
   class ModelFocusService
     HIDE_REST_OF_MODEL_KEY = 'InactiveHidden'.freeze
-    DRAW_HIDDEN_OBJECTS_KEY = 'DrawHiddenObjects'.freeze
+    DRAW_HIDDEN_OBJECT_KEYS = %w[ROPDrawHiddenObjects DrawHiddenObjects].freeze
+    DRAW_HIDDEN_GEOMETRY_KEYS = %w[ROPDrawHiddenGeometry DrawHiddenGeometry].freeze
+    XRAY_KEY = 'ModelTransparency'.freeze
     CAMERA_FRAME_MARGIN = 1.25
     VECTOR_EPSILON = 1.0e-9
     MIN_CAMERA_DISTANCE = 1.0e-4
 
-    def focus(model, persistent_id_path, focus_mode = nil)
+    def focus(model, persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
       return error('Focus할 Group 경로가 없습니다.') if persistent_id_path.to_s.empty?
 
       remember_state(model)
@@ -21,9 +23,21 @@ module SeoulSpaceVerify
       end
 
       model.active_path = instance_path
-      if focus_mode.to_s == 'solid_group'
+      case focus_mode.to_s
+      when 'solid_group'
         model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
-        set_focus_rendering_option(model, DRAW_HIDDEN_OBJECTS_KEY, false)
+        set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
+      when 'group_entities'
+        model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
+        set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
+        set_focus_rendering_options(model, DRAW_HIDDEN_GEOMETRY_KEYS, false)
+        targets = active_entities_by_id(model, focus_entity_ids)
+        if targets.empty?
+          restore
+          return error('Focus할 Group 내부 오류 Entity를 찾을 수 없습니다.')
+        end
+
+        isolate_active_entities(model, targets)
       end
 
       { ok: true }
@@ -133,7 +147,8 @@ module SeoulSpaceVerify
     def isolate_paths(model, entity_paths)
       model.active_path = duplicate_path(@original_active_path)
       model.rendering_options[HIDE_REST_OF_MODEL_KEY] = false
-      set_focus_rendering_option(model, DRAW_HIDDEN_OBJECTS_KEY, false)
+      set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
+      set_focus_rendering_option(model, XRAY_KEY, true)
 
       keep_children = Hash.new { |hash, parent| hash[parent] = [] }
       entity_paths.each do |path|
@@ -146,6 +161,23 @@ module SeoulSpaceVerify
       end
       entity_paths.flatten.uniq.each { |entity| show_entity(entity) }
       model.selection.clear if model.respond_to?(:selection)
+    end
+
+    def isolate_active_entities(model, targets)
+      entities = model.active_entities if model.respond_to?(:active_entities)
+      hide_except(entities, targets)
+      Array(targets).each { |entity| show_entity(entity) }
+      model.selection.clear if model.respond_to?(:selection)
+    end
+
+    def active_entities_by_id(model, entity_ids)
+      ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
+      return [] if ids.empty?
+
+      entities = model.active_entities if model.respond_to?(:active_entities)
+      Array(entities&.to_a).select do |entity|
+        entity.respond_to?(:persistent_id) && ids.include?(entity.persistent_id.to_s)
+      end
     end
 
     def hide_except(entities, kept_entities)
@@ -182,6 +214,10 @@ module SeoulSpaceVerify
         @pair_hidden_states << [entity, entity.hidden?]
       end
       entity.hidden = hidden
+    end
+
+    def set_focus_rendering_options(model, keys, value)
+      Array(keys).each { |key| set_focus_rendering_option(model, key, value) }
     end
 
     def set_focus_rendering_option(model, key, value)
