@@ -77,6 +77,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "'raw_geometry'"
     assert_includes script, "'unpainted_front_face'"
     assert_includes script, "'missing_back_face_material'"
+    assert_includes script, "'back_face_material'"
+    assert_includes script, '뒷면 재질 오류 Face만 표시'
     assert_includes script, 'data-focus-mode="solid_group"'
     assert_includes script, 'data-focus-mode="group_entities"'
     assert_includes script, 'data-focus-entity-ids="'
