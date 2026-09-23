@@ -880,6 +880,30 @@
     });
   }
 
+  function backFaceMaterialEntityIds() {
+    var result = inspectionResults[activeInspectionType];
+    if (!result || !Array.isArray(result.rules)) return [];
+
+    var materialRule = result.rules.find(function (candidate) {
+      return candidate && candidate.id === 'material';
+    });
+    if (!materialRule || !Array.isArray(materialRule.checks)) return [];
+
+    var check = materialRule.checks.find(function (candidate) {
+      return candidate && candidate.id === 'back_face_material';
+    });
+    if (!check) return [];
+
+    if (Array.isArray(check.entity_ids) && check.entity_ids.length) {
+      return check.entity_ids.map(String);
+    }
+    if (!Array.isArray(check.items)) return [];
+
+    return check.items.map(function (item) {
+      return item && item.entity_id != null ? String(item.entity_id) : '';
+    }).filter(Boolean);
+  }
+
   function reversedFaceEntityIds() {
     var result = inspectionResults[activeInspectionType];
     if (!result || !Array.isArray(result.rules)) return [];
@@ -919,7 +943,10 @@
       );
     });
     bindAction('remove-all-back-materials-button', function () {
-      global.sketchup.removeAllBackFaceMaterials(activeInspectionType);
+      global.sketchup.removeAllBackFaceMaterials(
+        activeInspectionType,
+        backFaceMaterialEntityIds()
+      );
     });
     bindAction('inherit-all-group-materials-button', function (button) {
       openInheritanceModal({ mode: 'all', actionButton: button });
