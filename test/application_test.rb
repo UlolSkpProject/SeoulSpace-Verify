@@ -768,8 +768,10 @@ class ApplicationTest < Minitest::Test
     inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
     inspector = FakeInspector.new(inspection)
     reversed_root = nil
-    inspector.define_singleton_method(:reverse_all_reversed_faces) do |root|
+    reversed_ids = nil
+    inspector.define_singleton_method(:reverse_all_reversed_faces) do |root, entity_ids|
       reversed_root = root
+      reversed_ids = entity_ids
       4
     end
     application = SeoulSpaceVerify::Application.new(inspector)
@@ -779,16 +781,25 @@ class ApplicationTest < Minitest::Test
     capture_target(application, 'modeling', modeling)
     application.inspect_selected_group
 
-    result = application.reverse_all_reversed_faces('modeling')
+    result = application.reverse_all_reversed_faces('modeling', %w[101 202])
 
     assert result[:ok]
     assert_equal 4, result[:reversed_count]
     assert_same modeling, reversed_root
+    assert_equal %w[101 202], reversed_ids
     assert_equal inspection, result[:inspection]
     assert_equal [
       [:start, 'Reverse All Reversed Faces', true],
       [:commit]
     ], model.operations
+  end
+
+  def test_reversed_face_bulk_fix_requires_current_result_ids
+    application = SeoulSpaceVerify::Application.new
+    result = application.reverse_all_reversed_faces('modeling', [])
+
+    refute result[:ok]
+    assert_includes result[:message], '검사 결과'
   end
 
   def test_cached_modeling_action_uses_modeling_target_after_rm_was_inspected
