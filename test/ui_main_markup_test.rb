@@ -113,9 +113,33 @@ class UIMainMarkupTest < Minitest::Test
 
     assert_includes script, "check.id === 'soften_coplanar'"
     assert_includes script, 'id="disable-soften-coplanar-button"'
-    assert_includes script, '>일괄 false</button>'
+    assert_includes script, '>Soften 일괄 해제</button>'
     assert_includes script, 'global.sketchup.disableSoftenCoplanar(activeInspectionType);'
     assert_includes dialog, "dlg.add_action_callback('disableSoftenCoplanar')"
+  end
+
+  def test_all_result_actions_show_in_card_progress
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "button.closest('.material-check, .rule-card')"
+    assert_includes script, "progress.className = 'action-progress';"
+    assert_includes script, "progress.setAttribute('role', 'progressbar');"
+    assert_includes script, 'startActionProgress(button);'
+    assert_includes script, 'stopActionProgress();'
+    assert_includes script, "bindAction('remove-edge-materials-button'"
+    assert_includes script, "bindAction('disable-soften-coplanar-button'"
+    assert_includes script, "bindAction('remove-bounding-box-materials-button'"
+    assert_includes script, "bindAction('assign-bounding-box-tag-button'"
+    assert_includes script, "bindAction('move-bounding-box-to-origin-button'"
+    assert_includes script, "bindAction('reverse-all-reversed-faces-button'"
+    assert_includes script, "bindAction('remove-all-back-materials-button'"
+    assert_includes script, "bindAction('inherit-all-group-materials-button'"
+    assert_includes script, "querySelectorAll('.remove-back-material-button')"
+    assert_includes script, "querySelectorAll('.inherit-group-material-button')"
+    assert_match(/\.action-progress\s*\{[\s\S]*?height:\s*3px;/, style)
+    assert_match(/\.action-progress\s*>\s*span[\s\S]*?animation:\s*action-progress-slide/, style)
+    assert_includes style, '@keyframes action-progress-slide'
   end
 
   def test_reversed_face_rule_has_bulk_reverse_action
