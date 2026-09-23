@@ -165,10 +165,13 @@ class UIMainMarkupTest < Minitest::Test
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
 
     assert_includes html, 'id="check-edge"'
-    assert_includes html, 'value="edge" checked'
-    assert_includes html, '<strong>Edge 검사</strong>'
-    assert_includes html, '<small>Material · Soften Coplanar</small>'
+    assert_includes html, 'id="check-rm-edge"'
+    assert_equal 2, html.scan('value="edge" checked').length
+    assert_equal 2, html.scan('<strong>Edge 검사</strong>').length
+    assert_equal 2, html.scan('<small>Material · Soften Coplanar</small>').length
     assert_includes html, 'data-option-count="modeling">3 / 5개 선택'
+    assert_includes html, 'data-option-count="rm">3 / 5개 선택'
+    assert_includes script, "description: '선택한 RM 그룹의 Solid Group, 재질, Edge, 뒤집힌 Face, Solid 겹침을 점검합니다.'"
 
     assert_includes script, "check.id === 'soften_coplanar'"
     assert_includes script, 'id="disable-soften-coplanar-button"'
