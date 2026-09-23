@@ -761,6 +761,11 @@
     ].indexOf(issue.code) !== -1;
   }
 
+  function boundingBoxModelBoundsValid() {
+    var result = inspectionResults.bounding_box;
+    return !result || result.model_bounds_match !== false;
+  }
+
   function issueActionMarkup(issue) {
     var disabled = inspectionRunning ? ' disabled' : '';
 
@@ -771,13 +776,20 @@
     if (issue.code === 'bounding_box_center_offset') {
       var allTargetsReady =
         !!targetSelections.modeling && !!targetSelections.rm && !!targetSelections.bounding_box;
-      var moveDisabled = inspectionRunning || !allTargetsReady ? ' disabled' : '';
-      var missingMessages = [];
-      if (!targetSelections.rm) missingMessages.push('RM 그룹이 선택되지 않았습니다.');
-      if (!targetSelections.modeling) missingMessages.push('모델링 그룹이 선택되지 않았습니다.');
-      var moveTitle = moveDisabled && missingMessages.length
-        ? ' title="' + escapeHtml(missingMessages.join(' ')) + '"'
-        : '';
+      var boundsValid = boundingBoxModelBoundsValid();
+      var moveDisabled = inspectionRunning || !allTargetsReady || !boundsValid ? ' disabled' : '';
+      var moveTitle = '';
+      if (!boundsValid) {
+        moveTitle = ' title="' +
+          escapeHtml('Bounding Box가 올바르지 않기 때문에 이동할 수 없습니다.') + '"';
+      } else {
+        var missingMessages = [];
+        if (!targetSelections.rm) missingMessages.push('RM 그룹이 선택되지 않았습니다.');
+        if (!targetSelections.modeling) missingMessages.push('모델링 그룹이 선택되지 않았습니다.');
+        if (moveDisabled && missingMessages.length) {
+          moveTitle = ' title="' + escapeHtml(missingMessages.join(' ')) + '"';
+        }
+      }
       return '<button id="move-bounding-box-to-origin-button" class="primary-button compact" data-card-action="true" type="button"' + moveTitle + moveDisabled + '>0,0으로 이동</button>';
     }
 
