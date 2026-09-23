@@ -274,16 +274,29 @@ class SolidOverlapInspectorTest < Minitest::Test
 
   class SessionWorkspace
     attr_accessor :name, :hidden
-    attr_reader :entities, :transformation, :attributes
+    attr_reader :entities, :transformation, :attributes, :erased
 
     def initialize(target)
       @entities = SessionWorkspaceEntities.new(target)
       @transformation = Translation.new(0, 0, 0)
       @attributes = {}
+      @erased = false
     end
 
     def set_attribute(dictionary, key, value)
       @attributes[[dictionary, key]] = value
+    end
+
+    def get_attribute(dictionary, key, default = nil)
+      @attributes.fetch([dictionary, key], default)
+    end
+
+    def valid?
+      !@erased
+    end
+
+    def erase!
+      @erased = true
     end
   end
 
@@ -300,6 +313,10 @@ class SolidOverlapInspectorTest < Minitest::Test
       raise 'Workspace must be created only once' if @workspace
 
       @workspace = SessionWorkspace.new(self)
+    end
+
+    def to_a
+      [@workspace].compact
     end
   end
 
@@ -353,16 +370,19 @@ class SolidOverlapInspectorTest < Minitest::Test
   class Model
     attr_reader :operations
 
-    def initialize
+    def initialize(abort_result: true)
       @operations = []
+      @abort_result = abort_result
     end
 
     def start_operation(name, disable_ui)
       @operations << [:start, name, disable_ui]
+      true
     end
 
     def abort_operation
       @operations << [:abort]
+      @abort_result
     end
   end
 
@@ -492,10 +512,27 @@ class SolidOverlapInspectorTest < Minitest::Test
     assert_equal [[:start, 'Check Modeling Solid Overlap', true]], model.operations
 
     assert inspector.end_session
+    assert target.workspace.erased
     assert_equal [
       [:start, 'Check Modeling Solid Overlap', true],
       [:abort]
     ], model.operations
+  end
+
+  def test_session_cleanup_erases_workspace_even_when_abort_reports_success
+    specs = [shell_spec(:first, [0, 0, 0], [2, 2, 2])]
+    target = SessionTargetEntities.new(specs, {})
+    context = shell_context(specs)
+    model = Model.new(abort_result: true)
+    inspector = ShellInspector.new(-> { model })
+
+    inspector.begin_session([context], target)
+    refute target.workspace.erased
+
+    assert inspector.end_session
+
+    assert target.workspace.erased
+    assert_equal [[:start, 'Check Modeling Solid Overlap', true], [:abort]], model.operations
   end
 
   def test_negative_volume_from_non_manifold_result_is_not_overlap
