@@ -469,17 +469,33 @@ class ModelingInspectorTest < Minitest::Test
     refute normal_edge.soft?
   end
 
-  def test_rm_material_rule_keeps_edge_material_and_does_not_expose_edge_rule
-    edge = entity('Edge', material: :edge)
-    leaf = group('Leaf', entities: [entity('Face', material: :front, back_material: :back), edge], solid: true)
+  def test_rm_edge_rule_uses_the_same_material_and_soften_coplanar_checks
+    coplanar_faces = [
+      entity('Face', normal: FakeNormal.new(1)),
+      entity('Face', normal: FakeNormal.new(-1))
+    ]
+    material_edge = entity('Edge', material: :edge)
+    soft_edge = entity('Edge', softened: true, smoothed: true, faces: coplanar_faces)
+    leaf = group(
+      'Leaf',
+      entities: [
+        entity('Face', material: :front, back_material: :back),
+        material_edge,
+        soft_edge
+      ],
+      solid: true
+    )
     root = group('RM', entities: [leaf])
 
-    result = @inspector.inspect(root, [], nil, 'rm')
-    rules = result[:rules].to_h { |rule| [rule[:id], rule] }
-    edge_check = rules.fetch('material')[:checks].find { |check| check[:id] == 'edge_material' }
+    result = @inspector.inspect(root, [], ['edge'], 'rm')
+    rule = result[:rules].first
+    checks = rule[:checks].to_h { |check| [check[:id], check] }
 
-    refute rules.key?('edge')
-    assert_equal 1, edge_check[:count]
+    assert_equal 'edge', rule[:id]
+    assert_equal 2, rule[:count]
+    assert_equal 1, checks.fetch('edge_material')[:count]
+    assert_equal 1, checks.fetch('soften_coplanar')[:count]
+    assert_equal ModelingInspector::EDGE_CHECK_DEFINITIONS.keys.map(&:to_s), checks.keys
   end
 
   def test_incremental_inspection_advances_once_per_solid_for_reversed_faces
