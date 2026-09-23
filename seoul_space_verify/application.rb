@@ -519,9 +519,20 @@ module SeoulSpaceVerify
       end
     end
 
-    def remove_all_back_face_materials(inspection_type = nil)
-      perform_model_operation('Remove All BackFace Materials', inspection_type) do |root|
-        removed_count = material_service.remove_unnecessary_back_materials(root)
+    def remove_all_back_face_materials(inspection_type = nil, entity_ids = nil)
+      ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
+      return selection_error('제거할 뒷면 재질 검사 결과가 없습니다.') if ids.empty?
+
+      perform_model_operation(
+        'Remove All BackFace Materials',
+        inspection_type,
+        'Material',
+        rerun_rule_ids: ['material']
+      ) do |_root, model|
+        removed_count = ids.sum do |entity_id|
+          face = find_model_entity_by_persistent_id(model, entity_id)
+          material_service.remove_back_material_entity(face)
+        end
         {
           removed_count: removed_count,
           message: "불필요한 뒷면 재질 #{removed_count}개를 제거했습니다."
