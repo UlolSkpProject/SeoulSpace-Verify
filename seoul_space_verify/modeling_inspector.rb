@@ -210,7 +210,7 @@ module SeoulSpaceVerify
       }
     }.freeze
 
-    MATERIAL_CHECK_DEFINITIONS = {
+    COMMON_MATERIAL_CHECK_DEFINITIONS = {
       unpainted_front_face: {
         title: '앞면 재질 누락',
         description: '상위 Group에서도 상속받을 재질이 없는 앞면을 확인합니다.'
@@ -218,21 +218,17 @@ module SeoulSpaceVerify
       group_material: {
         title: 'Group Material',
         description: 'Group 단위에 적용된 Material을 확인합니다.'
-      },
+      }
+    }.freeze
+
+    MODELING_MATERIAL_CHECK_DEFINITIONS = COMMON_MATERIAL_CHECK_DEFINITIONS.merge(
       back_face_material: {
         title: '뒷면 재질',
         description: '불투명한 앞면의 뒷면 재질을 확인합니다.'
       }
-    }.freeze
+    ).freeze
 
-    RM_MATERIAL_CHECK_DEFINITIONS = MATERIAL_CHECK_DEFINITIONS.reject do |key, _definition|
-      key == :back_face_material
-    end.merge(
-      edge_material: {
-        title: 'Edge Material',
-        description: 'Edge 단위에 적용된 Material을 확인합니다.',
-        show_details: false
-      },
+    RM_MATERIAL_CHECK_DEFINITIONS = COMMON_MATERIAL_CHECK_DEFINITIONS.merge(
       missing_back_face_material: {
         title: '뒷면 재질 누락',
         description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.'
@@ -428,7 +424,7 @@ module SeoulSpaceVerify
 
       if rm_inspection?
         rules[:material][:description] =
-          '앞면과 뒷면 재질 누락 및 Group, Edge 재질을 확인합니다.'
+          '앞면과 뒷면 재질 누락 및 Group Material을 확인합니다.'
       end
 
       rules[:solid_leaf][:checks] = SOLID_GROUP_CHECK_DEFINITIONS.map do |key, definition|
@@ -474,7 +470,7 @@ module SeoulSpaceVerify
     end
 
     def normalize_rule_ids(rule_ids)
-      available_rule_ids = rm_inspection? ? RULE_DEFINITIONS.keys.reject { |key| key == :edge } : RULE_DEFINITIONS.keys
+      available_rule_ids = RULE_DEFINITIONS.keys
       return available_rule_ids if rule_ids.nil?
 
       requested = Array(rule_ids).map(&:to_s)
@@ -780,16 +776,6 @@ module SeoulSpaceVerify
             focus_path: instance_path
           )
         end
-      when 'Edge'
-        return unless rm_inspection? && material?(entity)
-
-        add_issue(
-          :material,
-          'edge_material',
-          entity,
-          owner_path,
-          'Edge 단위에 Material이 적용되어 있습니다.'
-        )
       end
     end
 
@@ -982,7 +968,7 @@ module SeoulSpaceVerify
     end
 
     def material_check_definitions
-      rm_inspection? ? RM_MATERIAL_CHECK_DEFINITIONS : MATERIAL_CHECK_DEFINITIONS
+      rm_inspection? ? RM_MATERIAL_CHECK_DEFINITIONS : MODELING_MATERIAL_CHECK_DEFINITIONS
     end
 
     def rm_inspection?
