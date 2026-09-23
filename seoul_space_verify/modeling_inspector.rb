@@ -421,6 +421,7 @@ module SeoulSpaceVerify
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
+          entity_ids: [],
           items: []
         }
       end
@@ -438,6 +439,7 @@ module SeoulSpaceVerify
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
+          entity_ids: [],
           items: []
         }
       end
@@ -450,6 +452,7 @@ module SeoulSpaceVerify
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
+          entity_ids: [],
           items: []
         }
       end
@@ -462,6 +465,7 @@ module SeoulSpaceVerify
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
+          entity_ids: [],
           items: []
         }
       end
@@ -865,6 +869,9 @@ module SeoulSpaceVerify
 
       detail_rule = detail_rule_for(rule, code)
       detail_rule[:count] += 1 unless detail_rule.equal?(rule)
+      entity_id = entity_identifier(entity)
+      detail_rule[:entity_ids] ||= []
+      detail_rule[:entity_ids] << entity_id unless detail_rule[:entity_ids].include?(entity_id)
       return if detail_rule[:show_details] == false
 
       if detail_rule[:items].length >= MAX_DETAILS_PER_RULE
@@ -875,7 +882,7 @@ module SeoulSpaceVerify
       detail_rule[:items] << {
         code: code,
         type: display_type(entity_type(entity)),
-        entity_id: entity_identifier(entity),
+        entity_id: entity_id,
         path: issue_path(entity, owner_path),
         message: message,
         focus_pid_path: persistent_id_path(focus_path)
