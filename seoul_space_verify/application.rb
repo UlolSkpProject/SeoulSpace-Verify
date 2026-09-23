@@ -485,9 +485,12 @@ module SeoulSpaceVerify
       { ok: false, message: "중심 보정 중 오류가 발생했습니다: #{e.message}" }
     end
 
-    def reverse_all_reversed_faces(inspection_type = nil)
+    def reverse_all_reversed_faces(inspection_type = nil, entity_ids = nil)
+      ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
+      return selection_error('뒤집을 Face 검사 결과가 없습니다.') if ids.empty?
+
       perform_model_operation('Reverse All Reversed Faces', inspection_type, '면') do |root|
-        reversed_count = @inspector.reverse_all_reversed_faces(root)
+        reversed_count = @inspector.reverse_all_reversed_faces(root, ids)
         {
           reversed_count: reversed_count,
           message: "뒤집힌 Face #{reversed_count}개를 일괄 뒤집었습니다."
