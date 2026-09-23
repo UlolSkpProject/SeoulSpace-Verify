@@ -63,6 +63,19 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "querySelectorAll('.material-check-toggle:not(:disabled)')"
   end
 
+  def test_solid_group_issue_rows_use_solid_group_focus_mode
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "function isSolidGroupIssue(issue)"
+    assert_includes script, "'non_solid_leaf'"
+    assert_includes script, "'component'"
+    assert_includes script, "'raw_geometry'"
+    assert_includes script, 'data-focus-mode="solid_group"'
+    assert_includes script, "focusCard.getAttribute('data-focus-mode') || ''"
+    assert_includes dialog, "dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode|"
+  end
+
   def test_origin_move_hover_only_reports_missing_rm_or_modeling
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
 
