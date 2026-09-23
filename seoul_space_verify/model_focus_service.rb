@@ -4,12 +4,12 @@
 module SeoulSpaceVerify
   class ModelFocusService
     HIDE_REST_OF_MODEL_KEY = 'InactiveHidden'.freeze
-    DRAW_HIDDEN_KEYS = %w[DrawHiddenGeometry DrawHiddenObjects].freeze
+    DRAW_HIDDEN_OBJECTS_KEY = 'DrawHiddenObjects'.freeze
     CAMERA_FRAME_MARGIN = 1.25
     VECTOR_EPSILON = 1.0e-9
     MIN_CAMERA_DISTANCE = 1.0e-4
 
-    def focus(model, persistent_id_path)
+    def focus(model, persistent_id_path, focus_mode = nil)
       return error('Focus할 Group 경로가 없습니다.') if persistent_id_path.to_s.empty?
 
       remember_state(model)
@@ -21,6 +21,10 @@ module SeoulSpaceVerify
       end
 
       model.active_path = instance_path
+      if focus_mode.to_s == 'solid_group'
+        model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
+        set_focus_rendering_option(model, DRAW_HIDDEN_OBJECTS_KEY, false)
+      end
 
       { ok: true }
     rescue StandardError => e
@@ -128,7 +132,8 @@ module SeoulSpaceVerify
 
     def isolate_paths(model, entity_paths)
       model.active_path = duplicate_path(@original_active_path)
-      model.rendering_options[HIDE_REST_OF_MODEL_KEY] = @original_inactive_hidden
+      model.rendering_options[HIDE_REST_OF_MODEL_KEY] = false
+      set_focus_rendering_option(model, DRAW_HIDDEN_OBJECTS_KEY, false)
 
       keep_children = Hash.new { |hash, parent| hash[parent] = [] }
       entity_paths.each do |path|
@@ -140,7 +145,6 @@ module SeoulSpaceVerify
         hide_except(contained_entities(parent), children)
       end
       entity_paths.flatten.uniq.each { |entity| show_entity(entity) }
-      disable_hidden_geometry_display(model)
       model.selection.clear if model.respond_to?(:selection)
     end
 
@@ -180,14 +184,12 @@ module SeoulSpaceVerify
       entity.hidden = hidden
     end
 
-    def disable_hidden_geometry_display(model)
+    def set_focus_rendering_option(model, key, value)
       options = model.rendering_options
-      DRAW_HIDDEN_KEYS.each do |key|
-        next unless options.respond_to?(:keys) && options.keys.include?(key)
+      return unless options.respond_to?(:keys) && options.keys.include?(key)
 
-        @pair_rendering_states[key] = options[key]
-        options[key] = false
-      end
+      @pair_rendering_states[key] = options[key] unless @pair_rendering_states.key?(key)
+      options[key] = value
     end
 
     def restore_pair_visibility(model)
