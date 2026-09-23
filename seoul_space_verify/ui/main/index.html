@@ -70,10 +70,10 @@
                 <label class="inspection-option" for="check-solid-leaf"><input id="check-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>Solid Group 확인</strong><small>말단 Group과 계층 구조</small></span></label>
                 <label class="inspection-option" for="check-material"><input id="check-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face · Group</small></span></label>
                 <label class="inspection-option" for="check-edge"><input id="check-edge" data-inspection-rule type="checkbox" value="edge" checked><span><strong>Edge 검사</strong><small>Material · Soften Coplanar</small></span></label>
-                <label class="inspection-option" for="check-reversed-face"><input id="check-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small></span></label>
+                <label class="inspection-option" for="check-reversed-face"><input id="check-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small><small class="option-duration">형상이 복잡할수록 처리 시간이 길어질 수 있습니다.</small></span></label>
                 <div class="inspection-option inspection-option-with-scope">
                   <input id="check-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
-                  <span><label for="check-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small>
+                  <span><label for="check-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small><small class="option-duration severe">Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.</small>
                     <select id="solid-overlap-scope" class="inspection-scope-select" aria-label="Modeling Solid 겹침 검사 범위" disabled><option value="all">전체</option><option value="visible">표시된 Solid만</option></select>
                   </span>
                 </div>
@@ -88,10 +88,10 @@
               <div class="inspection-type-rules">
                 <label class="inspection-option" for="check-rm-solid-leaf"><input id="check-rm-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>Solid Group 확인</strong><small>말단 Group과 계층 구조</small></span></label>
                 <label class="inspection-option" for="check-rm-material"><input id="check-rm-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face · Group · Edge</small></span></label>
-                <label class="inspection-option" for="check-rm-reversed-face"><input id="check-rm-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small></span></label>
+                <label class="inspection-option" for="check-rm-reversed-face"><input id="check-rm-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small><small class="option-duration">형상이 복잡할수록 처리 시간이 길어질 수 있습니다.</small></span></label>
                 <div class="inspection-option inspection-option-with-scope">
                   <input id="check-rm-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
-                  <span><label for="check-rm-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small>
+                  <span><label for="check-rm-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small><small class="option-duration severe">Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.</small>
                     <select id="rm-solid-overlap-scope" class="inspection-scope-select" aria-label="RM Solid 겹침 검사 범위" disabled><option value="all">전체</option><option value="visible">표시된 Solid만</option></select>
                   </span>
                 </div>
