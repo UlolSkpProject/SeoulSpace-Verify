@@ -92,8 +92,8 @@ module SeoulSpaceVerify
         dlg.add_action_callback('moveBoundingBoxToOrigin') do
           execute('renderGroupMoveAction', @application.move_bounding_box_to_origin)
         end
-        dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type|
-          material_action(@application.reverse_all_reversed_faces(inspection_type))
+        dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|
+          material_action(@application.reverse_all_reversed_faces(inspection_type, entity_ids))
         end
         dlg.add_action_callback('removeBackFaceMaterial') do |_context, entity_id, inspection_type|
           material_action(@application.remove_back_face_material(entity_id, inspection_type))
