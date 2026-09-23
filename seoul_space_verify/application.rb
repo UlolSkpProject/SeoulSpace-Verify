@@ -412,6 +412,16 @@ module SeoulSpaceVerify
         return selection_error('중심 보정에는 Modeling, RM, Bounding Box Group을 모두 지정해야 합니다.')
       end
 
+      bounds_match = bounding_box_inspector.model_bounds_match?(
+        @bounding_box_target[:entity],
+        @modeling_target[:entity],
+        bounding_box: @bounding_box_target[:ancestor_path],
+        modeling: @modeling_target[:ancestor_path]
+      )
+      unless bounds_match
+        return selection_error('Bounding Box가 올바르지 않기 때문에 이동할 수 없습니다.')
+      end
+
       center = bounding_box_inspector.world_center_xy(
         @bounding_box_target[:entity],
         @bounding_box_target[:ancestor_path]
