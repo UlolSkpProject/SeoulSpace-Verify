@@ -11,7 +11,9 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes core, "icon_path = File.join(ROOT_PATH, 'icons', 'verify.svg')"
     assert_includes core, '@command.small_icon = icon_path'
     assert_includes core, '@command.large_icon = icon_path'
+    assert_includes html, '<img class="brand-icon" src="../../icons/verify.svg" alt="" aria-hidden="true">'
     assert_includes html, '<img src="../../icons/verify.svg" alt="">'
+    refute_match(/<svg\b/i, html)
   end
 
   def test_target_name_ids_match_role_keys
