@@ -58,16 +58,19 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes script, "var moveTitle = allTargetsReady ? 'Modeling, RM, BB를 함께 이동'"
   end
 
-  def test_each_inspection_row_has_blue_progress_and_green_completion
+  def test_each_inspection_row_progress_uses_blue_running_green_pass_and_warning_failure
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     assert_includes script, 'prepareRuleProgress(payload.inspection_type || activeInspectionType, selected);'
     assert_includes script, 'updateRuleProgress(activeInspectionType, payload);'
+    assert_includes script, "var ruleCount = payload.rule ? Number(payload.rule.count) : NaN;"
+    assert_includes script, "row.classList.toggle('progress-pass', passed);"
+    assert_includes script, "row.classList.toggle('progress-warning', warning);"
     assert_includes script, "row.style.setProperty('--rule-progress'"
-    assert_includes script, "row.classList.toggle('complete', complete);"
     assert_match(/\.inspection-option\.rule-progress::after[\s\S]*?background:\s*var\(--progress-blue\);/, style)
-    assert_match(/\.inspection-option\.rule-progress\.complete::after[\s\S]*?background:\s*var\(--success\);/, style)
+    assert_match(/\.inspection-option\.rule-progress\.complete\.progress-pass::after[\s\S]*?background:\s*var\(--success\);/, style)
+    assert_match(/\.inspection-option\.rule-progress\.complete\.progress-warning::after[\s\S]*?background:\s*var\(--warning\);/, style)
     refute_includes script, 'setCardProgress'
     refute_includes style, '.card-progress'
   end
