@@ -12,6 +12,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes core, '@command.small_icon = icon_path'
     assert_includes core, '@command.large_icon = icon_path'
     assert_includes html, '<img class="brand-icon" src="../../icons/verify.svg" alt="" aria-hidden="true">'
+    assert_includes html, '<span>Modeling, RM, Bounding Box의 유효성을 점검합니다.</span>'
     assert_includes html, '<img src="../../icons/verify.svg" alt="">'
     refute_match(/<svg\b/i, html)
   end
