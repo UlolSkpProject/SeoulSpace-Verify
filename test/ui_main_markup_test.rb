@@ -78,6 +78,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "'unpainted_front_face'"
     assert_includes script, "'missing_back_face_material'"
     assert_includes script, "'back_face_material'"
+    assert_includes script, "'reversed_face'"
+    assert_includes script, '뒤집힌 Face만 표시'
     assert_includes script, '뒷면 재질 오류 Face만 표시'
     assert_includes script, 'data-focus-mode="solid_group"'
     assert_includes script, 'data-focus-mode="group_entities"'
@@ -161,6 +163,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '>일괄 해제</button>'
     assert_includes script, 'global.sketchup.disableSoftenCoplanar(activeInspectionType);'
     assert_includes dialog, "dlg.add_action_callback('disableSoftenCoplanar')"
+    assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
   end
 
   def test_all_result_actions_show_in_card_progress
@@ -178,6 +181,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "bindAction('assign-bounding-box-tag-button'"
     assert_includes script, "bindAction('move-bounding-box-to-origin-button'"
     assert_includes script, "bindAction('reverse-all-reversed-faces-button'"
+    assert_includes script, 'function reversedFaceEntityIds()'
+    assert_includes script, 'reversedFaceEntityIds()'
     assert_includes script, "bindAction('remove-all-back-materials-button'"
     assert_includes script, "bindAction('inherit-all-group-materials-button'"
     assert_includes script, "querySelectorAll('.remove-back-material-button')"
