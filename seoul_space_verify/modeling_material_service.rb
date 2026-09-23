@@ -16,6 +16,10 @@ module SeoulSpaceVerify
 
     def remove_back_material(root, entity_id)
       face = find_entity(root, entity_id)
+      remove_back_material_entity(face)
+    end
+
+    def remove_back_material_entity(face)
       return 0 unless face && entity_type(face) == 'Face' && back_material?(face)
 
       face.back_material = nil
