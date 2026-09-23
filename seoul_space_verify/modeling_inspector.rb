@@ -221,19 +221,20 @@ module SeoulSpaceVerify
       }
     }.freeze
 
-    MODELING_MATERIAL_CHECK_DEFINITIONS = COMMON_MATERIAL_CHECK_DEFINITIONS.merge(
-      back_face_material: {
-        title: '뒷면 재질',
-        description: '불투명한 앞면의 뒷면 재질을 확인합니다.'
+    MATERIAL_MODE_CHECK_DEFINITIONS = {
+      modeling: {
+        back_face_material: {
+          title: '뒷면 재질',
+          description: '불투명한 앞면의 뒷면 재질을 확인합니다.'
+        }
+      },
+      rm: {
+        missing_back_face_material: {
+          title: '뒷면 재질 누락',
+          description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.'
+        }
       }
-    ).freeze
-
-    RM_MATERIAL_CHECK_DEFINITIONS = COMMON_MATERIAL_CHECK_DEFINITIONS.merge(
-      missing_back_face_material: {
-        title: '뒷면 재질 누락',
-        description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.'
-      }
-    ).freeze
+    }.freeze
 
     EDGE_CHECK_DEFINITIONS = {
       edge_material: {
@@ -422,10 +423,8 @@ module SeoulSpaceVerify
         }
       end
 
-      if rm_inspection?
-        rules[:material][:description] =
-          '앞면과 뒷면 재질 누락 및 Group Material을 확인합니다.'
-      end
+      rules[:material][:description] =
+        '앞면 재질 누락과 Group Material, 뒷면 재질 상태를 확인합니다.'
 
       rules[:solid_leaf][:checks] = SOLID_GROUP_CHECK_DEFINITIONS.map do |key, definition|
         {
@@ -756,27 +755,48 @@ module SeoulSpaceVerify
           )
         end
 
-        if rm_inspection? && !back_material?(entity)
-          add_grouped_entity_issue(
-            :material,
-            'missing_back_face_material',
-            owner_group,
-            owner_path,
-            instance_path,
-            entity,
-            '뒷면 재질이 누락된 Face'
-          )
-        elsif !rm_inspection? && unnecessary_back_material?(entity, inherited_material)
-          add_issue(
-            :material,
-            'back_face_material',
-            entity,
-            owner_path,
-            '불투명한 앞면의 뒷면에 불필요한 재질이 적용되어 있습니다.',
-            focus_path: instance_path
-          )
-        end
+        inspect_back_face_material(
+          entity,
+          owner_group,
+          owner_path,
+          instance_path,
+          inherited_material
+        )
       end
+    end
+
+    def inspect_back_face_material(
+      entity,
+      owner_group,
+      owner_path,
+      instance_path,
+      inherited_material
+    )
+      if rm_inspection?
+        return if back_material?(entity)
+
+        add_grouped_entity_issue(
+          :material,
+          'missing_back_face_material',
+          owner_group,
+          owner_path,
+          instance_path,
+          entity,
+          '뒷면 재질이 누락된 Face'
+        )
+        return
+      end
+
+      return unless unnecessary_back_material?(entity, inherited_material)
+
+      add_issue(
+        :material,
+        'back_face_material',
+        entity,
+        owner_path,
+        '불투명한 앞면의 뒷면에 불필요한 재질이 적용되어 있습니다.',
+        focus_path: instance_path
+      )
     end
 
     def inspect_structure(entity, owner_group, owner_path, leaf, instance_path)
@@ -968,7 +988,8 @@ module SeoulSpaceVerify
     end
 
     def material_check_definitions
-      rm_inspection? ? RM_MATERIAL_CHECK_DEFINITIONS : MODELING_MATERIAL_CHECK_DEFINITIONS
+      mode = rm_inspection? ? :rm : :modeling
+      COMMON_MATERIAL_CHECK_DEFINITIONS.merge(MATERIAL_MODE_CHECK_DEFINITIONS.fetch(mode))
     end
 
     def rm_inspection?
