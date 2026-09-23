@@ -698,6 +698,7 @@
       : [];
     var focusable = isFocusableIssue(issue) && (issue.focus_pid_path || pairPaths.length > 1);
     var faceFocusable = issue.code === 'unpainted_front_face' && issue.entity_id != null;
+    var solidGroupFocusable = isSolidGroupIssue(issue);
     var rowClass = 'issue-row draggable-log' + (focusable ? ' focus-card' : '');
     var focusAttribute = '';
     var focusTitle = '드래그하여 오류 로그 복사';
@@ -711,7 +712,12 @@
         focusAttribute += ' data-focus-entity-id="' + escapeHtml(String(issue.entity_id)) + '"';
         focusTitle = '클릭하여 Face 선택 및 Zoom · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
       } else {
-        focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
+        if (solidGroupFocusable) {
+          focusAttribute += ' data-focus-mode="solid_group"';
+          focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
+        } else {
+          focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
+        }
       }
     }
 
@@ -723,6 +729,14 @@
       '<span class="issue-path">', escapeHtml(issue.path), '</span>',
       '</div>'
     ].join('');
+  }
+
+  function isSolidGroupIssue(issue) {
+    return [
+      'non_solid_leaf',
+      'component',
+      'raw_geometry'
+    ].indexOf(issue.code) !== -1;
   }
 
   function isFocusableIssue(issue) {
@@ -1032,7 +1046,10 @@
           focusCard.getAttribute('data-focus-entity-id')
         );
       } else {
-        global.sketchup.focusModelGroup(focusCard.getAttribute('data-focus-path'));
+        global.sketchup.focusModelGroup(
+          focusCard.getAttribute('data-focus-path'),
+          focusCard.getAttribute('data-focus-mode') || ''
+        );
       }
       return;
     }
