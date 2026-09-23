@@ -419,7 +419,7 @@
     Array.prototype.forEach.call(
       document.querySelectorAll('[data-card-type="' + type + '"] .inspection-option'),
       function (row) {
-        row.classList.remove('rule-progress', 'active', 'complete');
+        row.classList.remove('rule-progress', 'active', 'complete', 'progress-pass', 'progress-warning');
         row.style.removeProperty('--rule-progress');
       }
     );
@@ -444,9 +444,15 @@
     var total = Math.max(Number(payload.rule_total) || 0, 1);
     var current = Math.max(0, Math.min(total, Number(payload.rule_current) || 0));
     var complete = current >= total;
+    var ruleCount = payload.rule ? Number(payload.rule.count) : NaN;
+    var passed = complete && Number.isFinite(ruleCount) && ruleCount === 0;
+    var warning = complete && Number.isFinite(ruleCount) && ruleCount > 0;
+
     row.classList.add('rule-progress');
     row.classList.toggle('active', !complete);
     row.classList.toggle('complete', complete);
+    row.classList.toggle('progress-pass', passed);
+    row.classList.toggle('progress-warning', warning);
     row.style.setProperty('--rule-progress', String((current / total) * 100) + '%');
 
     if (complete) activateNextRuleProgress(type, payload.rule_id);
@@ -463,7 +469,7 @@
 
   function resetRuleProgress() {
     document.querySelectorAll('.inspection-option.rule-progress').forEach(function (row) {
-      row.classList.remove('rule-progress', 'active', 'complete');
+      row.classList.remove('rule-progress', 'active', 'complete', 'progress-pass', 'progress-warning');
       row.style.removeProperty('--rule-progress');
     });
   }
