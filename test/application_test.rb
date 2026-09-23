@@ -774,12 +774,32 @@ class ApplicationTest < Minitest::Test
     ], model.operations
   end
 
-  def test_soften_coplanar_bulk_fix_is_modeling_only
-    application = SeoulSpaceVerify::Application.new
+  def test_soften_coplanar_bulk_fix_uses_the_same_operation_for_rm
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    inspector = FakeInspector.new(inspection)
+    fixed_root = nil
+    inspector.define_singleton_method(:disable_all_soften_coplanar_edges) do |root|
+      fixed_root = root
+      3
+    end
+    application = SeoulSpaceVerify::Application.new(inspector)
+    rm = entity('Group', 'RM')
+    model = FakeModel.new([rm])
+    Sketchup.active_model = model
+    capture_target(application, 'rm', rm)
+    application.inspect_selected_group('rm')
+
     result = application.disable_soften_coplanar('rm')
 
-    refute result[:ok]
-    assert_includes result[:message], 'Modeling 검사에서만'
+    assert result[:ok]
+    assert_equal 3, result[:changed_count]
+    assert_same rm, fixed_root
+    assert result[:partial_inspection]
+    assert_equal inspection, result[:inspection]
+    assert_equal [
+      [:start, 'Disable Soften Coplanar', true],
+      [:commit]
+    ], model.operations
   end
 
   def test_reversed_face_bulk_fix_uses_direct_entity_lookup_and_only_reruns_reversed_rule
