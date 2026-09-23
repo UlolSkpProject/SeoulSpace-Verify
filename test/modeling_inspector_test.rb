@@ -339,6 +339,8 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 2, rule[:count]
     assert_equal 1, checks.fetch('edge_material')[:count]
     assert_equal 1, checks.fetch('soften_coplanar')[:count]
+    assert_includes checks.fetch('soften_coplanar')[:description], 'Blender 작업 시 오류'
+    assert_includes checks.fetch('soften_coplanar')[:description], '제거가 필요한'
     assert_empty checks.fetch('edge_material')[:items]
     assert_empty checks.fetch('soften_coplanar')[:items]
   end
