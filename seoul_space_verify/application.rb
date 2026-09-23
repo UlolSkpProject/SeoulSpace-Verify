@@ -489,8 +489,13 @@ module SeoulSpaceVerify
       ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
       return selection_error('뒤집을 Face 검사 결과가 없습니다.') if ids.empty?
 
-      perform_model_operation('Reverse All Reversed Faces', inspection_type, '면') do |root|
-        reversed_count = @inspector.reverse_all_reversed_faces(root, ids)
+      perform_model_operation(
+        'Reverse All Reversed Faces',
+        inspection_type,
+        '면',
+        rerun_rule_ids: ['reversed_face']
+      ) do |_root, model|
+        reversed_count = reverse_faces_by_persistent_ids(model, ids)
         {
           reversed_count: reversed_count,
           message: "뒤집힌 Face #{reversed_count}개를 일괄 뒤집었습니다."
@@ -499,8 +504,14 @@ module SeoulSpaceVerify
     end
 
     def remove_back_face_material(entity_id, inspection_type = nil)
-      perform_model_operation('Remove BackFace Material', inspection_type) do |root|
-        removed_count = material_service.remove_back_material(root, entity_id)
+      perform_model_operation(
+        'Remove BackFace Material',
+        inspection_type,
+        'Material',
+        rerun_rule_ids: ['material']
+      ) do |_root, model|
+        face = find_model_entity_by_persistent_id(model, entity_id)
+        removed_count = material_service.remove_back_material_entity(face)
         {
           removed_count: removed_count,
           message: "뒷면 재질 #{removed_count}개를 제거했습니다."
@@ -604,7 +615,12 @@ module SeoulSpaceVerify
       { ok: true }
     end
 
-    def perform_model_operation(operation_name, requested_type = nil, kind = 'Material')
+    def perform_model_operation(
+      operation_name,
+      requested_type = nil,
+      kind = 'Material',
+      rerun_rule_ids: nil
+    )
       return selection_error("점검이 완료된 후 #{kind}을 수정하세요.") if @inspection_session
 
       invalidate_targets(Sketchup.active_model)
@@ -625,15 +641,16 @@ module SeoulSpaceVerify
       operation_started = false
       model.start_operation(operation_name, true)
       operation_started = true
-      details = yield(root)
+      details = yield(root, model)
       model.commit_operation
       operation_started = false
 
-      inspection = rerun_inspection(root)
+      inspection = rerun_inspection(root, rerun_rule_ids)
 
       {
         ok: true,
-        inspection: inspection
+        inspection: inspection,
+        partial_inspection: !rerun_rule_ids.nil?
       }.merge(details)
     rescue StandardError => e
       model.abort_operation if operation_started && model&.respond_to?(:abort_operation)
@@ -657,7 +674,7 @@ module SeoulSpaceVerify
       @bounding_box_inspector ||= BoundingBoxInspector.new
     end
 
-    def rerun_inspection(root)
+    def rerun_inspection(root, rule_ids_override = nil)
       if @inspection_type == 'bounding_box'
         raise 'Modeling Group을 찾을 수 없습니다.' unless valid_entity?(@inspected_modeling_root)
 
@@ -665,17 +682,36 @@ module SeoulSpaceVerify
           root,
           @inspected_modeling_root,
           @inspected_bounding_box_paths,
-          @inspection_rule_ids
+          rule_ids_override || @inspection_rule_ids
         )
       end
 
       @inspector.inspect(
         root,
         inspected_ancestor_path,
-        @inspection_rule_ids,
+        rule_ids_override || @inspection_rule_ids,
         @inspection_type,
         @overlap_scope
       )
+    end
+
+    def reverse_faces_by_persistent_ids(model, entity_ids)
+      Array(entity_ids).sum do |entity_id|
+        face = find_model_entity_by_persistent_id(model, entity_id)
+        next 0 unless face && entity_type(face) == 'Face'
+        raise '뒤집힌 Face를 수정할 수 없습니다.' unless face.respond_to?(:reverse!)
+
+        face.reverse!
+        1
+      end
+    end
+
+    def find_model_entity_by_persistent_id(model, entity_id)
+      return nil unless model&.respond_to?(:find_entity_by_persistent_id)
+
+      model.find_entity_by_persistent_id(Integer(entity_id))
+    rescue ArgumentError, TypeError
+      nil
     end
 
     def focus_service
