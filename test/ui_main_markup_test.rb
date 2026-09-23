@@ -113,7 +113,7 @@ class UIMainMarkupTest < Minitest::Test
 
     assert_includes script, "check.id === 'soften_coplanar'"
     assert_includes script, 'id="disable-soften-coplanar-button"'
-    assert_includes script, '>Soften Coplanar 일괄 해제</button>'
+    assert_includes script, '>일괄 해제</button>'
     assert_includes script, 'global.sketchup.disableSoftenCoplanar(activeInspectionType);'
     assert_includes dialog, "dlg.add_action_callback('disableSoftenCoplanar')"
   end
