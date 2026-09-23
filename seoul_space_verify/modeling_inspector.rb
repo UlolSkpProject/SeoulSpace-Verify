@@ -341,8 +341,11 @@ module SeoulSpaceVerify
       (cache || {})[overlap_cache_key(entity_ids)]
     end
 
-    def reverse_all_reversed_faces(root)
-      reverse_reversed_faces_in_group(root)
+    def reverse_all_reversed_faces(root, entity_ids = nil)
+      ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
+      return reverse_reversed_faces_in_group(root) if entity_ids.nil?
+
+      reverse_faces_by_ids_in_group(root, ids.each_with_object({}) { |id, memo| memo[id] = true })
     end
 
     def disable_all_soften_coplanar_edges(root)
@@ -350,6 +353,28 @@ module SeoulSpaceVerify
     end
 
     private
+
+    def reverse_faces_by_ids_in_group(group, id_set)
+      entities = group.entities.to_a
+      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
+
+      if child_groups.empty?
+        return 0 unless solid?(group)
+
+        reversed_count = 0
+        entities.each do |entity|
+          next unless entity_type(entity) == 'Face'
+          next unless id_set[entity_identifier(entity).to_s]
+          raise '뒤집힌 Face를 수정할 수 없습니다.' unless entity.respond_to?(:reverse!)
+
+          entity.reverse!
+          reversed_count += 1
+        end
+        return reversed_count
+      end
+
+      child_groups.sum { |child| reverse_faces_by_ids_in_group(child, id_set) }
+    end
 
     def reverse_reversed_faces_in_group(group)
       entities = group.entities.to_a
