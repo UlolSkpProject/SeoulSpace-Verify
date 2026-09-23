@@ -984,6 +984,40 @@
     });
   }
 
+  function mergePartialInspection(partial) {
+    var base = inspectionResults[activeInspectionType];
+    if (!base || !Array.isArray(base.rules) || !partial || !Array.isArray(partial.rules)) {
+      return partial;
+    }
+
+    var replacements = {};
+    partial.rules.forEach(function (rule) {
+      if (rule && rule.id) replacements[rule.id] = rule;
+    });
+
+    var seen = {};
+    var rules = base.rules.map(function (rule) {
+      if (!rule || !rule.id) return rule;
+      seen[rule.id] = true;
+      return replacements[rule.id] || rule;
+    });
+    partial.rules.forEach(function (rule) {
+      if (rule && rule.id && !seen[rule.id]) rules.push(rule);
+    });
+
+    var issueCount = rules.reduce(function (sum, rule) {
+      return sum + (rule ? Number(rule.count) || 0 : 0);
+    }, 0);
+
+    return Object.assign({}, base, partial, {
+      rules: rules,
+      issue_count: issueCount,
+      passed: rules.every(function (rule) {
+        return !rule || (Number(rule.count) || 0) === 0;
+      })
+    });
+  }
+
   function renderMaterialAction(payload) {
     stopActionProgress();
     if (!payload.ok) {
@@ -997,7 +1031,10 @@
       return;
     }
 
-    renderInspection(payload.inspection);
+    var inspection = payload.partial_inspection
+      ? mergePartialInspection(payload.inspection)
+      : payload.inspection;
+    renderInspection(inspection);
     elements.selectionMessage.textContent = payload.message;
     elements.selectionMessage.classList.add('success');
     elements.resultsActionMessage.textContent = payload.message;
