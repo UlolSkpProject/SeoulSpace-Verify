@@ -210,8 +210,11 @@ class ModelingInspectorTest < Minitest::Test
 
     result = @inspector.inspect(root)
     codes = all_issue_codes(result)
+    material = result[:rules].find { |rule| rule[:id] == 'material' }
+    back_check = material[:checks].find { |check| check[:id] == 'back_face_material' }
 
     assert_includes codes, 'back_face_material'
+    assert_equal [face.persistent_id], back_check[:entity_ids]
   end
 
   def test_rm_reports_missing_back_material_instead_of_unnecessary_back_material
