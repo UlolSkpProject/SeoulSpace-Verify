@@ -200,7 +200,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "rule.id !== 'reversed_face'"
     assert_includes script, 'id="reverse-all-reversed-faces-button"'
     assert_includes script, '>면 일괄 뒤집기</button>'
-    assert_includes script, 'global.sketchup.reverseAllReversedFaces(activeInspectionType);'
+    assert_includes script, 'global.sketchup.reverseAllReversedFaces('
+    assert_includes script, 'reversedFaceEntityIds()'
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces')"
     assert_includes script, "card.querySelector(':scope > .issue-list, :scope > .material-check-list')"
     assert_match(/\.rule-header-row\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) auto;/, style)
