@@ -87,7 +87,8 @@
               </div>
               <div class="inspection-type-rules">
                 <label class="inspection-option" for="check-rm-solid-leaf"><input id="check-rm-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>Solid Group 확인</strong><small>말단 Group과 계층 구조</small></span></label>
-                <label class="inspection-option" for="check-rm-material"><input id="check-rm-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face · Group · Edge</small></span></label>
+                <label class="inspection-option" for="check-rm-material"><input id="check-rm-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face · Group</small></span></label>
+                <label class="inspection-option" for="check-rm-edge"><input id="check-rm-edge" data-inspection-rule type="checkbox" value="edge" checked><span><strong>Edge 검사</strong><small>Material · Soften Coplanar</small></span></label>
                 <label class="inspection-option" for="check-rm-reversed-face"><input id="check-rm-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small><small class="option-duration">형상이 복잡할수록 처리 시간이 길어질 수 있습니다.</small></span></label>
                 <div class="inspection-option inspection-option-with-scope">
                   <input id="check-rm-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
@@ -96,7 +97,7 @@
                   </span>
                 </div>
               </div>
-              <small class="card-rule-count" data-option-count="rm">2 / 4개 선택</small>
+              <small class="card-rule-count" data-option-count="rm">3 / 5개 선택</small>
               <button id="nav-rm" class="inspection-view-button" data-inspection-type="rm" type="button" aria-pressed="false" disabled>결과 보기</button>
             </article>
             <article class="inspection-type-card" data-card-type="bounding_box">
