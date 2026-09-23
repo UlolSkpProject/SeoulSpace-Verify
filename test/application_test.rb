@@ -51,6 +51,19 @@ class ApplicationTest < Minitest::Test
       @active_path = nil
       @operations = []
       @layers = FakeTags.new
+      @entities_by_pid = {}
+      Array(selection).each { |entity| register_entity(entity) }
+    end
+
+    def register_entity(entity)
+      if entity.respond_to?(:persistent_id) && entity.persistent_id
+        @entities_by_pid[entity.persistent_id.to_i] = entity
+      end
+      entity
+    end
+
+    def find_entity_by_persistent_id(persistent_id)
+      @entities_by_pid[persistent_id.to_i]
     end
 
     def start_operation(name, transparent)
@@ -144,10 +157,15 @@ class ApplicationTest < Minitest::Test
     end
   end
   FakeMaterialService = Struct.new(:removed_count) do
-    attr_reader :last_root
+    attr_reader :last_root, :last_entity
 
     def remove_edge_materials(root)
       @last_root = root
+      removed_count
+    end
+
+    def remove_back_material_entity(entity)
+      @last_entity = entity
       removed_count
     end
   end
@@ -155,10 +173,11 @@ class ApplicationTest < Minitest::Test
   class FakeBoundingBoxInspector
     attr_reader :bounding_box, :modeling, :ancestor_path, :rule_ids
 
-    def initialize(session: nil, result: nil, removed_count: 0)
+    def initialize(session: nil, result: nil, removed_count: 0, model_bounds_match: true)
       @session = session
       @result = result || { ok: true, passed: true, issue_count: 0, rules: [] }
       @removed_count = removed_count
+      @model_bounds_match = model_bounds_match
     end
 
     def begin_inspection(bounding_box, modeling, ancestor_path, rule_ids)
@@ -180,6 +199,10 @@ class ApplicationTest < Minitest::Test
       [1.0, 2.0]
     end
 
+    def model_bounds_match?(_bounding_box, _modeling, _ancestor_path)
+      @model_bounds_match
+    end
+
     private
 
     def record(bounding_box, modeling, ancestor_path, rule_ids)
@@ -191,7 +214,12 @@ class ApplicationTest < Minitest::Test
   end
 
   class FakeFocusService
-    attr_reader :focused_paths, :focused_face
+    attr_reader :focused_group, :focused_paths, :focused_face
+
+    def focus(_model, path, focus_mode = nil, focus_entity_ids = nil)
+      @focused_group = [path, focus_mode, focus_entity_ids]
+      { ok: true }
+    end
 
     def focus_pair(_model, paths)
       @focused_paths = paths
@@ -555,7 +583,7 @@ class ApplicationTest < Minitest::Test
     assert_equal 'boundingbox', bounding_box.layer.name
     assert_equal 1, model.layers.items.length
     assert_equal inspection, created[:inspection]
-    assert_equal [[:start, 'Assign BoundingBox Tag', true], [:commit]], model.operations
+    assert_equal [[:start, 'Assign Bounding Box Tag', true], [:commit]], model.operations
 
     bounding_box.layer = FakeTag.new('other')
     reused = application.assign_bounding_box_tag
@@ -594,6 +622,34 @@ class ApplicationTest < Minitest::Test
     assert_equal [[:start, 'Move Verification Groups to Origin', true], [:commit]], model.operations
     assert_same bounding_box, bbox_inspector.bounding_box
     assert_same modeling, bbox_inspector.modeling
+  end
+
+  def test_bounding_box_center_correction_is_blocked_when_model_bounds_mismatch
+    bbox_inspector = FakeBoundingBoxInspector.new(model_bounds_match: false)
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    modeling = FakeMoveGroup.new('Modeling', 1)
+    rm = FakeMoveGroup.new('RM', 2)
+    bounding_box = FakeMoveGroup.new('BoundingBox', 3)
+    capture_target(application, 'modeling', modeling)
+    capture_target(application, 'rm', rm)
+    capture_target(application, 'bounding_box', bounding_box)
+
+    result = application.move_bounding_box_to_origin
+
+    refute result[:ok]
+    assert_equal 'Bounding Box가 올바르지 않기 때문에 이동할 수 없습니다.', result[:message]
+    assert_empty model.operations
+    [modeling, rm, bounding_box].each do |group|
+      assert_equal [0.0, 0.0, 0.0], group.transformation.offset
+    end
   end
 
   def test_bounding_box_center_correction_requires_all_three_targets
@@ -689,6 +745,191 @@ class ApplicationTest < Minitest::Test
       [:start, 'Remove Modeling Edge Materials', true],
       [:commit]
     ], model.operations
+  end
+
+  def test_soften_coplanar_bulk_fix_is_undoable_and_reruns_modeling_inspection
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    inspector = FakeInspector.new(inspection)
+    fixed_root = nil
+    inspector.define_singleton_method(:disable_all_soften_coplanar_edges) do |root|
+      fixed_root = root
+      5
+    end
+    application = SeoulSpaceVerify::Application.new(inspector)
+    modeling = entity('Group', 'Modeling')
+    model = FakeModel.new([modeling])
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group('modeling')
+
+    result = application.disable_soften_coplanar('modeling')
+
+    assert result[:ok]
+    assert_equal 5, result[:changed_count]
+    assert_same modeling, fixed_root
+    assert_equal inspection, result[:inspection]
+    assert_equal [
+      [:start, 'Disable Soften Coplanar', true],
+      [:commit]
+    ], model.operations
+  end
+
+  def test_soften_coplanar_bulk_fix_uses_the_same_operation_for_rm
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    inspector = FakeInspector.new(inspection)
+    fixed_root = nil
+    inspector.define_singleton_method(:disable_all_soften_coplanar_edges) do |root|
+      fixed_root = root
+      3
+    end
+    application = SeoulSpaceVerify::Application.new(inspector)
+    rm = entity('Group', 'RM')
+    model = FakeModel.new([rm])
+    Sketchup.active_model = model
+    capture_target(application, 'rm', rm)
+    application.inspect_selected_group('rm')
+
+    result = application.disable_soften_coplanar('rm')
+
+    assert result[:ok]
+    assert_equal 3, result[:changed_count]
+    assert_same rm, fixed_root
+    assert result[:partial_inspection]
+    assert_equal inspection, result[:inspection]
+    assert_equal [
+      [:start, 'Disable Soften Coplanar', true],
+      [:commit]
+    ], model.operations
+  end
+
+  def test_reversed_face_bulk_fix_uses_direct_entity_lookup_and_only_reruns_reversed_rule
+    rerun_rule_ids = nil
+    inspection = {
+      ok: true,
+      passed: true,
+      issue_count: 0,
+      rules: [{ id: 'reversed_face', count: 0, items: [] }]
+    }
+    inspector = FakeInspector.new(inspection)
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
+    end
+
+    application = SeoulSpaceVerify::Application.new(inspector)
+    modeling = entity('Group', 'Modeling')
+    face_class = Struct.new(:typename, :persistent_id, :reverse_count) do
+      def valid?
+        true
+      end
+
+      def reverse!
+        self.reverse_count += 1
+      end
+    end
+    first = face_class.new('Face', 101, 0)
+    second = face_class.new('Face', 202, 0)
+    model = FakeModel.new([modeling])
+    model.register_entity(first)
+    model.register_entity(second)
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group
+
+    result = application.reverse_all_reversed_faces('modeling', %w[101 202])
+
+    assert result[:ok]
+    assert result[:partial_inspection]
+    assert_equal 2, result[:reversed_count]
+    assert_equal 1, first.reverse_count
+    assert_equal 1, second.reverse_count
+    assert_equal ['reversed_face'], rerun_rule_ids
+    assert_equal inspection, result[:inspection]
+    assert_equal [
+      [:start, 'Reverse All Reversed Faces', true],
+      [:commit]
+    ], model.operations
+  end
+
+  def test_back_face_material_fix_uses_direct_entity_lookup_and_only_reruns_material_rule
+    rerun_rule_ids = nil
+    inspection = {
+      ok: true,
+      passed: true,
+      issue_count: 0,
+      rules: [{ id: 'material', count: 0, items: [] }]
+    }
+    inspector = FakeInspector.new(inspection)
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
+    end
+    material_service = FakeMaterialService.new(1)
+    application = SeoulSpaceVerify::Application.new(inspector, material_service)
+
+    modeling = entity('Group', 'Modeling')
+    face = entity('Face', 'BackFace')
+    face.persistent_id = 777
+    model = FakeModel.new([modeling])
+    model.register_entity(face)
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group
+
+    result = application.remove_back_face_material('777', 'modeling')
+
+    assert result[:ok]
+    assert result[:partial_inspection]
+    assert_equal 1, result[:removed_count]
+    assert_same face, material_service.last_entity
+    assert_equal ['material'], rerun_rule_ids
+    assert_equal inspection, result[:inspection]
+  end
+
+  def test_bulk_back_face_material_fix_uses_cached_ids_and_only_reruns_material_rule
+    rerun_rule_ids = nil
+    inspection = {
+      ok: true,
+      passed: true,
+      issue_count: 0,
+      rules: [{ id: 'material', count: 0, items: [] }]
+    }
+    inspector = FakeInspector.new(inspection)
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
+    end
+    material_service = FakeMaterialService.new(1)
+    application = SeoulSpaceVerify::Application.new(inspector, material_service)
+
+    modeling = entity('Group', 'Modeling')
+    first = entity('Face', 'Back A')
+    second = entity('Face', 'Back B')
+    first.persistent_id = 701
+    second.persistent_id = 702
+    model = FakeModel.new([modeling])
+    model.register_entity(first)
+    model.register_entity(second)
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group
+
+    result = application.remove_all_back_face_materials('modeling', %w[701 702])
+
+    assert result[:ok]
+    assert result[:partial_inspection]
+    assert_equal 2, result[:removed_count]
+    assert_equal second, material_service.last_entity
+    assert_equal ['material'], rerun_rule_ids
+    assert_equal inspection, result[:inspection]
+  end
+
+  def test_reversed_face_bulk_fix_requires_current_result_ids
+    application = SeoulSpaceVerify::Application.new
+    result = application.reverse_all_reversed_faces('modeling', [])
+
+    refute result[:ok]
+    assert_includes result[:message], '검사 결과'
   end
 
   def test_cached_modeling_action_uses_modeling_target_after_rm_was_inspected
@@ -817,6 +1058,42 @@ class ApplicationTest < Minitest::Test
 
     refute result[:ok]
     assert_includes result[:message], '하나 이상 선택'
+  end
+
+  def test_focus_model_group_delegates_solid_group_mode
+    focus_service = FakeFocusService.new
+    overlay_service = FakeOverlayService.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      overlay_service
+    )
+    Sketchup.active_model = FakeModel.new([])
+
+    result = application.focus_model_group('10.20', 'solid_group')
+
+    assert result[:ok]
+    assert_equal ['10.20', 'solid_group', nil], focus_service.focused_group
+    assert_equal 1, overlay_service.clear_count
+  end
+
+  def test_focus_model_group_delegates_grouped_entity_ids
+    focus_service = FakeFocusService.new
+    overlay_service = FakeOverlayService.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      overlay_service
+    )
+    Sketchup.active_model = FakeModel.new([])
+
+    result = application.focus_model_group('10.20', 'group_entities', %w[11 12])
+
+    assert result[:ok]
+    assert_equal ['10.20', 'group_entities', %w[11 12]], focus_service.focused_group
+    assert_equal 1, overlay_service.clear_count
   end
 
   def test_focus_model_face_delegates_path_and_entity_id

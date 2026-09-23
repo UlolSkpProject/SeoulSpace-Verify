@@ -67,13 +67,13 @@ module SeoulSpaceVerify
       @session = nil
       return false unless session
 
-      if session[:operation_started]
-        begin
-          aborted = session[:model].abort_operation
-          erase_temporary_entities(session[:temporary_entities]) if aborted == false
-        rescue StandardError
-          erase_temporary_entities(session[:temporary_entities])
-        end
+      begin
+        session[:model].abort_operation if session[:operation_started]
+      rescue StandardError
+        nil
+      ensure
+        erase_temporary_entities(session[:temporary_entities])
+        erase_tagged_workspaces(session[:target_entities])
       end
       true
     end
@@ -152,9 +152,10 @@ module SeoulSpaceVerify
     ensure
       if operation_started
         begin
-          aborted = model.abort_operation
-          erase_temporary_entities(temporary_entities) if aborted == false
+          model.abort_operation
         rescue StandardError
+          nil
+        ensure
           erase_temporary_entities(temporary_entities)
         end
       end
@@ -571,6 +572,27 @@ module SeoulSpaceVerify
       rescue StandardError
         nil
       end
+    end
+
+    def erase_tagged_workspaces(target_entities)
+      return unless target_entities&.respond_to?(:to_a)
+
+      target_entities.to_a.each do |entity|
+        next unless temporary_workspace?(entity)
+        next if entity.respond_to?(:valid?) && !entity.valid?
+
+        entity.erase! if entity.respond_to?(:erase!)
+      rescue StandardError
+        nil
+      end
+    end
+
+    def temporary_workspace?(entity)
+      return false unless entity.respond_to?(:get_attribute)
+
+      entity.get_attribute(ATTRIBUTE_DICTIONARY, 'temporary', false) == true
+    rescue StandardError
+      false
     end
 
     def failure(message)

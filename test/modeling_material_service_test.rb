@@ -50,6 +50,14 @@ class ModelingMaterialServiceTest < Minitest::Test
     assert_equal 0, @service.remove_back_material(root, 99_999)
   end
 
+  def test_removes_back_material_from_direct_face_reference
+    face = entity('Face', material: :front, back_material: :back)
+
+    assert_equal 1, @service.remove_back_material_entity(face)
+    assert_nil face.back_material
+    assert_equal 0, @service.remove_back_material_entity(face)
+  end
+
   def test_bulk_back_material_removal_preserves_transparent_front_faces
     opaque = FakeMaterial.new(alpha: 1.0, texture: nil, use_alpha: false)
     transparent = FakeMaterial.new(alpha: 0.5, texture: nil, use_alpha: true)

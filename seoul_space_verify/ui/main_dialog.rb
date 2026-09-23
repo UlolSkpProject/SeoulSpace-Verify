@@ -80,6 +80,9 @@ module SeoulSpaceVerify
         dlg.add_action_callback('removeEdgeMaterials') do |_context, inspection_type|
           material_action(@application.remove_edge_materials(inspection_type))
         end
+        dlg.add_action_callback('disableSoftenCoplanar') do |_context, inspection_type|
+          material_action(@application.disable_soften_coplanar(inspection_type))
+        end
         dlg.add_action_callback('removeBoundingBoxMaterials') do |_context, inspection_type|
           material_action(@application.remove_bounding_box_materials(inspection_type))
         end
@@ -89,11 +92,14 @@ module SeoulSpaceVerify
         dlg.add_action_callback('moveBoundingBoxToOrigin') do
           execute('renderGroupMoveAction', @application.move_bounding_box_to_origin)
         end
+        dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|
+          material_action(@application.reverse_all_reversed_faces(inspection_type, entity_ids))
+        end
         dlg.add_action_callback('removeBackFaceMaterial') do |_context, entity_id, inspection_type|
           material_action(@application.remove_back_face_material(entity_id, inspection_type))
         end
-        dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type|
-          material_action(@application.remove_all_back_face_materials(inspection_type))
+        dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|
+          material_action(@application.remove_all_back_face_materials(inspection_type, entity_ids))
         end
         dlg.add_action_callback('inheritGroupMaterial') do |_context, entity_id, inspection_type|
           material_action(@application.inherit_group_material(entity_id, inspection_type))
@@ -101,8 +107,8 @@ module SeoulSpaceVerify
         dlg.add_action_callback('inheritAllGroupMaterials') do |_context, inspection_type|
           material_action(@application.inherit_all_group_materials(inspection_type))
         end
-        dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path|
-          focus_model_group(persistent_id_path)
+        dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|
+          focus_model_group(persistent_id_path, focus_mode, focus_entity_ids)
         end
         dlg.add_action_callback('focusModelFace') do |_context, persistent_id_path, entity_id|
           focus_model_face(persistent_id_path, entity_id)
@@ -169,10 +175,10 @@ module SeoulSpaceVerify
         execute('renderMaterialAction', payload)
       end
 
-      def focus_model_group(persistent_id_path)
+      def focus_model_group(persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
         execute(
           'renderFocusResult',
-          @application.focus_model_group(persistent_id_path)
+          @application.focus_model_group(persistent_id_path, focus_mode, focus_entity_ids)
         )
       end
 

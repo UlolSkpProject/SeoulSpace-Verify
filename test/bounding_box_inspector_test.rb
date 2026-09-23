@@ -190,6 +190,8 @@ class BoundingBoxInspectorTest < Minitest::Test
     )
 
     assert_equal 2, result[:issue_count]
+    assert_equal false, result[:model_bounds_match]
+    assert_equal false, @inspector.model_bounds_match?(bounding_box, modeling)
     assert_equal %w[bounding_box_center_offset bounding_box_model_mismatch],
                  result[:rules].map { |rule| rule[:items][0][:code] }
     assert_equal [1.0, 0.0], @inspector.world_center_xy(bounding_box)

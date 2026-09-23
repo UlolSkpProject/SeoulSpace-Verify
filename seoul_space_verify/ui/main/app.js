@@ -4,6 +4,7 @@
   var elements = {};
   var focusActive = false;
   var pendingInheritance = null;
+  var activeActionProgressHost = null;
   var inspectionRunning = false;
   var progressRules = [];
   var targetSelections = {};
@@ -19,22 +20,22 @@
       eyebrow: '01 · MODELING',
       label: 'Modeling',
       title: 'Modeling 점검',
-      description: '선택한 모델링 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      description: '선택한 Modeling 그룹의 Solid Group, 재질, Edge, 뒤집힌 Face, Solid 겹침을 점검합니다.',
       placeholderTitle: '점검할 Modeling Group을 선택하세요'
     },
     rm: {
       eyebrow: '02 · RM',
       label: 'RM',
       title: 'RM 점검',
-      description: '선택한 RM 그룹의 SolidGroup, 재질, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      description: '선택한 RM 그룹의 Solid Group, 재질, Edge, 뒤집힌 Face, Solid 겹침을 점검합니다.',
       placeholderTitle: '점검할 RM Group을 선택하세요'
     },
     bounding_box: {
       eyebrow: '03 · BOUNDING BOX',
-      label: 'BoundingBox',
-      title: 'BoundingBox 점검',
-      description: 'BoundingBox 형상, 중심 좌표, 내부 재질, 실제 Modeling Bounds와의 일치를 점검합니다.',
-      placeholderTitle: '점검할 BoundingBox와 Modeling Group을 선택하세요'
+      label: 'Bounding Box',
+      title: 'Bounding Box 점검',
+      description: 'Bounding Box 형상, 중심 좌표, 내부 재질, 실제 Modeling Bounds와의 일치를 점검합니다.',
+      placeholderTitle: '점검할 Bounding Box와 Modeling Group을 선택하세요'
     }
   };
 
@@ -418,7 +419,7 @@
     Array.prototype.forEach.call(
       document.querySelectorAll('[data-card-type="' + type + '"] .inspection-option'),
       function (row) {
-        row.classList.remove('rule-progress', 'active', 'complete');
+        row.classList.remove('rule-progress', 'active', 'complete', 'progress-pass', 'progress-warning');
         row.style.removeProperty('--rule-progress');
       }
     );
@@ -443,9 +444,15 @@
     var total = Math.max(Number(payload.rule_total) || 0, 1);
     var current = Math.max(0, Math.min(total, Number(payload.rule_current) || 0));
     var complete = current >= total;
+    var ruleCount = payload.rule ? Number(payload.rule.count) : NaN;
+    var passed = complete && Number.isFinite(ruleCount) && ruleCount === 0;
+    var warning = complete && Number.isFinite(ruleCount) && ruleCount > 0;
+
     row.classList.add('rule-progress');
     row.classList.toggle('active', !complete);
     row.classList.toggle('complete', complete);
+    row.classList.toggle('progress-pass', passed);
+    row.classList.toggle('progress-warning', warning);
     row.style.setProperty('--rule-progress', String((current / total) * 100) + '%');
 
     if (complete) activateNextRuleProgress(type, payload.rule_id);
@@ -462,7 +469,7 @@
 
   function resetRuleProgress() {
     document.querySelectorAll('.inspection-option.rule-progress').forEach(function (row) {
-      row.classList.remove('rule-progress', 'active', 'complete');
+      row.classList.remove('rule-progress', 'active', 'complete', 'progress-pass', 'progress-warning');
       row.style.removeProperty('--rule-progress');
     });
   }
@@ -497,12 +504,24 @@
   function updateResultButtons() {
     elements.inspectionNavItems.forEach(function (button) {
       var type = button.getAttribute('data-inspection-type');
-      var hasResult = roleReady(type) && !!inspectionResults[type];
+      var result = roleReady(type) ? inspectionResults[type] : null;
+      var hasResult = !!result;
+      var passed = hasResult && result.passed === true;
+      var needsAttention = hasResult && !passed;
       var available = !inspectionRunning && hasResult;
       var active = available && type === activeInspectionType;
       var card = button.closest('.inspection-type-card');
-      if (card) card.classList.toggle('has-result', hasResult);
+
+      if (card) {
+        card.classList.toggle('has-result', hasResult);
+        card.classList.toggle('result-pass', passed);
+        card.classList.toggle('result-warning', needsAttention);
+      }
+
       button.disabled = !available;
+      button.classList.toggle('has-result', hasResult);
+      button.classList.toggle('result-pass', passed);
+      button.classList.toggle('result-warning', needsAttention);
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
       button.title = available ? '검사 결과 열기' :
@@ -593,6 +612,7 @@
 
     return [
       '<article class="rule-card ', passed ? 'pass' : 'fail', '">',
+      '<div class="rule-header-row">',
       '<button class="rule-header" type="button" aria-expanded="true"',
       collapsible ? '' : ' disabled', '>',
       '<span class="rule-icon" aria-hidden="true">', passed ? '&#10003;' : '!', '</span>',
@@ -600,9 +620,19 @@
       '<span>', escapeHtml(rule.description), '</span></span>',
       '<span class="rule-count">', passed ? '통과' : escapeHtml(String(rule.count)) + '건', '</span>',
       '</button>',
+      ruleActions(rule, passed),
+      '</div>',
       details,
       '</article>'
     ].join('');
+  }
+
+  function ruleActions(rule, passed) {
+    if (passed || rule.id !== 'reversed_face') return '';
+
+    var disabled = inspectionRunning ? ' disabled' : '';
+    return '<button id="reverse-all-reversed-faces-button" class="primary-button compact rule-action-button" data-card-action="true" type="button"' +
+      disabled + '>면 일괄 뒤집기</button>';
   }
 
   function issueListMarkup(check, passed) {
@@ -643,6 +673,8 @@
 
     if (!passed && check.id === 'edge_material') {
       button = '<button id="remove-edge-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
+    } else if (!passed && check.id === 'soften_coplanar') {
+      button = '<button id="disable-soften-coplanar-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 해제</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
       button = '<button id="remove-bounding-box-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'back_face_material') {
@@ -665,19 +697,36 @@
       ? issue.focus_pid_paths.filter(Boolean)
       : [];
     var focusable = isFocusableIssue(issue) && (issue.focus_pid_path || pairPaths.length > 1);
-    var faceFocusable = issue.code === 'unpainted_front_face' && issue.entity_id != null;
+    var groupedEntityFocus = isGroupedEntityFocusIssue(issue);
+    var solidGroupFocusable = isSolidGroupIssue(issue);
     var rowClass = 'issue-row draggable-log' + (focusable ? ' focus-card' : '');
     var focusAttribute = '';
     var focusTitle = '드래그하여 오류 로그 복사';
 
     if (focusable && pairPaths.length > 1) {
       focusAttribute = ' data-focus-paths="' + escapeHtml(pairPaths.join('|')) + '"';
-      focusTitle = '클릭하여 두 Solid와 겹침 영역 표시 · 드래그하여 오류 로그 복사';
+      focusTitle = '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시 · 드래그하여 오류 로그 복사';
     } else if (focusable) {
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
-      if (faceFocusable) {
-        focusAttribute += ' data-focus-entity-id="' + escapeHtml(String(issue.entity_id)) + '"';
-        focusTitle = '클릭하여 Face 선택 및 Zoom · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
+      if (groupedEntityFocus) {
+        focusAttribute += ' data-focus-mode="group_entities"';
+        var focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
+          ? issue.entity_ids
+          : [issue.entity_id];
+        focusAttribute += ' data-focus-entity-ids="' +
+          escapeHtml(focusEntityIds.map(String).join('|')) + '"';
+        if (issue.code === 'raw_geometry') {
+          focusTitle = '클릭하여 해당 Group의 Raw-Geometry만 표시 · 드래그하여 오류 로그 복사';
+        } else if (issue.code === 'back_face_material') {
+          focusTitle = '클릭하여 해당 Group의 뒷면 재질 오류 Face만 표시 · 드래그하여 오류 로그 복사';
+        } else if (issue.code === 'reversed_face') {
+          focusTitle = '클릭하여 해당 Group의 뒤집힌 Face만 표시 · 드래그하여 오류 로그 복사';
+        } else {
+          focusTitle = '클릭하여 해당 Group의 재질 누락 Face만 표시 · 드래그하여 오류 로그 복사';
+        }
+      } else if (solidGroupFocusable) {
+        focusAttribute += ' data-focus-mode="solid_group"';
+        focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
       } else {
         focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
       }
@@ -693,20 +742,39 @@
     ].join('');
   }
 
+  function isGroupedEntityFocusIssue(issue) {
+    return [
+      'raw_geometry',
+      'unpainted_front_face',
+      'missing_back_face_material',
+      'back_face_material',
+      'reversed_face'
+    ].indexOf(issue.code) !== -1;
+  }
+
+  function isSolidGroupIssue(issue) {
+    return [
+      'non_solid_leaf',
+      'component'
+    ].indexOf(issue.code) !== -1;
+  }
+
   function isFocusableIssue(issue) {
     return [
       'non_solid_leaf',
       'raw_geometry',
       'component',
-      'annotation',
-      'invalid_leaf_entity',
-      'invalid_hierarchy_entity',
       'unpainted_front_face',
       'missing_back_face_material',
       'back_face_material',
       'reversed_face',
       'solid_overlap'
     ].indexOf(issue.code) !== -1;
+  }
+
+  function boundingBoxModelBoundsValid() {
+    var result = inspectionResults.bounding_box;
+    return !result || result.model_bounds_match !== false;
   }
 
   function issueActionMarkup(issue) {
@@ -719,13 +787,20 @@
     if (issue.code === 'bounding_box_center_offset') {
       var allTargetsReady =
         !!targetSelections.modeling && !!targetSelections.rm && !!targetSelections.bounding_box;
-      var moveDisabled = inspectionRunning || !allTargetsReady ? ' disabled' : '';
-      var missingMessages = [];
-      if (!targetSelections.rm) missingMessages.push('RM 그룹이 선택되지 않았습니다.');
-      if (!targetSelections.modeling) missingMessages.push('모델링 그룹이 선택되지 않았습니다.');
-      var moveTitle = moveDisabled && missingMessages.length
-        ? ' title="' + escapeHtml(missingMessages.join(' ')) + '"'
-        : '';
+      var boundsValid = boundingBoxModelBoundsValid();
+      var moveDisabled = inspectionRunning || !allTargetsReady || !boundsValid ? ' disabled' : '';
+      var moveTitle = '';
+      if (!boundsValid) {
+        moveTitle = ' title="' +
+          escapeHtml('Bounding Box가 올바르지 않기 때문에 이동할 수 없습니다.') + '"';
+      } else {
+        var missingMessages = [];
+        if (!targetSelections.rm) missingMessages.push('RM 그룹이 선택되지 않았습니다.');
+        if (!targetSelections.modeling) missingMessages.push('모델링 그룹이 선택되지 않았습니다.');
+        if (moveDisabled && missingMessages.length) {
+          moveTitle = ' title="' + escapeHtml(missingMessages.join(' ')) + '"';
+        }
+      }
       return '<button id="move-bounding-box-to-origin-button" class="primary-button compact" data-card-action="true" type="button"' + moveTitle + moveDisabled + '>0,0으로 이동</button>';
     }
 
@@ -765,10 +840,7 @@
       edge_material: 'EDGE 재질',
       back_face_material: 'BACK 재질',
       component: 'COMPONENT',
-      annotation: '주석 객체',
       raw_geometry: 'RAW GEOMETRY',
-      invalid_leaf_entity: '허용 안 됨',
-      invalid_hierarchy_entity: '허용 안 됨',
       bounding_box_not_solid: 'NON-SOLID',
       bounding_box_not_aabb: 'NOT AABB',
       bounding_box_center_offset: 'CENTER OFFSET',
@@ -783,7 +855,10 @@
   function bindRuleToggles() {
     elements.ruleList.querySelectorAll('.rule-header:not(:disabled)').forEach(function (button) {
       button.addEventListener('click', function () {
-        var details = button.nextElementSibling;
+        var card = button.closest('.rule-card');
+        var details = card
+          ? card.querySelector(':scope > .issue-list, :scope > .material-check-list')
+          : null;
         if (!details) return;
 
         var expanded = button.getAttribute('aria-expanded') === 'true';
@@ -805,11 +880,52 @@
     });
   }
 
+  function backFaceMaterialEntityIds() {
+    var result = inspectionResults[activeInspectionType];
+    if (!result || !Array.isArray(result.rules)) return [];
+
+    var materialRule = result.rules.find(function (candidate) {
+      return candidate && candidate.id === 'material';
+    });
+    if (!materialRule || !Array.isArray(materialRule.checks)) return [];
+
+    var check = materialRule.checks.find(function (candidate) {
+      return candidate && candidate.id === 'back_face_material';
+    });
+    if (!check) return [];
+
+    if (Array.isArray(check.entity_ids) && check.entity_ids.length) {
+      return check.entity_ids.map(String);
+    }
+    if (!Array.isArray(check.items)) return [];
+
+    return check.items.map(function (item) {
+      return item && item.entity_id != null ? String(item.entity_id) : '';
+    }).filter(Boolean);
+  }
+
+  function reversedFaceEntityIds() {
+    var result = inspectionResults[activeInspectionType];
+    if (!result || !Array.isArray(result.rules)) return [];
+
+    var rule = result.rules.find(function (candidate) {
+      return candidate && candidate.id === 'reversed_face';
+    });
+    if (!rule || !Array.isArray(rule.items)) return [];
+
+    return rule.items.map(function (item) {
+      return item && item.entity_id != null ? String(item.entity_id) : '';
+    }).filter(Boolean);
+  }
+
   function bindMaterialActions() {
     if (inspectionRunning) return;
 
     bindAction('remove-edge-materials-button', function () {
       global.sketchup.removeEdgeMaterials(activeInspectionType);
+    });
+    bindAction('disable-soften-coplanar-button', function () {
+      global.sketchup.disableSoftenCoplanar(activeInspectionType);
     });
     bindAction('remove-bounding-box-materials-button', function () {
       global.sketchup.removeBoundingBoxMaterials(activeInspectionType);
@@ -820,16 +936,26 @@
     bindAction('move-bounding-box-to-origin-button', function () {
       global.sketchup.moveBoundingBoxToOrigin();
     });
+    bindAction('reverse-all-reversed-faces-button', function () {
+      global.sketchup.reverseAllReversedFaces(
+        activeInspectionType,
+        reversedFaceEntityIds()
+      );
+    });
     bindAction('remove-all-back-materials-button', function () {
-      global.sketchup.removeAllBackFaceMaterials(activeInspectionType);
+      global.sketchup.removeAllBackFaceMaterials(
+        activeInspectionType,
+        backFaceMaterialEntityIds()
+      );
     });
-    bindAction('inherit-all-group-materials-button', function () {
-      openInheritanceModal({ mode: 'all' });
-    });
+    bindAction('inherit-all-group-materials-button', function (button) {
+      openInheritanceModal({ mode: 'all', actionButton: button });
+    }, { deferProgress: true, deferDisable: true });
 
     elements.ruleList.querySelectorAll('.remove-back-material-button').forEach(function (button) {
       button.addEventListener('click', function () {
         button.disabled = true;
+        startActionProgress(button);
         global.sketchup.removeBackFaceMaterial(button.getAttribute('data-entity-id'), activeInspectionType);
       });
     });
@@ -837,23 +963,90 @@
       button.addEventListener('click', function () {
         openInheritanceModal({
           mode: 'single',
-          entityId: button.getAttribute('data-entity-id')
+          entityId: button.getAttribute('data-entity-id'),
+          actionButton: button
         });
       });
     });
   }
 
-  function bindAction(id, callback) {
+  function actionProgressHost(button) {
+    return button ? button.closest('.material-check, .rule-card') : null;
+  }
+
+  function startActionProgress(button) {
+    stopActionProgress();
+
+    var host = actionProgressHost(button);
+    if (!host) return;
+
+    var progress = document.createElement('div');
+    progress.className = 'action-progress';
+    progress.setAttribute('role', 'progressbar');
+    progress.setAttribute('aria-label', '수정 작업 진행 중');
+    progress.innerHTML = '<span></span>';
+    host.classList.add('action-running');
+    host.appendChild(progress);
+    activeActionProgressHost = host;
+  }
+
+  function stopActionProgress() {
+    if (!activeActionProgressHost) return;
+
+    var progress = activeActionProgressHost.querySelector(':scope > .action-progress');
+    if (progress) progress.remove();
+    activeActionProgressHost.classList.remove('action-running');
+    activeActionProgressHost = null;
+  }
+
+  function bindAction(id, callback, options) {
     var button = document.getElementById(id);
     if (!button) return;
 
+    var settings = options || {};
     button.addEventListener('click', function () {
-      button.disabled = true;
-      callback();
+      if (!settings.deferDisable) button.disabled = true;
+      if (!settings.deferProgress) startActionProgress(button);
+      callback(button);
+    });
+  }
+
+  function mergePartialInspection(partial) {
+    var base = inspectionResults[activeInspectionType];
+    if (!base || !Array.isArray(base.rules) || !partial || !Array.isArray(partial.rules)) {
+      return partial;
+    }
+
+    var replacements = {};
+    partial.rules.forEach(function (rule) {
+      if (rule && rule.id) replacements[rule.id] = rule;
+    });
+
+    var seen = {};
+    var rules = base.rules.map(function (rule) {
+      if (!rule || !rule.id) return rule;
+      seen[rule.id] = true;
+      return replacements[rule.id] || rule;
+    });
+    partial.rules.forEach(function (rule) {
+      if (rule && rule.id && !seen[rule.id]) rules.push(rule);
+    });
+
+    var issueCount = rules.reduce(function (sum, rule) {
+      return sum + (rule ? Number(rule.count) || 0 : 0);
+    }, 0);
+
+    return Object.assign({}, base, partial, {
+      rules: rules,
+      issue_count: issueCount,
+      passed: rules.every(function (rule) {
+        return !rule || (Number(rule.count) || 0) === 0;
+      })
     });
   }
 
   function renderMaterialAction(payload) {
+    stopActionProgress();
     if (!payload.ok) {
       if (payload.targets) renderSelection(payload);
       elements.selectionMessage.classList.remove('success');
@@ -865,7 +1058,10 @@
       return;
     }
 
-    renderInspection(payload.inspection);
+    var inspection = payload.partial_inspection
+      ? mergePartialInspection(payload.inspection)
+      : payload.inspection;
+    renderInspection(inspection);
     elements.selectionMessage.textContent = payload.message;
     elements.selectionMessage.classList.add('success');
     elements.resultsActionMessage.textContent = payload.message;
@@ -873,6 +1069,7 @@
   }
 
   function renderGroupMoveAction(payload) {
+    stopActionProgress();
     if (!payload.ok) {
       elements.selectionMessage.classList.remove('success');
       elements.selectionMessage.textContent = payload.message || 'Group을 이동하지 못했습니다.';
@@ -914,7 +1111,12 @@
     if (!pendingInheritance) return;
 
     var action = pendingInheritance;
+    var actionButton = action.actionButton;
     closeInheritanceModal();
+    if (actionButton) {
+      actionButton.disabled = true;
+      startActionProgress(actionButton);
+    }
     if (action.mode === 'all') {
       global.sketchup.inheritAllGroupMaterials(activeInspectionType);
     } else {
@@ -951,7 +1153,11 @@
           focusCard.getAttribute('data-focus-entity-id')
         );
       } else {
-        global.sketchup.focusModelGroup(focusCard.getAttribute('data-focus-path'));
+        global.sketchup.focusModelGroup(
+          focusCard.getAttribute('data-focus-path'),
+          focusCard.getAttribute('data-focus-mode') || '',
+          (focusCard.getAttribute('data-focus-entity-ids') || '').split('|').filter(Boolean)
+        );
       }
       return;
     }

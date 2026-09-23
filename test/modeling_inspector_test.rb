@@ -14,6 +14,10 @@ class ModelingInspectorTest < Minitest::Test
     :manifold,
     :hidden,
     :layer,
+    :softened,
+    :smoothed,
+    :faces,
+    :normal,
     keyword_init: true
   ) do
     def manifold?
@@ -22,6 +26,28 @@ class ModelingInspectorTest < Minitest::Test
 
     def hidden?
       hidden == true
+    end
+
+    def soft?
+      softened == true
+    end
+
+    def soft=(value)
+      self.softened = value == true
+    end
+
+    def smooth?
+      smoothed == true
+    end
+
+    def smooth=(value)
+      self.smoothed = value == true
+    end
+  end
+
+  FakeNormal = Struct.new(:axis) do
+    def parallel?(other)
+      axis.abs == other.axis.abs
     end
   end
 
@@ -103,9 +129,19 @@ class ModelingInspectorTest < Minitest::Test
     rules = result[:rules].to_h { |rule| [rule[:id], rule] }
 
     refute result[:passed]
-    assert_equal 4, rules.fetch('solid_leaf')[:count]
-    assert_equal 4, rules.fetch('material')[:count]
+    assert_equal 3, rules.fetch('solid_leaf')[:count]
+    assert_equal 3, rules.fetch('material')[:count]
+    assert_equal 1, rules.fetch('edge')[:count]
     refute rules.key?('structure')
+
+    solid_checks = rules.fetch('solid_leaf')[:checks].to_h { |check| [check[:id], check] }
+    assert_equal %w[non_solid_leaf component raw_geometry], solid_checks.keys
+    assert_equal 'Non-Solid', solid_checks.fetch('non_solid_leaf')[:title]
+    assert_equal 'Component Instance 존재', solid_checks.fetch('component')[:title]
+    assert_equal 'Raw-Geometry (Edge, Face)', solid_checks.fetch('raw_geometry')[:title]
+    assert_equal 1, solid_checks.fetch('non_solid_leaf')[:count]
+    assert_equal 1, solid_checks.fetch('component')[:count]
+    assert_equal 1, solid_checks.fetch('raw_geometry')[:count]
 
     codes = all_issue_codes(result)
     %w[
@@ -113,26 +149,23 @@ class ModelingInspectorTest < Minitest::Test
       unpainted_front_face
       group_material
       back_face_material
+      edge_material
       component
-      annotation
       raw_geometry
     ].each { |code| assert_includes codes, code }
+    refute_includes codes, 'annotation'
 
-    edge_check = rules.fetch('material')[:checks].find { |check| check[:id] == 'edge_material' }
+    edge_check = rules.fetch('edge')[:checks].find { |check| check[:id] == 'edge_material' }
     assert_equal 1, edge_check[:count]
     assert_empty edge_check[:items]
 
-    raw_issue = rules.fetch('solid_leaf')[:items].find { |item| item[:code] == 'raw_geometry' }
+    raw_issue = solid_checks.fetch('raw_geometry')[:items].first
     assert_equal root.persistent_id.to_s, raw_issue[:focus_pid_path]
 
-    non_solid_issue = rules.fetch('solid_leaf')[:items].find do |item|
-      item[:code] == 'non_solid_leaf'
-    end
+    non_solid_issue = solid_checks.fetch('non_solid_leaf')[:items].first
     assert_equal [root, leaf].map(&:persistent_id).join('.'), non_solid_issue[:focus_pid_path]
 
-    structure_items = rules.fetch('solid_leaf')[:items].select do |item|
-      %w[component annotation raw_geometry].include?(item[:code])
-    end
+    structure_items = %w[component raw_geometry].flat_map { |id| solid_checks.fetch(id)[:items] }
     assert structure_items.all? { |item| !item[:focus_pid_path].to_s.empty? }
 
     material_items = rules.fetch('material')[:checks].flat_map { |check| check[:items] }
@@ -177,8 +210,11 @@ class ModelingInspectorTest < Minitest::Test
 
     result = @inspector.inspect(root)
     codes = all_issue_codes(result)
+    material = result[:rules].find { |rule| rule[:id] == 'material' }
+    back_check = material[:checks].find { |check| check[:id] == 'back_face_material' }
 
     assert_includes codes, 'back_face_material'
+    assert_equal [face.persistent_id], back_check[:entity_ids]
   end
 
   def test_rm_reports_missing_back_material_instead_of_unnecessary_back_material
@@ -197,7 +233,8 @@ class ModelingInspectorTest < Minitest::Test
     refute_includes check_ids, 'back_face_material'
     assert_equal 1, material[:count]
     assert_equal 1, missing_check[:count]
-    assert_equal missing_back.persistent_id, missing_check[:items].first[:entity_id]
+    assert_equal root.persistent_id, missing_check[:items].first[:entity_id]
+    assert_equal [missing_back.persistent_id], missing_check[:items].first[:entity_ids]
     assert_equal root.persistent_id.to_s, missing_check[:items].first[:focus_pid_path]
   end
 
@@ -210,24 +247,48 @@ class ModelingInspectorTest < Minitest::Test
 
     result = @inspector.inspect(root, [ancestor])
     solid_group = result[:rules].find { |rule| rule[:id] == 'solid_leaf' }
-    raw_issue = solid_group[:items].find { |item| item[:code] == 'raw_geometry' }
+    raw_check = solid_group[:checks].find { |check| check[:id] == 'raw_geometry' }
+    raw_issue = raw_check[:items].first
 
+    assert_equal owner.persistent_id, raw_issue[:entity_id]
+    assert_equal [raw_face.persistent_id], raw_issue[:entity_ids]
     assert_equal [ancestor, root, owner].map(&:persistent_id).join('.'), raw_issue[:focus_pid_path]
   end
 
-  def test_disallowed_entities_have_their_owner_group_focus_path
+  def test_raw_geometry_is_grouped_by_deepest_owner_group
+    raw_face = entity('Face', material: :front)
+    raw_edge = entity('Edge')
+    child = group('Child', entities: [entity('Face', material: :front)], solid: true)
+    owner = group('Owner', entities: [child, raw_face, raw_edge])
+    root = group('Modeling', entities: [owner])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    rule = result[:rules].first
+    raw_check = rule[:checks].find { |check| check[:id] == 'raw_geometry' }
+
+    assert_equal 1, rule[:count]
+    assert_equal 1, raw_check[:count]
+    assert_equal 1, raw_check[:items].length
+    issue = raw_check[:items].first
+    assert_equal owner.persistent_id, issue[:entity_id]
+    assert_equal [raw_face.persistent_id, raw_edge.persistent_id].sort, issue[:entity_ids].sort
+    assert_equal 'Raw-Geometry (Edge, Face) 2개가 있습니다.', issue[:message]
+    assert_equal [root, owner].map(&:persistent_id).join('.'), issue[:focus_pid_path]
+  end
+
+  def test_solid_group_rule_ignores_entities_outside_the_three_defined_checks
     leaf_invalid = entity('ConstructionPoint')
     leaf = group('Leaf', entities: [leaf_invalid], solid: true)
     hierarchy_invalid = entity('SectionPlane')
-    root = group('Modeling', entities: [leaf, hierarchy_invalid])
+    annotation = entity('Text')
+    root = group('Modeling', entities: [leaf, hierarchy_invalid, annotation])
 
     result = @inspector.inspect(root, [], ['solid_leaf'])
-    items = result[:rules].first[:items]
-    leaf_issue = items.find { |item| item[:code] == 'invalid_leaf_entity' }
-    hierarchy_issue = items.find { |item| item[:code] == 'invalid_hierarchy_entity' }
+    rule = result[:rules].first
 
-    assert_equal [root, leaf].map(&:persistent_id).join('.'), leaf_issue[:focus_pid_path]
-    assert_equal root.persistent_id.to_s, hierarchy_issue[:focus_pid_path]
+    assert_equal 0, rule[:count]
+    assert_equal %w[non_solid_leaf component raw_geometry], rule[:checks].map { |check| check[:id] }
+    assert rule[:checks].all? { |check| check[:count].zero? && check[:items].empty? }
   end
 
   def test_unpainted_front_face_is_ignored_when_group_material_can_be_inherited
@@ -247,7 +308,31 @@ class ModelingInspectorTest < Minitest::Test
     front_check = material[:checks].find { |check| check[:id] == 'unpainted_front_face' }
 
     assert_equal 1, front_check[:count]
-    assert_equal missing_face.persistent_id, front_check[:items].first[:entity_id]
+    assert_equal missing_group.persistent_id, front_check[:items].first[:entity_id]
+    assert_equal [missing_face.persistent_id], front_check[:items].first[:entity_ids]
+  end
+
+  def test_missing_front_material_faces_are_grouped_by_deepest_owner_group
+    missing_a = entity('Face')
+    missing_b = entity('Face')
+    group_a = group('Missing A', entities: [missing_a, missing_b], solid: true)
+    missing_c = entity('Face')
+    group_b = group('Missing B', entities: [missing_c], solid: true)
+    root = group('Modeling', entities: [group_a, group_b])
+
+    result = @inspector.inspect(root, [], ['material'])
+    material = result[:rules].first
+    front_check = material[:checks].find { |check| check[:id] == 'unpainted_front_face' }
+
+    assert_equal 2, material[:count]
+    assert_equal 2, front_check[:count]
+    assert_equal 2, front_check[:items].length
+
+    first = front_check[:items].find { |item| item[:entity_id] == group_a.persistent_id }
+    second = front_check[:items].find { |item| item[:entity_id] == group_b.persistent_id }
+    assert_equal [missing_a.persistent_id, missing_b.persistent_id].sort, first[:entity_ids].sort
+    assert_equal [missing_c.persistent_id], second[:entity_ids]
+    assert_equal '앞면 재질이 누락된 Face 2개가 있습니다.', first[:message]
   end
 
   def test_reversed_face_is_reported_with_leaf_group_focus_path
@@ -265,6 +350,152 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'reversed_face', rule[:items].first[:code]
     assert_equal reversed_face.persistent_id, rule[:items].first[:entity_id]
     assert_equal [root, leaf].map(&:persistent_id).join('.'), rule[:items].first[:focus_pid_path]
+  end
+
+  def test_reverse_all_reversed_faces_only_updates_detected_faces_in_solid_leaves
+    reversed_face = entity('Face', material: :front)
+    untouched_face = entity('Face', material: :front)
+    reverse_calls = 0
+    reversed_face.define_singleton_method(:reverse!) { reverse_calls += 1 }
+
+    inspected_groups = []
+    orientation_inspector = Object.new
+    orientation_inspector.define_singleton_method(:reversed_faces) do |group|
+      inspected_groups << group
+      group.name == 'Solid' ? [reversed_face] : []
+    end
+
+    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
+    solid = group('Solid', entities: [reversed_face], solid: true)
+    non_solid = group('Open', entities: [untouched_face], solid: false)
+    root = group('Modeling', entities: [solid, non_solid])
+
+    count = inspector.reverse_all_reversed_faces(root)
+
+    assert_equal 1, count
+    assert_equal 1, reverse_calls
+    assert_equal [solid], inspected_groups
+  end
+
+  def test_reverse_all_reversed_faces_with_ids_does_not_redetect_orientation
+    target = entity('Face', material: :front)
+    other = entity('Face', material: :front)
+    target_reverse_calls = 0
+    other_reverse_calls = 0
+    target.define_singleton_method(:reverse!) { target_reverse_calls += 1 }
+    other.define_singleton_method(:reverse!) { other_reverse_calls += 1 }
+
+    orientation_inspector = Object.new
+    orientation_inspector.define_singleton_method(:reversed_faces) do |_group|
+      raise 'bulk fix must not redetect orientation when IDs are supplied'
+    end
+
+    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
+    solid = group('Solid', entities: [target, other], solid: true)
+    root = group('Modeling', entities: [solid])
+
+    count = inspector.reverse_all_reversed_faces(root, [target.persistent_id.to_s])
+
+    assert_equal 1, count
+    assert_equal 1, target_reverse_calls
+    assert_equal 0, other_reverse_calls
+  end
+
+  def test_modeling_edge_rule_reports_material_and_soften_coplanar_separately
+    material_edge = entity('Edge', material: :edge)
+    coplanar_faces = [
+      entity('Face', normal: FakeNormal.new(1)),
+      entity('Face', normal: FakeNormal.new(-1))
+    ]
+    soft_edge = entity('Edge', softened: true, smoothed: true, faces: coplanar_faces)
+    leaf = group('Leaf', entities: [entity('Face', material: :front), material_edge, soft_edge], solid: true)
+    root = group('Modeling', entities: [leaf])
+
+    result = @inspector.inspect(root, [], ['edge'], 'modeling')
+    rule = result[:rules].fetch(0)
+    checks = rule[:checks].to_h { |check| [check[:id], check] }
+
+    refute result[:passed]
+    assert_equal 'edge', rule[:id]
+    assert_equal 2, rule[:count]
+    assert_equal 1, checks.fetch('edge_material')[:count]
+    assert_equal 1, checks.fetch('soften_coplanar')[:count]
+    assert_includes checks.fetch('soften_coplanar')[:description], 'Blender 작업 시 오류'
+    assert_includes checks.fetch('soften_coplanar')[:description], '제거가 필요한'
+    assert_empty checks.fetch('edge_material')[:items]
+    assert_empty checks.fetch('soften_coplanar')[:items]
+  end
+
+  def test_disable_all_soften_coplanar_edges_preserves_smooth_normals_and_non_coplanar_soft_edges
+    coplanar_faces = [
+      entity('Face', normal: FakeNormal.new(1)),
+      entity('Face', normal: FakeNormal.new(-1))
+    ]
+    angled_faces = [
+      entity('Face', normal: FakeNormal.new(1)),
+      entity('Face', normal: FakeNormal.new(2))
+    ]
+    coplanar_soft = entity(
+      'Edge',
+      softened: true,
+      smoothed: true,
+      faces: coplanar_faces
+    )
+    angled_soft = entity(
+      'Edge',
+      softened: true,
+      smoothed: true,
+      faces: angled_faces
+    )
+    normal_edge = entity('Edge', softened: false, smoothed: false, faces: coplanar_faces)
+    nested_coplanar_soft = entity(
+      'Edge',
+      softened: true,
+      smoothed: false,
+      faces: coplanar_faces
+    )
+    nested = group('Nested', entities: [nested_coplanar_soft], solid: true)
+    root = group('Modeling', entities: [coplanar_soft, angled_soft, normal_edge, nested])
+
+    count = @inspector.disable_all_soften_coplanar_edges(root)
+
+    assert_equal 2, count
+    refute coplanar_soft.soft?
+    assert coplanar_soft.smooth?
+    refute nested_coplanar_soft.soft?
+    refute nested_coplanar_soft.smooth?
+    assert angled_soft.soft?
+    assert angled_soft.smooth?
+    refute normal_edge.soft?
+  end
+
+  def test_rm_edge_rule_uses_the_same_material_and_soften_coplanar_checks
+    coplanar_faces = [
+      entity('Face', normal: FakeNormal.new(1)),
+      entity('Face', normal: FakeNormal.new(-1))
+    ]
+    material_edge = entity('Edge', material: :edge)
+    soft_edge = entity('Edge', softened: true, smoothed: true, faces: coplanar_faces)
+    leaf = group(
+      'Leaf',
+      entities: [
+        entity('Face', material: :front, back_material: :back),
+        material_edge,
+        soft_edge
+      ],
+      solid: true
+    )
+    root = group('RM', entities: [leaf])
+
+    result = @inspector.inspect(root, [], ['edge'], 'rm')
+    rule = result[:rules].first
+    checks = rule[:checks].to_h { |check| [check[:id], check] }
+
+    assert_equal 'edge', rule[:id]
+    assert_equal 2, rule[:count]
+    assert_equal 1, checks.fetch('edge_material')[:count]
+    assert_equal 1, checks.fetch('soften_coplanar')[:count]
+    assert_equal ModelingInspector::EDGE_CHECK_DEFINITIONS.keys.map(&:to_s), checks.keys
   end
 
   def test_incremental_inspection_advances_once_per_solid_for_reversed_faces
@@ -285,15 +516,16 @@ class ModelingInspectorTest < Minitest::Test
     events << session.advance until session.complete?
 
     assert_equal 2, session.solid_count
-    assert_equal 5, session.total_steps
-    assert_equal [1, 2, 3, 4, 5], events.map { |event| event[:current] }
-    assert_equal %w[solid_leaf material reversed_face reversed_face solid_overlap],
+    assert_equal 6, session.total_steps
+    assert_equal [1, 2, 3, 4, 5, 6], events.map { |event| event[:current] }
+    assert_equal %w[solid_leaf material edge reversed_face reversed_face solid_overlap],
                  events.map { |event| event[:rule_id] }
-    assert_equal [1, 1, 1, 2, 1], events.map { |event| event[:rule_current] }
-    assert_equal [1, 1, 2, 2, 1], events.map { |event| event[:rule_total] }
+    assert_equal [1, 1, 1, 1, 2, 1], events.map { |event| event[:rule_current] }
+    assert_equal [1, 1, 1, 2, 2, 1], events.map { |event| event[:rule_total] }
     assert_equal [
       'solid_leaf',
       'material',
+      'edge',
       nil,
       'reversed_face',
       'solid_overlap'
@@ -468,7 +700,11 @@ class ModelingInspectorTest < Minitest::Test
     solid: false,
     material: nil,
     hidden: false,
-    layer: nil
+    layer: nil,
+    softened: false,
+    smoothed: false,
+    faces: nil,
+    normal: nil
   )
     entity(
       'Group',
@@ -477,7 +713,11 @@ class ModelingInspectorTest < Minitest::Test
       manifold: solid,
       material: material,
       hidden: hidden,
-      layer: layer
+      layer: layer,
+      softened: softened,
+      smoothed: smoothed,
+      faces: faces,
+      normal: normal
     )
   end
 
@@ -489,7 +729,11 @@ class ModelingInspectorTest < Minitest::Test
     entities: nil,
     manifold: false,
     hidden: false,
-    layer: nil
+    layer: nil,
+    softened: false,
+    smoothed: false,
+    faces: nil,
+    normal: nil
   )
     @next_id += 1
     FakeEntity.new(
@@ -501,7 +745,11 @@ class ModelingInspectorTest < Minitest::Test
       entities: entities,
       manifold: manifold,
       hidden: hidden,
-      layer: layer
+      layer: layer,
+      softened: softened,
+      smoothed: smoothed,
+      faces: faces,
+      normal: normal
     )
   end
 end

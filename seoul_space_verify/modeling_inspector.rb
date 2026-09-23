@@ -40,7 +40,7 @@ module SeoulSpaceVerify
           rule_id: :solid_leaf,
           rule_current: 1,
           rule_total: 1,
-          label: 'SolidGroup 확인',
+          label: 'Solid Group 확인',
           publish: true,
           action: lambda {
             inspector.send(:inspect_solid_contexts, contexts)
@@ -55,6 +55,14 @@ module SeoulSpaceVerify
           publish: true,
           action: -> { inspector.send(:inspect_material_contexts, contexts) }
         } if enabled_rule_ids.include?(:material)
+        @steps << {
+          rule_id: :edge,
+          rule_current: 1,
+          rule_total: 1,
+          label: 'Edge 검사',
+          publish: true,
+          action: -> { inspector.send(:inspect_edge_contexts, contexts) }
+        } if enabled_rule_ids.include?(:edge)
         @steps.concat(reversed_steps) if enabled_rule_ids.include?(:reversed_face)
         @steps.concat(overlap_steps) if enabled_rule_ids.include?(:solid_overlap)
         @total_steps = @steps.length
@@ -166,12 +174,16 @@ module SeoulSpaceVerify
 
     RULE_DEFINITIONS = {
       solid_leaf: {
-        title: 'SolidGroup 확인',
-        description: '말단 Group의 Solid 여부와 Group 계층 구조를 함께 확인합니다.'
+        title: 'Solid Group 확인',
+        description: '말단 Group의 Solid 여부와 Component Instance, 계층 중 Raw-Geometry 존재 여부를 확인합니다.'
       },
       material: {
         title: '재질 검사',
-        description: 'FrontFace 누락과 Group, Edge, 불투명 FrontFace의 BackFace Material을 확인합니다.'
+        description: '앞면 재질 누락과 Group, 불투명 앞면의 뒷면 재질을 확인합니다.'
+      },
+      edge: {
+        title: 'Edge 검사',
+        description: 'Edge Material과 Soften Coplanar 사용 여부를 확인합니다.'
       },
       reversed_face: {
         title: '뒤집힌 Face 검사',
@@ -183,34 +195,59 @@ module SeoulSpaceVerify
       }
     }.freeze
 
-    MATERIAL_CHECK_DEFINITIONS = {
+    SOLID_GROUP_CHECK_DEFINITIONS = {
+      non_solid_leaf: {
+        title: 'Non-Solid',
+        description: '말단 Group이 Solid Group이 아닌 경우를 확인합니다.'
+      },
+      component: {
+        title: 'Component Instance 존재',
+        description: 'Group 계층에 포함된 Component Instance를 확인합니다.'
+      },
+      raw_geometry: {
+        title: 'Raw-Geometry (Edge, Face)',
+        description: '하위 Group이 있는 계층에 직접 포함된 Edge와 Face를 확인합니다.'
+      }
+    }.freeze
+
+    COMMON_MATERIAL_CHECK_DEFINITIONS = {
       unpainted_front_face: {
-        title: 'FrontFace Material 누락',
-        description: '상위 Group에서도 상속받을 재질이 없는 FrontFace를 확인합니다.'
+        title: '앞면 재질 누락',
+        description: '상위 Group에서도 상속받을 재질이 없는 앞면을 확인합니다.'
       },
       group_material: {
         title: 'Group Material',
         description: 'Group 단위에 적용된 Material을 확인합니다.'
+      }
+    }.freeze
+
+    MATERIAL_MODE_CHECK_DEFINITIONS = {
+      modeling: {
+        back_face_material: {
+          title: '뒷면 재질',
+          description: '불투명한 앞면의 뒷면 재질을 확인합니다.'
+        }
       },
+      rm: {
+        missing_back_face_material: {
+          title: '뒷면 재질 누락',
+          description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.'
+        }
+      }
+    }.freeze
+
+    EDGE_CHECK_DEFINITIONS = {
       edge_material: {
         title: 'Edge Material',
         description: 'Edge 단위에 적용된 Material을 확인합니다.',
         show_details: false
       },
-      back_face_material: {
-        title: 'BackFace Material',
-        description: '불투명한 FrontFace의 BackFace Material을 확인합니다.'
+      soften_coplanar: {
+        title: 'Soften Coplanar',
+        description: 'Blender 작업 시 오류를 유발할 수 있어 제거가 필요한, 서로 coplanar한 두 Face 사이의 Soften Coplanar 상태를 확인합니다.',
+        show_details: false
       }
     }.freeze
-
-    RM_MATERIAL_CHECK_DEFINITIONS = MATERIAL_CHECK_DEFINITIONS.reject do |key, _definition|
-      key == :back_face_material
-    end.merge(
-      missing_back_face_material: {
-        title: 'BackFace Material 누락',
-        description: 'BackFace에 Material이 지정되지 않은 Face를 확인합니다.'
-      }
-    ).freeze
 
     def initialize(
       face_orientation_inspector = FaceOrientationInspector.new,
@@ -251,6 +288,7 @@ module SeoulSpaceVerify
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
       @overlap_geometry_cache = {}
+      @grouped_issue_items = {}
       @overlap_geometry_cache_by_type ||= {}
       @overlap_geometry_cache_by_type[@inspection_type] = @overlap_geometry_cache
       @overlap_parent_transformation = path_transformation(ancestor_path)
@@ -300,7 +338,76 @@ module SeoulSpaceVerify
       (cache || {})[overlap_cache_key(entity_ids)]
     end
 
+    def reverse_all_reversed_faces(root, entity_ids = nil)
+      ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
+      return reverse_reversed_faces_in_group(root) if entity_ids.nil?
+
+      reverse_faces_by_ids_in_group(root, ids.each_with_object({}) { |id, memo| memo[id] = true })
+    end
+
+    def disable_all_soften_coplanar_edges(root)
+      disable_soften_coplanar_edges_in_group(root)
+    end
+
     private
+
+    def reverse_faces_by_ids_in_group(group, id_set)
+      entities = group.entities.to_a
+      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
+
+      if child_groups.empty?
+        return 0 unless solid?(group)
+
+        reversed_count = 0
+        entities.each do |entity|
+          next unless entity_type(entity) == 'Face'
+          next unless id_set[entity_identifier(entity).to_s]
+          raise '뒤집힌 Face를 수정할 수 없습니다.' unless entity.respond_to?(:reverse!)
+
+          entity.reverse!
+          reversed_count += 1
+        end
+        return reversed_count
+      end
+
+      child_groups.sum { |child| reverse_faces_by_ids_in_group(child, id_set) }
+    end
+
+    def reverse_reversed_faces_in_group(group)
+      entities = group.entities.to_a
+      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
+
+      if child_groups.empty?
+        return 0 unless solid?(group)
+
+        faces = @face_orientation_inspector.reversed_faces(group)
+        faces.each do |face|
+          raise '뒤집힌 Face를 수정할 수 없습니다.' unless face.respond_to?(:reverse!)
+
+          face.reverse!
+        end
+        return faces.length
+      end
+
+      child_groups.sum { |child| reverse_reversed_faces_in_group(child) }
+    end
+
+    def disable_soften_coplanar_edges_in_group(group)
+      count = 0
+      group.entities.to_a.each do |entity|
+        case entity_type(entity)
+        when 'Edge'
+          next unless soften_coplanar_edge?(entity)
+          raise 'Edge의 Soften Coplanar 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
+
+          entity.soft = false
+          count += 1
+        when 'Group'
+          count += disable_soften_coplanar_edges_in_group(entity)
+        end
+      end
+      count
+    end
 
     def build_rules
       rules = RULE_DEFINITIONS.each_with_object({}) do |(key, definition), memo|
@@ -311,13 +418,25 @@ module SeoulSpaceVerify
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
+          entity_ids: [],
           items: []
         }
       end
 
-      if rm_inspection?
-        rules[:material][:description] =
-          'FrontFace와 BackFace 누락 및 Group, Edge Material을 확인합니다.'
+      rules[:material][:description] =
+        '앞면 재질 누락과 Group Material, 뒷면 재질 상태를 확인합니다.'
+
+      rules[:solid_leaf][:checks] = SOLID_GROUP_CHECK_DEFINITIONS.map do |key, definition|
+        {
+          id: key.to_s,
+          title: definition[:title],
+          description: definition[:description],
+          count: 0,
+          truncated: false,
+          show_details: definition.fetch(:show_details, true),
+          entity_ids: [],
+          items: []
+        }
       end
 
       rules[:material][:checks] = material_check_definitions.map do |key, definition|
@@ -328,6 +447,20 @@ module SeoulSpaceVerify
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
+          entity_ids: [],
+          items: []
+        }
+      end
+
+      rules[:edge][:checks] = EDGE_CHECK_DEFINITIONS.map do |key, definition|
+        {
+          id: key.to_s,
+          title: definition[:title],
+          description: definition[:description],
+          count: 0,
+          truncated: false,
+          show_details: definition.fetch(:show_details, true),
+          entity_ids: [],
           items: []
         }
       end
@@ -336,10 +469,11 @@ module SeoulSpaceVerify
     end
 
     def normalize_rule_ids(rule_ids)
-      return RULE_DEFINITIONS.keys if rule_ids.nil?
+      available_rule_ids = RULE_DEFINITIONS.keys
+      return available_rule_ids if rule_ids.nil?
 
       requested = Array(rule_ids).map(&:to_s)
-      selected = RULE_DEFINITIONS.keys.select { |key| requested.include?(key.to_s) }
+      selected = available_rule_ids.select { |key| requested.include?(key.to_s) }
       raise ArgumentError, '점검할 항목을 하나 이상 선택하세요.' if selected.empty?
 
       selected
@@ -504,6 +638,7 @@ module SeoulSpaceVerify
         context[:entities].each do |entity|
           inspect_material(
             entity,
+            context[:group],
             context[:path],
             context[:instance_path],
             context[:effective_material]
@@ -512,10 +647,40 @@ module SeoulSpaceVerify
       end
     end
 
+    def inspect_edge_contexts(contexts)
+      contexts.each do |context|
+        context[:entities].each do |entity|
+          next unless entity_type(entity) == 'Edge'
+
+          add_issue(
+            :edge,
+            'edge_material',
+            entity,
+            context[:path],
+            'Edge 단위에 Material이 적용되어 있습니다.'
+          ) if material?(entity)
+
+          add_issue(
+            :edge,
+            'soften_coplanar',
+            entity,
+            context[:path],
+            'Coplanar Face 사이 Edge의 soft 상태가 활성화되어 있습니다.'
+          ) if soften_coplanar_edge?(entity)
+        end
+      end
+    end
+
     def inspect_structure_contexts(contexts)
       contexts.each do |context|
         context[:entities].each do |entity|
-          inspect_structure(entity, context[:path], context[:leaf], context[:instance_path])
+          inspect_structure(
+            entity,
+            context[:group],
+            context[:path],
+            context[:leaf],
+            context[:instance_path]
+          )
         end
       end
     end
@@ -575,80 +740,133 @@ module SeoulSpaceVerify
       )
     end
 
-    def inspect_material(entity, owner_path, instance_path, inherited_material)
+    def inspect_material(entity, owner_group, owner_path, instance_path, inherited_material)
       case entity_type(entity)
       when 'Face'
         unless material?(entity) || inherited_material
-          add_issue(
+          add_grouped_entity_issue(
             :material,
             'unpainted_front_face',
-            entity,
+            owner_group,
             owner_path,
-            'FrontFace와 상위 Group에 상속 가능한 Material이 없습니다.',
-            focus_path: instance_path
+            instance_path,
+            entity,
+            '앞면 재질이 누락된 Face'
           )
         end
 
-        if rm_inspection? && !back_material?(entity)
-          add_issue(
-            :material,
-            'missing_back_face_material',
-            entity,
-            owner_path,
-            'BackFace에 Material이 지정되어 있지 않습니다.',
-            focus_path: instance_path
-          )
-        elsif !rm_inspection? && unnecessary_back_material?(entity, inherited_material)
-          add_issue(
-            :material,
-            'back_face_material',
-            entity,
-            owner_path,
-            '불투명한 FrontFace의 BackFace에 불필요한 Material이 적용되어 있습니다.',
-            focus_path: instance_path
-          )
-        end
-      when 'Edge'
-        return unless material?(entity)
-
-        add_issue(
-          :material,
-          'edge_material',
+        inspect_back_face_material(
           entity,
+          owner_group,
           owner_path,
-          'Edge 단위에 Material이 적용되어 있습니다.'
+          instance_path,
+          inherited_material
         )
       end
     end
 
-    def inspect_structure(entity, owner_path, leaf, instance_path)
-      type = entity_type(entity)
-      return if type == 'Group'
-      return if leaf && %w[Face Edge].include?(type)
+    def inspect_back_face_material(
+      entity,
+      owner_group,
+      owner_path,
+      instance_path,
+      inherited_material
+    )
+      if rm_inspection?
+        return if back_material?(entity)
 
-      code, message = structure_issue(type, leaf)
+        add_grouped_entity_issue(
+          :material,
+          'missing_back_face_material',
+          owner_group,
+          owner_path,
+          instance_path,
+          entity,
+          '뒷면 재질이 누락된 Face'
+        )
+        return
+      end
+
+      return unless unnecessary_back_material?(entity, inherited_material)
+
       add_issue(
-        :solid_leaf,
-        code,
+        :material,
+        'back_face_material',
         entity,
         owner_path,
-        message,
+        '불투명한 앞면의 뒷면에 불필요한 재질이 적용되어 있습니다.',
         focus_path: instance_path
       )
     end
 
-    def structure_issue(type, leaf)
-      case type
-      when 'ComponentInstance'
-        ['component', 'Component Instance가 포함되어 있습니다. Group으로 변환해야 합니다.']
-      when 'Text', 'DimensionLinear', 'DimensionRadial'
-        ['annotation', "#{display_type(type)}가 포함되어 있습니다."]
-      when 'Face', 'Edge'
-        ['raw_geometry', '하위 Group이 있는 계층에 raw geometry가 포함되어 있습니다.']
-      else
-        code = leaf ? 'invalid_leaf_entity' : 'invalid_hierarchy_entity'
-        [code, "허용되지 않은 #{display_type(type)} 객체가 포함되어 있습니다."]
+    def inspect_structure(entity, owner_group, owner_path, leaf, instance_path)
+      type = entity_type(entity)
+      return if type == 'Group'
+      return if leaf && %w[Face Edge].include?(type)
+
+      if type == 'ComponentInstance'
+        add_issue(
+          :solid_leaf,
+          'component',
+          entity,
+          owner_path,
+          'Component Instance가 포함되어 있습니다. Group으로 변환해야 합니다.',
+          focus_path: instance_path
+        )
+      elsif %w[Face Edge].include?(type)
+        add_grouped_entity_issue(
+          :solid_leaf,
+          'raw_geometry',
+          owner_group,
+          owner_path,
+          instance_path,
+          entity,
+          'Raw-Geometry (Edge, Face)'
+        )
       end
+    end
+
+    def add_grouped_entity_issue(
+      rule_id,
+      code,
+      owner_group,
+      owner_path,
+      instance_path,
+      entity,
+      item_label
+    )
+      rule = @rules.fetch(rule_id)
+      detail_rule = detail_rule_for(rule, code)
+      focus_pid_path = persistent_id_path(instance_path)
+      key = [rule_id.to_s, code.to_s, focus_pid_path]
+      item = @grouped_issue_items[key]
+
+      unless item
+        rule[:count] += 1
+        detail_rule[:count] += 1 unless detail_rule.equal?(rule)
+        return if detail_rule[:show_details] == false
+
+        if detail_rule[:items].length >= MAX_DETAILS_PER_RULE
+          detail_rule[:truncated] = true
+          return
+        end
+
+        item = {
+          code: code,
+          type: 'Group',
+          entity_id: entity_identifier(owner_group),
+          entity_ids: [],
+          path: owner_path.join(' / '),
+          message: '',
+          focus_pid_path: focus_pid_path
+        }
+        detail_rule[:items] << item
+        @grouped_issue_items[key] = item
+      end
+
+      entity_id = entity_identifier(entity)
+      item[:entity_ids] << entity_id unless item[:entity_ids].include?(entity_id)
+      item[:message] = "#{item_label} #{item[:entity_ids].length}개가 있습니다."
     end
 
     def add_issue(rule_id, code, entity, owner_path, message, focus_path: nil)
@@ -657,6 +875,9 @@ module SeoulSpaceVerify
 
       detail_rule = detail_rule_for(rule, code)
       detail_rule[:count] += 1 unless detail_rule.equal?(rule)
+      entity_id = entity_identifier(entity)
+      detail_rule[:entity_ids] ||= []
+      detail_rule[:entity_ids] << entity_id unless detail_rule[:entity_ids].include?(entity_id)
       return if detail_rule[:show_details] == false
 
       if detail_rule[:items].length >= MAX_DETAILS_PER_RULE
@@ -667,7 +888,7 @@ module SeoulSpaceVerify
       detail_rule[:items] << {
         code: code,
         type: display_type(entity_type(entity)),
-        entity_id: entity_identifier(entity),
+        entity_id: entity_id,
         path: issue_path(entity, owner_path),
         message: message,
         focus_pid_path: persistent_id_path(focus_path)
@@ -739,13 +960,36 @@ module SeoulSpaceVerify
       entity.respond_to?(:back_material) && !entity.back_material.nil?
     end
 
+    def soft_edge?(entity)
+      entity.respond_to?(:soft?) && entity.soft?
+    end
+
+    def soften_coplanar_edge?(entity)
+      return false unless soft_edge?(entity)
+      return false unless entity.respond_to?(:faces)
+
+      faces = entity.faces.to_a
+      return false unless faces.length == 2
+      return false unless faces.all? { |face| face.respond_to?(:normal) }
+
+      first_normal = faces[0].normal
+      second_normal = faces[1].normal
+      return false unless first_normal && second_normal
+      return false unless first_normal.respond_to?(:parallel?)
+
+      first_normal.parallel?(second_normal)
+    rescue StandardError
+      false
+    end
+
     def unnecessary_back_material?(face, inherited_material)
       effective_material = face.material || inherited_material
       back_material?(face) && !@material_transparency.transparent?(effective_material)
     end
 
     def material_check_definitions
-      rm_inspection? ? RM_MATERIAL_CHECK_DEFINITIONS : MATERIAL_CHECK_DEFINITIONS
+      mode = rm_inspection? ? :rm : :modeling
+      COMMON_MATERIAL_CHECK_DEFINITIONS.merge(MATERIAL_MODE_CHECK_DEFINITIONS.fetch(mode))
     end
 
     def rm_inspection?

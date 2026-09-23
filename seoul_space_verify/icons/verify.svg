@@ -1,4 +1,94 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
-  <path fill="#262a27" stroke="#9bcf72" stroke-width="1.5" stroke-linejoin="round" d="M16 3.5 27 9.7v12.6L16 28.5 5 22.3V9.7L16 3.5Z"/>
-  <path fill="none" stroke="#9bcf72" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="m5 9.7 11 6.2 11-6.2M16 15.9v12.6m-5.3-7.8 3.1 3.1 7-7"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+
+  <!-- LEFT BUILDING : 2 floors -->
+  <path d="M5.5 13L9.1 12L12.3 13.4L8.5 14.7Z"
+        fill="#E3F2FD" stroke="#1F2937" stroke-width="0.9" stroke-linejoin="round"/>
+  <path d="M5.5 13L8.5 14.7V22.3L5.5 20.6Z"
+        fill="rgb(144,202,249)" stroke="#1F2937" stroke-width="0.9" stroke-linejoin="round"/>
+  <path d="M8.5 14.7L12.3 13.4V21L8.5 22.3Z"
+        fill="rgb(187,222,251)" stroke="#1F2937" stroke-width="0.9" stroke-linejoin="round"/>
+
+  <path d="M5.5 16.8L8.5 18.5"
+        stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M8.5 18.5L12.3 17.2"
+        stroke="#1F2937" stroke-width="0.45"/>
+
+  <path d="M6.35 14.53L7.3 15.07L7.3 16.12L6.35 15.58Z" fill="#FFFFFF"/>
+  <path d="M6.35 18.33L7.3 18.87L7.3 19.92L6.35 19.38Z" fill="#FFFFFF"/>
+
+  <path d="M9.83 15.30L10.98 14.91L10.98 15.96L9.83 16.35Z" fill="#FFFFFF"/>
+  <path d="M9.83 19.10L10.98 18.71L10.98 19.76L9.83 20.15Z" fill="#FFFFFF"/>
+
+
+  <!-- CENTER BUILDING : 4 floors -->
+  <path d="M9.8 8.3L16.2 6.5L21.1 9L14.4 10.9Z"
+        fill="#E3F2FD" stroke="#1F2937" stroke-width="1.05" stroke-linejoin="round"/>
+  <path d="M9.8 8.3L14.4 10.9V25.3L9.8 22.7Z"
+        fill="rgb(144,202,249)" stroke="#1F2937" stroke-width="1.05" stroke-linejoin="round"/>
+  <path d="M14.4 10.9L21.1 9V23.4L14.4 25.3Z"
+        fill="rgb(187,222,251)" stroke="#1F2937" stroke-width="1.05" stroke-linejoin="round"/>
+
+  <path d="M9.8 11.9L14.4 14.5" stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M14.4 14.5L21.1 12.6" stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M9.8 15.5L14.4 18.1" stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M14.4 18.1L21.1 16.2" stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M9.8 19.1L14.4 21.7" stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M14.4 21.7L21.1 19.8" stroke="#1F2937" stroke-width="0.45"/>
+
+  <!-- center front windows -->
+  <path d="M10.44 9.71L11.39 10.25L11.39 11.35L10.44 10.81Z" fill="#FFFFFF"/>
+  <path d="M12.47 10.86L13.42 11.40L13.42 12.50L12.47 11.96Z" fill="#FFFFFF"/>
+
+  <path d="M10.44 13.31L11.39 13.85L11.39 14.95L10.44 14.41Z" fill="#FFFFFF"/>
+  <path d="M12.47 14.46L13.42 15.00L13.42 16.10L12.47 15.56Z" fill="#FFFFFF"/>
+
+  <path d="M10.44 16.91L11.39 17.45L11.39 18.55L10.44 18.01Z" fill="#FFFFFF"/>
+  <path d="M12.47 18.06L13.42 18.60L13.42 19.70L12.47 19.16Z" fill="#FFFFFF"/>
+
+  <path d="M10.44 20.51L11.39 21.05L11.39 22.15L10.44 21.61Z" fill="#FFFFFF"/>
+  <path d="M12.47 21.66L13.42 22.20L13.42 23.30L12.47 22.76Z" fill="#FFFFFF"/>
+
+  <!-- center side windows -->
+  <path d="M15.61 11.61L16.86 11.25L16.86 12.30L15.61 12.66Z" fill="#FFFFFF"/>
+  <path d="M18.42 10.81L19.67 10.46L19.67 11.51L18.42 11.86Z" fill="#FFFFFF"/>
+
+  <path d="M15.61 15.21L16.86 14.85L16.86 15.90L15.61 16.26Z" fill="#FFFFFF"/>
+  <path d="M18.42 14.41L19.67 14.06L19.67 15.11L18.42 15.46Z" fill="#FFFFFF"/>
+
+  <path d="M15.61 18.81L16.86 18.45L16.86 19.50L15.61 19.86Z" fill="#FFFFFF"/>
+  <path d="M18.42 18.01L19.67 17.66L19.67 18.71L18.42 19.06Z" fill="#FFFFFF"/>
+
+  <path d="M15.61 22.41L16.86 22.05L16.86 23.10L15.61 23.46Z" fill="#FFFFFF"/>
+  <path d="M18.42 21.61L19.67 21.26L19.67 22.31L18.42 22.66Z" fill="#FFFFFF"/>
+
+
+  <!-- RIGHT BUILDING : 3 floors -->
+  <path d="M20.3 12L24.9 10.7L28.2 12.6L23.7 13.9Z"
+        fill="#E3F2FD" stroke="#1F2937" stroke-width="0.9" stroke-linejoin="round"/>
+  <path d="M20.3 12L23.7 13.9V23.2L20.3 21.3Z"
+        fill="rgb(144,202,249)" stroke="#1F2937" stroke-width="0.9" stroke-linejoin="round"/>
+  <path d="M23.7 13.9L28.2 12.6V21.9L23.7 23.2Z"
+        fill="rgb(187,222,251)" stroke="#1F2937" stroke-width="0.9" stroke-linejoin="round"/>
+
+  <path d="M20.3 15.1L23.7 17.0" stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M23.7 17.0L28.2 15.7" stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M20.3 18.2L23.7 20.1" stroke="#1F2937" stroke-width="0.45"/>
+  <path d="M23.7 20.1L28.2 18.8" stroke="#1F2937" stroke-width="0.45"/>
+
+  <path d="M21.49 13.72L22.49 14.28L22.49 15.33L21.49 14.77Z" fill="#FFFFFF"/>
+  <path d="M21.49 16.82L22.49 17.38L22.49 18.43L21.49 17.87Z" fill="#FFFFFF"/>
+  <path d="M21.49 19.92L22.49 20.48L22.49 21.53L21.49 20.97Z" fill="#FFFFFF"/>
+
+  <path d="M25.35 14.47L26.55 14.13L26.55 15.18L25.35 15.52Z" fill="#FFFFFF"/>
+  <path d="M25.35 17.57L26.55 17.23L26.55 18.28L25.35 18.62Z" fill="#FFFFFF"/>
+  <path d="M25.35 20.67L26.55 20.33L26.55 21.38L25.35 21.72Z" fill="#FFFFFF"/>
+
+  <!-- VERIFY -->
+  <circle cx="24.4" cy="24.4" r="5.15"
+          fill="#40C057" stroke="#1F2937" stroke-width="1.05"/>
+  <path d="M21.95 24.4L23.65 26.1L26.9 22.85"
+        stroke="#FFFFFF"
+        stroke-width="1.75"
+        stroke-linecap="round"
+        stroke-linejoin="round"/>
 </svg>

@@ -1,6 +1,34 @@
 require 'minitest/autorun'
 
 class UIMainMarkupTest < Minitest::Test
+  def test_verify_uses_single_toolbar_icon_everywhere
+    icon_dir = File.expand_path('../seoul_space_verify/icons', __dir__)
+    icon_files = Dir.children(icon_dir).sort
+    core = File.read(File.expand_path('../seoul_space_verify/core.rb', __dir__), encoding: 'UTF-8')
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+
+    assert_equal ['verify.svg'], icon_files
+    assert_includes core, "icon_path = File.join(ROOT_PATH, 'icons', 'verify.svg')"
+    assert_includes core, '@command.small_icon = icon_path'
+    assert_includes core, '@command.large_icon = icon_path'
+    assert_includes html, '<img class="brand-icon" src="../../icons/verify.svg" alt="" aria-hidden="true">'
+    assert_includes html, '<span>Modeling, RM, Bounding Box의 유효성을 점검합니다.</span>'
+    assert_includes html, '<img src="../../icons/verify.svg" alt="">'
+    refute_match(/<svg\b/i, html)
+  end
+
+  def test_reversed_face_and_solid_overlap_guidance_are_visible_for_modeling_and_rm
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_equal 2, html.scan('형상이 복잡할수록 처리 시간이 길어질 수 있습니다.').length
+    assert_equal 2, html.scan('Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.').length
+    assert_equal 2, html.scan('class="option-duration"').length
+    assert_equal 2, html.scan('class="option-duration severe"').length
+    assert_includes style, '.inspection-option .option-duration'
+    assert_includes style, '.inspection-option .option-duration.severe'
+  end
+
   def test_target_name_ids_match_role_keys
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
 
@@ -50,24 +78,55 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "querySelectorAll('.material-check-toggle:not(:disabled)')"
   end
 
-  def test_origin_move_hover_only_reports_missing_rm_or_modeling
+  def test_group_focus_modes_are_wired_for_solid_raw_and_missing_material_rows
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "function isSolidGroupIssue(issue)"
+    assert_includes script, "function isGroupedEntityFocusIssue(issue)"
+    assert_includes script, "'non_solid_leaf'"
+    assert_includes script, "'component'"
+    assert_includes script, "'raw_geometry'"
+    assert_includes script, "'unpainted_front_face'"
+    assert_includes script, "'missing_back_face_material'"
+    assert_includes script, "'back_face_material'"
+    assert_includes script, "'reversed_face'"
+    assert_includes script, '뒤집힌 Face만 표시'
+    assert_includes script, '뒷면 재질 오류 Face만 표시'
+    assert_includes script, 'data-focus-mode="solid_group"'
+    assert_includes script, 'data-focus-mode="group_entities"'
+    assert_includes script, 'data-focus-entity-ids="'
+    assert_includes script, "focusCard.getAttribute('data-focus-mode') || ''"
+    assert_includes script, "focusCard.getAttribute('data-focus-entity-ids')"
+    assert_includes script, '겹침 영역을 X-Ray로 표시'
+    assert_includes dialog, "dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|"
+  end
+
+  def test_origin_move_is_disabled_when_bounding_box_model_bounds_are_invalid
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
 
+    assert_includes script, 'function boundingBoxModelBoundsValid()'
+    assert_includes script, 'result.model_bounds_match !== false'
+    assert_includes script, 'inspectionRunning || !allTargetsReady || !boundsValid'
+    assert_includes script, 'Bounding Box가 올바르지 않기 때문에 이동할 수 없습니다.'
     assert_includes script, "missingMessages.push('RM 그룹이 선택되지 않았습니다.');"
     assert_includes script, "missingMessages.push('모델링 그룹이 선택되지 않았습니다.');"
     refute_includes script, "var moveTitle = allTargetsReady ? 'Modeling, RM, BB를 함께 이동'"
   end
 
-  def test_each_inspection_row_has_blue_progress_and_green_completion
+  def test_each_inspection_row_progress_uses_blue_running_green_pass_and_warning_failure
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     assert_includes script, 'prepareRuleProgress(payload.inspection_type || activeInspectionType, selected);'
     assert_includes script, 'updateRuleProgress(activeInspectionType, payload);'
+    assert_includes script, "var ruleCount = payload.rule ? Number(payload.rule.count) : NaN;"
+    assert_includes script, "row.classList.toggle('progress-pass', passed);"
+    assert_includes script, "row.classList.toggle('progress-warning', warning);"
     assert_includes script, "row.style.setProperty('--rule-progress'"
-    assert_includes script, "row.classList.toggle('complete', complete);"
     assert_match(/\.inspection-option\.rule-progress::after[\s\S]*?background:\s*var\(--progress-blue\);/, style)
-    assert_match(/\.inspection-option\.rule-progress\.complete::after[\s\S]*?background:\s*var\(--accent\);/, style)
+    assert_match(/\.inspection-option\.rule-progress\.complete\.progress-pass::after[\s\S]*?background:\s*var\(--success\);/, style)
+    assert_match(/\.inspection-option\.rule-progress\.complete\.progress-warning::after[\s\S]*?background:\s*var\(--warning\);/, style)
     refute_includes script, 'setCardProgress'
     refute_includes style, '.card-progress'
   end
@@ -82,13 +141,98 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes style, '@keyframes inspection-status-pulse'
   end
 
-  def test_all_inspected_cards_keep_highlight
+  def test_all_inspected_cards_and_result_buttons_keep_outcome_highlight
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
-    assert_includes script, "var hasResult = roleReady(type) && !!inspectionResults[type];"
-    assert_includes script, "card.classList.toggle('has-result', hasResult);"
-    assert_match(/\.inspection-type-card\.has-result\s*\{[\s\S]*?border-color:/, style)
+    assert_includes script, "var passed = hasResult && result.passed === true;"
+    assert_includes script, "card.classList.toggle('result-pass', passed);"
+    assert_includes script, "card.classList.toggle('result-warning', needsAttention);"
+    assert_includes script, "button.classList.toggle('has-result', hasResult);"
+    assert_includes script, "button.classList.toggle('result-pass', passed);"
+    assert_includes script, "button.classList.toggle('result-warning', needsAttention);"
+    assert_match(/\.inspection-type-card\.result-pass\s*\{[\s\S]*?border-color:/, style)
+    assert_match(/\.inspection-type-card\.result-warning\s*\{[\s\S]*?border-color:/, style)
+    assert_match(/\.inspection-view-button\.has-result\.result-pass\s*\{[\s\S]*?color:\s*var\(--success\);/, style)
+    assert_match(/\.inspection-view-button\.has-result\.result-warning\s*\{[\s\S]*?color:\s*var\(--warning\);/, style)
+    refute_includes style, '.inspection-view-button.active'
+    refute_includes style, ':has(.inspection-view-button.active)'
+  end
+
+  def test_modeling_edge_rule_and_soften_coplanar_bulk_fix_are_wired
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes html, 'id="check-edge"'
+    assert_includes html, 'id="check-rm-edge"'
+    assert_equal 2, html.scan('value="edge" checked').length
+    assert_equal 2, html.scan('<strong>Edge 검사</strong>').length
+    assert_equal 2, html.scan('<small>Material · Soften Coplanar</small>').length
+    assert_includes html, 'data-option-count="modeling">3 / 5개 선택'
+    assert_includes html, 'data-option-count="rm">3 / 5개 선택'
+    assert_includes script, "description: '선택한 RM 그룹의 Solid Group, 재질, Edge, 뒤집힌 Face, Solid 겹침을 점검합니다.'"
+
+    assert_includes script, "check.id === 'soften_coplanar'"
+    assert_includes script, 'id="disable-soften-coplanar-button"'
+    assert_includes script, '>일괄 해제</button>'
+    assert_includes script, 'global.sketchup.disableSoftenCoplanar(activeInspectionType);'
+    assert_includes dialog, "dlg.add_action_callback('disableSoftenCoplanar')"
+    assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
+    assert_includes dialog, "dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|"
+  end
+
+  def test_all_result_actions_show_in_card_progress
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "button.closest('.material-check, .rule-card')"
+    assert_includes script, "progress.className = 'action-progress';"
+    assert_includes script, "progress.setAttribute('role', 'progressbar');"
+    assert_includes script, 'startActionProgress(button);'
+    assert_includes script, 'stopActionProgress();'
+    assert_includes script, "bindAction('remove-edge-materials-button'"
+    assert_includes script, "bindAction('disable-soften-coplanar-button'"
+    assert_includes script, "bindAction('remove-bounding-box-materials-button'"
+    assert_includes script, "bindAction('assign-bounding-box-tag-button'"
+    assert_includes script, "bindAction('move-bounding-box-to-origin-button'"
+    assert_includes script, "bindAction('reverse-all-reversed-faces-button'"
+    assert_includes script, 'function reversedFaceEntityIds()'
+    assert_includes script, 'reversedFaceEntityIds()'
+    assert_includes script, "bindAction('remove-all-back-materials-button'"
+    assert_includes script, 'function backFaceMaterialEntityIds()'
+    assert_includes script, 'backFaceMaterialEntityIds()'
+    assert_includes script, 'check.entity_ids.map(String)'
+    assert_includes script, "bindAction('inherit-all-group-materials-button'"
+    assert_includes script, "querySelectorAll('.remove-back-material-button')"
+    assert_includes script, "querySelectorAll('.inherit-group-material-button')"
+    assert_match(/\.action-progress\s*\{[\s\S]*?height:\s*3px;/, style)
+    assert_match(/\.action-progress\s*>\s*span[\s\S]*?animation:\s*action-progress-slide/, style)
+    assert_includes style, '@keyframes action-progress-slide'
+  end
+
+  def test_targeted_fix_results_merge_into_existing_inspection
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'function mergePartialInspection(partial)'
+    assert_includes script, 'payload.partial_inspection'
+    assert_includes script, 'mergePartialInspection(payload.inspection)'
+    assert_includes script, 'replacements[rule.id] || rule'
+  end
+
+  def test_reversed_face_rule_has_bulk_reverse_action
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "rule.id !== 'reversed_face'"
+    assert_includes script, 'id="reverse-all-reversed-faces-button"'
+    assert_includes script, '>면 일괄 뒤집기</button>'
+    assert_includes script, 'global.sketchup.reverseAllReversedFaces('
+    assert_includes script, 'reversedFaceEntityIds()'
+    assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces')"
+    assert_includes script, "card.querySelector(':scope > .issue-list, :scope > .material-check-list')"
+    assert_match(/\.rule-header-row\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) auto;/, style)
   end
 
   def test_result_buttons_follow_each_cards_options_and_results_have_modal

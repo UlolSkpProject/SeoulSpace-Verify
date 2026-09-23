@@ -5,10 +5,10 @@ require 'sketchup.rb'
 require 'extensions.rb'
 
 module SeoulSpaceVerify
-  EXTENSION_NAME = 'Seoul Space Verify'.freeze
+  EXTENSION_NAME = 'SeoulSpace Verify'.freeze
   EXTENSION_VERSION = '0.6.0'.freeze
   EXTENSION_CREATOR = 'ULOL'.freeze
-  EXTENSION_DESCRIPTION = 'Seoul Space model verification extension.'.freeze
+  EXTENSION_DESCRIPTION = 'SeoulSpace model inspection extension.'.freeze
   EXTENSION_COPYRIGHT = 'Copyright 2026 ULOL. All rights reserved.'.freeze
 
   EXTENSION = SketchupExtension.new(

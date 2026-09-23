@@ -9,24 +9,24 @@ module SeoulSpaceVerify
 
     RULE_DEFINITIONS = {
       bounding_box_solid_aabb: {
-        title: 'SolidGroup · AABB',
-        description: 'BoundingBox가 하나의 SolidGroup이며 월드 축에 정렬된 직육면체인지 확인합니다.'
+        title: 'Solid Group · AABB',
+        description: 'Bounding Box가 하나의 Solid Group이며 월드 축에 정렬된 직육면체인지 확인합니다.'
       },
       bounding_box_center: {
         title: '중심 좌표',
-        description: 'BoundingBox 중심의 X, Y 좌표가 0, 0인지 확인합니다.'
+        description: 'Bounding Box 중심의 X, Y 좌표가 0, 0인지 확인합니다.'
       },
       bounding_box_material: {
         title: '내부 재질',
-        description: 'BoundingBox 내부 Face 앞·뒷면과 Edge에 지정된 재질이 없는지 확인합니다.'
+        description: 'Bounding Box 내부 Face 앞·뒷면과 Edge에 지정된 재질이 없는지 확인합니다.'
       },
       bounding_box_model_bounds: {
         title: 'Modeling Bounds 일치',
-        description: 'BoundingBox와 실제 Modeling Group의 월드 AABB가 일치하는지 확인합니다.'
+        description: 'Bounding Box와 실제 Modeling Group의 월드 AABB가 일치하는지 확인합니다.'
       },
       bounding_box_tag: {
-        title: 'BoundingBox 태그',
-        description: 'BoundingBox Group에 boundingbox 태그가 지정되어 있는지 확인합니다.'
+        title: 'Bounding Box Tag',
+        description: 'Bounding Box Group에 boundingbox Tag가 지정되어 있는지 확인합니다.'
       }
     }.freeze
 
@@ -164,6 +164,16 @@ module SeoulSpaceVerify
       2.times.map { |axis| (bounds[:min][axis] + bounds[:max][axis]) / 2.0 }
     end
 
+    def model_bounds_match?(bounding_box, modeling_group, ancestor_path = {})
+      bounding_box_path = ancestor_path.is_a?(Hash) ? Array(ancestor_path[:bounding_box]) : Array(ancestor_path)
+      modeling_path = ancestor_path.is_a?(Hash) ? Array(ancestor_path[:modeling]) : Array(ancestor_path)
+      bounding_box_bounds = transformed_bounds(bounding_box, bounding_box_path)
+      modeling_bounds = transformed_bounds(modeling_group, modeling_path)
+      return false unless bounding_box_bounds && modeling_bounds
+
+      bounds_equal?(bounding_box_bounds, modeling_bounds)
+    end
+
     private
 
     def run_rule(rule_id)
@@ -186,7 +196,7 @@ module SeoulSpaceVerify
         add_issue(
           :bounding_box_solid_aabb,
           'bounding_box_not_solid',
-          'BoundingBox Group이 SolidGroup이 아닙니다.'
+          'Bounding Box Group이 Solid Group이 아닙니다.'
         )
         return
       end
@@ -195,7 +205,7 @@ module SeoulSpaceVerify
       add_issue(
         :bounding_box_solid_aabb,
         'bounding_box_not_aabb',
-        'BoundingBox 형상이 월드 X, Y, Z축에 정렬된 직육면체가 아닙니다.'
+        'Bounding Box 형상이 월드 X, Y, Z축에 정렬된 직육면체가 아닙니다.'
       )
     end
 
@@ -212,7 +222,7 @@ module SeoulSpaceVerify
         :bounding_box_center,
         'bounding_box_center_offset',
         format(
-          'BoundingBox 중심이 (%.3f, %.3f) mm입니다. X, Y 중심은 (0, 0)이어야 합니다.',
+          'Bounding Box 중심이 (%.3f, %.3f) mm입니다. X, Y 중심은 (0, 0)이어야 합니다.',
           center[0] * 25.4,
           center[1] * 25.4
         )
@@ -248,7 +258,7 @@ module SeoulSpaceVerify
       add_issue(
         :bounding_box_model_bounds,
         'bounding_box_model_mismatch',
-        'BoundingBox의 월드 범위가 실제 Modeling Group의 BoundingBox와 일치하지 않습니다.'
+        'Bounding Box의 월드 범위가 실제 Modeling Group의 Bounding Box와 일치하지 않습니다.'
       )
     end
 
@@ -259,7 +269,7 @@ module SeoulSpaceVerify
       add_issue(
         :bounding_box_tag,
         'bounding_box_tag_missing',
-        'BoundingBox Group에 boundingbox 태그가 지정되지 않았습니다.'
+        'Bounding Box Group에 boundingbox Tag가 지정되지 않았습니다.'
       )
     end
 
@@ -386,7 +396,7 @@ module SeoulSpaceVerify
     end
 
     def add_bounds_failure(rule_id)
-      add_issue(rule_id, 'bounding_box_bounds_unavailable', 'Group BoundingBox를 계산할 수 없습니다.')
+      add_issue(rule_id, 'bounding_box_bounds_unavailable', 'Group Bounding Box를 계산할 수 없습니다.')
     end
 
     def add_issue(rule_id, code, message)
@@ -453,6 +463,8 @@ module SeoulSpaceVerify
         ok: true,
         root: entity_summary(root),
         modeling_root: entity_summary(@modeling_group),
+        model_bounds_match: !!(@bounding_box_bounds && @modeling_bounds &&
+          bounds_equal?(@bounding_box_bounds, @modeling_bounds)),
         passed: active_rules.all? { |rule| rule[:count].zero? },
         issue_count: current_issue_count,
         rules: active_rules
