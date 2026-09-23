@@ -86,9 +86,13 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes dialog, "dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|"
   end
 
-  def test_origin_move_hover_only_reports_missing_rm_or_modeling
+  def test_origin_move_is_disabled_when_bounding_box_model_bounds_are_invalid
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
 
+    assert_includes script, 'function boundingBoxModelBoundsValid()'
+    assert_includes script, 'result.model_bounds_match !== false'
+    assert_includes script, 'inspectionRunning || !allTargetsReady || !boundsValid'
+    assert_includes script, 'Bounding Box가 올바르지 않기 때문에 이동할 수 없습니다.'
     assert_includes script, "missingMessages.push('RM 그룹이 선택되지 않았습니다.');"
     assert_includes script, "missingMessages.push('모델링 그룹이 선택되지 않았습니다.');"
     refute_includes script, "var moveTitle = allTargetsReady ? 'Modeling, RM, BB를 함께 이동'"
