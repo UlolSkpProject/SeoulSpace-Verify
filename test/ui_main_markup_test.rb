@@ -176,6 +176,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'global.sketchup.disableSoftenCoplanar(activeInspectionType);'
     assert_includes dialog, "dlg.add_action_callback('disableSoftenCoplanar')"
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
+    assert_includes dialog, "dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|"
   end
 
   def test_all_result_actions_show_in_card_progress
@@ -196,6 +197,9 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'function reversedFaceEntityIds()'
     assert_includes script, 'reversedFaceEntityIds()'
     assert_includes script, "bindAction('remove-all-back-materials-button'"
+    assert_includes script, 'function backFaceMaterialEntityIds()'
+    assert_includes script, 'backFaceMaterialEntityIds()'
+    assert_includes script, 'check.entity_ids.map(String)'
     assert_includes script, "bindAction('inherit-all-group-materials-button'"
     assert_includes script, "querySelectorAll('.remove-back-material-button')"
     assert_includes script, "querySelectorAll('.inherit-group-material-button')"
