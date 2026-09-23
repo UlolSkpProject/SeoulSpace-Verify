@@ -98,8 +98,8 @@ module SeoulSpaceVerify
         dlg.add_action_callback('removeBackFaceMaterial') do |_context, entity_id, inspection_type|
           material_action(@application.remove_back_face_material(entity_id, inspection_type))
         end
-        dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type|
-          material_action(@application.remove_all_back_face_materials(inspection_type))
+        dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|
+          material_action(@application.remove_all_back_face_materials(inspection_type, entity_ids))
         end
         dlg.add_action_callback('inheritGroupMaterial') do |_context, entity_id, inspection_type|
           material_action(@application.inherit_group_material(entity_id, inspection_type))
