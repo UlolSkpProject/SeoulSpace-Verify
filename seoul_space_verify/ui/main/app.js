@@ -668,7 +668,7 @@
     if (!passed && check.id === 'edge_material') {
       button = '<button id="remove-edge-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'soften_coplanar') {
-      button = '<button id="disable-soften-coplanar-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>Soften 일괄 해제</button>';
+      button = '<button id="disable-soften-coplanar-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>Soften Coplanar 일괄 해제</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
       button = '<button id="remove-bounding-box-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'back_face_material') {
