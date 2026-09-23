@@ -27,6 +27,7 @@ module SeoulSpaceVerify
       when 'solid_group'
         model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
         set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
+        fit_focused_view(model)
       when 'group_entities'
         model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
         set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
@@ -38,6 +39,7 @@ module SeoulSpaceVerify
         end
 
         isolate_active_entities(model, targets)
+        fit_focused_view(model)
       end
 
       { ok: true }
@@ -241,6 +243,18 @@ module SeoulSpaceVerify
       @pair_hidden_states = []
       @pair_layer_states = []
       @pair_rendering_states = {}
+    end
+
+    def fit_focused_view(model)
+      return unless model.respond_to?(:active_view)
+
+      view = model.active_view
+      return unless view&.respond_to?(:zoom_extents)
+
+      view.zoom_extents
+      view.invalidate if view.respond_to?(:invalidate)
+    rescue StandardError
+      nil
     end
 
     def zoom_targets(model, targets)
