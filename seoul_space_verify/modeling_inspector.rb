@@ -291,7 +291,7 @@ module SeoulSpaceVerify
       },
       group_material: {
         title: 'Group Material',
-        description: 'Group 단위에 적용된 Material을 확인합니다.'
+        description: 'Group단위에 적용된 재질을 Face단위로 상속합니다.'
       }
     }.freeze
 

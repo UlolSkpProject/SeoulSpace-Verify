@@ -652,6 +652,26 @@ h2 {
   min-width: 0;
 }
 
+.inspection-option > span {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+}
+
+.inspection-option > span > small:not(.option-duration) {
+  justify-self: end;
+  margin-top: 0;
+  text-align: right;
+}
+
+.inspection-option > span > .option-duration,
+.inspection-option > span > .inspection-scope-select,
+.inspection-option > span > .rm-modeling-controls {
+  grid-column: 1 / -1;
+}
+
 .inspection-option strong {
   overflow: hidden;
   font-size: 11px;
@@ -723,6 +743,10 @@ h2 {
   cursor: pointer;
 }
 
+.inspection-option-with-scope .inspection-scope-select {
+  margin-top: 7px;
+}
+
 .building-type-select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -732,6 +756,11 @@ h2 {
   color: var(--muted);
   cursor: default;
   opacity: 0.55;
+}
+
+.building-type-select.selection-required {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .primary-button,
@@ -751,15 +780,23 @@ h2 {
   font-weight: 700;
 }
 
-.primary-button:hover:not(:disabled) {
+.primary-button:hover:not(:disabled):not(.selection-required) {
   background: #3a68a2;
 }
 
-.primary-button:disabled {
+.primary-button:disabled,
+.primary-button.selection-required {
   border-color: var(--border);
   color: #666d67;
   background: var(--surface-raised);
+}
+
+.primary-button:disabled {
   cursor: default;
+}
+
+.primary-button.selection-required {
+  cursor: pointer;
 }
 
 .primary-button.compact,

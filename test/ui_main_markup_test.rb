@@ -22,11 +22,12 @@ class UIMainMarkupTest < Minitest::Test
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     assert_equal 2, html.scan('형상이 복잡할수록 처리 시간이 길어질 수 있습니다.').length
-    assert_equal 2, html.scan('Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.').length
+    assert_equal 2, html.scan('Solid가 많을 경우 처리 시간이 상당히 길어질 수 있습니다.').length
     assert_equal 2, html.scan('class="option-duration"').length
-    assert_equal 3, html.scan('class="option-duration severe"').length
+    assert_equal 2, html.scan('class="option-duration severe"').length
     assert_includes style, '.inspection-option .option-duration'
     assert_includes style, '.inspection-option .option-duration.severe'
+    assert_includes style, '.inspection-option-with-scope .inspection-scope-select'
   end
 
   def test_target_name_ids_match_role_keys
@@ -194,7 +195,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes html, 'id="rm-building-type"'
     assert_includes html, '<option value="subway">지하철</option>'
     assert_includes html, '<option value="public">공공기관</option>'
-    assert_includes html, '기타공간 → 문 → 창문 → 계단 순으로 검사합니다.'
+    refute_includes html, '기타공간 → 문 → 창문 → 계단 순으로 검사합니다.'
     assert_includes script, 'buildingTypeFor(type)'
     assert_includes script, "input.value === 'rm_modeling_overlap'"
     assert_includes script, 'function rulesMarkup(rules)'
@@ -207,13 +208,41 @@ class UIMainMarkupTest < Minitest::Test
   end
 
   def test_dependent_rules_and_parent_inspection_checkboxes_control_availability
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     assert_includes script, "input.value === 'rm_modeling_overlap' ||"
     assert_includes script, "input.value === 'bounding_box_model_bounds'"
     assert_includes script, '!inspectionTypeSelected(type)'
     assert_includes script, '(requiresModeling && !targetSelections.modeling)'
     assert_includes script, "selected.indexOf('bounding_box_model_bounds')"
+    assert_includes html, 'id="rm-modeling-overlap-description" data-default-description='
+    assert_includes html, 'id="bounding-box-model-bounds-description" data-default-description='
+    assert_includes script, "var requiresModelingText = 'Modeling Group을 선택해야 검사할 수 있습니다.';"
+    assert_includes script, "description.getAttribute('data-default-description')"
+    assert_includes style, '.inspection-option > span > small:not(.option-duration)'
+    assert_includes style, 'text-align: right;'
+  end
+
+  def test_missing_rm_building_type_redirects_inspect_click_to_selector
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'var promptForBuildingType = !inspectionRunning && runnableExceptBuildingType && missingBuildingType;'
+    assert_includes script, "elements.inspect.classList.toggle('selection-required', promptForBuildingType);"
+    assert_includes script, "elements.inspect.setAttribute('aria-disabled', String(!runnable));"
+    assert_includes script, "elements.inspect.classList.contains('selection-required')"
+    assert_includes script, 'focusRmBuildingType();'
+    assert_includes script, 'elements.rmBuildingType.showPicker();'
+    assert_includes style, '.primary-button.selection-required'
+    assert_includes style, '.building-type-select.selection-required'
+  end
+
+  def test_group_material_description_explains_face_inheritance
+    inspector = File.read(File.expand_path('../seoul_space_verify/modeling_inspector.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes inspector, "description: 'Group단위에 적용된 재질을 Face단위로 상속합니다.'"
   end
 
   def test_running_inspection_can_be_cancelled_and_partial_results_are_rendered

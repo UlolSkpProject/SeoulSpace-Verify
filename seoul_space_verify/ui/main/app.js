@@ -661,6 +661,32 @@
     setOptionControlsDisabled(inspectionRunning);
   }
 
+  function updateModelingDependentDescriptions() {
+    var requiresModelingText = 'Modeling Group을 선택해야 검사할 수 있습니다.';
+    [
+      document.getElementById('rm-modeling-overlap-description'),
+      document.getElementById('bounding-box-model-bounds-description')
+    ].forEach(function (description) {
+      if (!description) return;
+      description.textContent = targetSelections.modeling
+        ? description.getAttribute('data-default-description')
+        : requiresModelingText;
+    });
+  }
+
+  function focusRmBuildingType() {
+    if (!elements.rmBuildingType || elements.rmBuildingType.disabled) return;
+    elements.rmBuildingType.classList.add('selection-required');
+    elements.rmBuildingType.focus();
+    if (typeof elements.rmBuildingType.showPicker === 'function') {
+      try {
+        elements.rmBuildingType.showPicker();
+      } catch (_error) {
+        // Focus remains as a fallback in hosts that reject programmatic pickers.
+      }
+    }
+  }
+
   function updateInspectionOptions() {
     setOptionControlsDisabled(inspectionRunning);
     elements.inspectionOptionCounts.forEach(function (count) {
@@ -671,18 +697,24 @@
       count.textContent = String(selectedRuleIds(type).length) + ' / ' + String(available) + '개 선택';
     });
     var chosenTypes = selectedInspectionTypes();
-    var runnable = chosenTypes.length > 0 && chosenTypes.every(function (type) {
+    var missingBuildingType = false;
+    var runnableExceptBuildingType = chosenTypes.length > 0 && chosenTypes.every(function (type) {
       var selected = selectedRuleIds(type);
       if (!roleReady(type) || selected.length === 0) return false;
       if (type === 'rm' && selected.indexOf('rm_modeling_overlap') !== -1) {
-        return !!targetSelections.modeling && !!buildingTypeFor(type);
+        if (!targetSelections.modeling) return false;
+        if (!buildingTypeFor(type)) missingBuildingType = true;
       }
       if (type === 'bounding_box' && selected.indexOf('bounding_box_model_bounds') !== -1) {
         return !!targetSelections.modeling;
       }
       return true;
     });
-    elements.inspect.disabled = inspectionRunning || !runnable;
+    var promptForBuildingType = !inspectionRunning && runnableExceptBuildingType && missingBuildingType;
+    var runnable = runnableExceptBuildingType && !missingBuildingType;
+    elements.inspect.disabled = inspectionRunning || (!runnable && !promptForBuildingType);
+    elements.inspect.classList.toggle('selection-required', promptForBuildingType);
+    elements.inspect.setAttribute('aria-disabled', String(!runnable));
     updateOverlapScopeControl();
     updateRmModelingOverlapControl();
   }
@@ -696,6 +728,7 @@
       input.disabled = disabled || !roleReady(type) || !inspectionTypeSelected(type) ||
         (requiresModeling && !targetSelections.modeling);
     });
+    updateModelingDependentDescriptions();
     updateOverlapScopeControl();
     updateRmModelingOverlapControl();
   }
@@ -705,6 +738,9 @@
     var rule = document.getElementById('check-rm-modeling-overlap');
     elements.rmBuildingType.disabled = inspectionRunning || !roleReady('rm') || !inspectionTypeSelected('rm') ||
       !targetSelections.modeling || !rule || !rule.checked;
+    if (elements.rmBuildingType.value) {
+      elements.rmBuildingType.classList.remove('selection-required');
+    }
   }
 
   function updateOverlapScopeControl() {
@@ -1381,6 +1417,11 @@
       input.addEventListener('change', updateInspectionOptions);
     });
     elements.inspect.addEventListener('click', function () {
+      if (elements.inspect.classList.contains('selection-required')) {
+        focusRmBuildingType();
+        return;
+      }
+      if (elements.inspect.disabled || inspectionRunning) return;
       inspectionResults = {};
       inspectionQueue = selectedInspectionTypes();
       inspectionRuleQueue = {};
@@ -1414,7 +1455,10 @@
       input.addEventListener('change', updateInspectionOptions);
     });
     if (elements.rmBuildingType) {
-      elements.rmBuildingType.addEventListener('change', updateInspectionOptions);
+      elements.rmBuildingType.addEventListener('change', function () {
+        elements.rmBuildingType.classList.remove('selection-required');
+        updateInspectionOptions();
+      });
     }
     elements.close.addEventListener('click', function () {
       global.sketchup.closeDialog();
