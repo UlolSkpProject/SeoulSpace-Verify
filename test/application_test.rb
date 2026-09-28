@@ -142,17 +142,34 @@ class ApplicationTest < Minitest::Test
     def cancelled?
       @cancelled == true
     end
+
+    def rm_modeling_overlap_pair_count
+      0
+    end
   end
-  FakeIncrementalInspector = Struct.new(:session, :inspection_type, :overlap_scope) do
+  FakeIncrementalInspector = Struct.new(
+    :session,
+    :inspection_type,
+    :overlap_scope,
+    :reference_root,
+    :reference_ancestor_path,
+    :building_type
+  ) do
     def begin_inspection(
       _root,
       _ancestor_path = [],
       _rule_ids = nil,
       type = 'modeling',
-      scope = 'all'
+      scope = 'all',
+      modeling_root = nil,
+      modeling_path = [],
+      selected_building_type = nil
     )
       self.inspection_type = type
       self.overlap_scope = scope
+      self.reference_root = modeling_root
+      self.reference_ancestor_path = modeling_path
+      self.building_type = selected_building_type
       session
     end
   end
@@ -493,14 +510,43 @@ class ApplicationTest < Minitest::Test
     assert_equal 'Group B', payload[:selections][:modeling][:name]
   end
 
-  def test_bounding_box_requires_separate_modeling_target
+  def test_bounding_box_target_is_ready_without_modeling_target
     Sketchup.active_model = FakeModel.new([])
     capture_target(@application, 'bounding_box', entity('Group', 'BoundingBox'))
     payload = @application.selection_payload('bounding_box')
 
-    refute payload[:ok]
+    assert payload[:ok]
     assert_equal 'BoundingBox', payload[:targets][:bounding_box][:name]
     assert_nil payload[:targets][:modeling]
+  end
+
+  def test_bounding_box_model_bounds_rule_requires_modeling_target
+    session = FakeInspectionSession.new([], 0, 0, 1)
+    bbox_inspector = FakeBoundingBoxInspector.new(session: session)
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      bbox_inspector
+    )
+    Sketchup.active_model = FakeModel.new([])
+    capture_target(application, 'bounding_box', entity('Group', 'BoundingBox'))
+
+    allowed = application.start_selected_group_inspection(
+      ['bounding_box_material'],
+      'bounding_box'
+    )
+    application.cancel_modeling_inspection
+    blocked = application.start_selected_group_inspection(
+      ['bounding_box_model_bounds'],
+      'bounding_box'
+    )
+
+    assert allowed[:ok]
+    assert_nil bbox_inspector.modeling
+    refute blocked[:ok]
+    assert_includes blocked[:message], 'Modeling Group'
   end
 
   def test_bounding_box_inspection_routes_both_roles_to_the_dedicated_inspector
@@ -1047,6 +1093,48 @@ class ApplicationTest < Minitest::Test
     assert payload[:ok]
     assert_equal 'visible', payload[:overlap_scope]
     assert_equal 'visible', inspector.overlap_scope
+  end
+
+  def test_rm_modeling_overlap_requires_modeling_target
+    session = FakeInspectionSession.new([], 0, 0, 1)
+    application = SeoulSpaceVerify::Application.new(FakeIncrementalInspector.new(session))
+    Sketchup.active_model = FakeModel.new([entity('Group', 'RM')])
+    capture_target(application, 'rm', Sketchup.active_model.selection.first)
+
+    result = application.start_selected_group_inspection(
+      ['rm_modeling_overlap'],
+      'rm',
+      'all',
+      'subway'
+    )
+
+    refute result[:ok]
+    assert_includes result[:message], 'Modeling Group'
+  end
+
+  def test_rm_modeling_overlap_passes_modeling_target_and_public_alias
+    session = FakeInspectionSession.new([], 0, 0, 1)
+    inspector = FakeIncrementalInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    modeling = entity('Group', 'Modeling')
+    rm = entity('Group', 'RM')
+    capture_target(application, 'modeling', modeling)
+    capture_target(application, 'rm', rm)
+
+    result = application.start_selected_group_inspection(
+      ['rm_modeling_overlap'],
+      'rm',
+      'all',
+      '공공시설건물'
+    )
+
+    assert result[:ok], result[:message]
+    assert_same modeling, inspector.reference_root
+    assert_equal [], inspector.reference_ancestor_path
+    assert_equal 'public', inspector.building_type
+    assert_equal 'public', result[:building_type]
   end
 
   def test_incremental_inspection_requires_at_least_one_selected_rule

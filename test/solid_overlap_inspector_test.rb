@@ -232,7 +232,7 @@ class SolidOverlapInspectorTest < Minitest::Test
 
   class SessionShellGroup
     attr_accessor :definition
-    attr_reader :entities, :transformation, :attributes
+    attr_reader :entities, :transformation, :attributes, :erased
 
     def initialize(target, definition = nil, transformation = nil)
       @target = target
@@ -240,6 +240,7 @@ class SolidOverlapInspectorTest < Minitest::Test
       @transformation = transformation || Translation.new(0, 0, 0)
       @entities = ShellBuildEntities.new(self, target)
       @attributes = {}
+      @erased = false
     end
 
     def make_unique; end
@@ -252,6 +253,14 @@ class SolidOverlapInspectorTest < Minitest::Test
       pair = [definition.id, other.definition.id]
       @target.boolean_pairs << pair
       @target.results[pair]
+    end
+
+    def valid?
+      !@erased
+    end
+
+    def erase!
+      @erased = true
     end
   end
 
@@ -400,6 +409,22 @@ class SolidOverlapInspectorTest < Minitest::Test
     refute_includes pairs, [first, touching]
   end
 
+  def test_cross_bounding_box_phase_only_pairs_first_set_with_second_set
+    inspector = SeoulSpaceVerify::SolidOverlapInspector.new
+    identity = ->(point) { point }
+    rm_overlapping = context([0, 0, 0], [2, 2, 2], identity)
+    rm_separate = context([10, 10, 10], [12, 12, 12], identity)
+    modeling_overlapping = context([1, 1, 1], [3, 3, 3], identity)
+    modeling_touching = context([2, 0, 0], [4, 2, 2], identity)
+
+    pairs = inspector.candidate_cross_pairs(
+      [rm_overlapping, rm_separate],
+      [modeling_overlapping, modeling_touching]
+    )
+
+    assert_equal [[rm_overlapping, modeling_overlapping]], pairs
+  end
+
   def test_boolean_intersection_uses_disposable_copies_and_aborts_operation
     model = Model.new
     inspector = ShellInspector.new(-> { model })
@@ -492,6 +517,7 @@ class SolidOverlapInspectorTest < Minitest::Test
     inspector = ShellInspector.new(-> { model })
 
     inspector.begin_session([first, second], target)
+    assert_empty target.workspace.entities.source_groups
     result = inspector.inspect_pair(first, second, target)
 
     assert result[:ok]
@@ -517,6 +543,31 @@ class SolidOverlapInspectorTest < Minitest::Test
       [:start, 'Check Modeling Solid Overlap', true],
       [:abort]
     ], model.operations
+  end
+
+  def test_session_releases_lazy_shells_between_rm_categories
+    first_specs = [shell_spec(:first, [0, 0, 0], [2, 2, 2])]
+    second_specs = [shell_spec(:second, [1, 1, 1], [3, 3, 3])]
+    target = SessionTargetEntities.new(
+      first_specs + second_specs,
+      { %i[first second] => geometry_result(1.0, 1) }
+    )
+    first = shell_context(first_specs)
+    second = shell_context(second_specs)
+    inspector = ShellInspector.new(-> { Model.new })
+
+    inspector.begin_session([first, second], target)
+    inspector.inspect_pair(first, second, target)
+    created = target.workspace.entities.source_groups.dup
+
+    assert_equal 2, created.length
+    assert inspector.release_contexts([first, second])
+    assert created.all?(&:erased)
+
+    inspector.inspect_pair(first, second, target)
+    assert_equal 4, target.workspace.entities.source_groups.length
+  ensure
+    inspector&.end_session
   end
 
   def test_session_cleanup_erases_workspace_even_when_abort_reports_success

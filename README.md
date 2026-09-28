@@ -12,6 +12,7 @@ SketchUp 2026용 공간 모델 검증 확장 프로그램입니다.
 2. `재질 검사`: 앞면 Material 누락과 Group, Edge Material을 확인합니다. Modeling은 불투명 앞면의 불필요한 뒷면 Material을, RM은 뒷면 Material 누락을 확인합니다.
 3. `뒤집힌 Face 검사`: 말단 Solid Group의 Face 방향 확인
 4. `Solid 겹침 검사`: 말단 Solid Group 사이의 체적 Overlap 확인
+5. RM의 `Modeling과 겹침 검사`: 공간 구분에 따라 문·창문·계단·기타공간 RM이 구조 및 이동시설 Modeling Solid와 겹치는지 확인
 
 모델링 계층 노드는 Group만 허용하며, Face와 Edge는 말단 Group 내부에서만 허용합니다.
 
@@ -19,7 +20,19 @@ Group 선택 아래의 `점검 항목 선택` 카드에서 Modeling, RM, BB의 �
 
 Solid 겹침 검사 카드의 범위 선택은 기본값인 `전체`와 `표시된 Solid만`을 제공합니다. `표시된 Solid만`은 숨긴 Group, 숨긴 상위 Group, 꺼진 Tag 또는 Tag Folder에 속한 말단 Solid를 후보에서 제외합니다.
 
+RM의 `Modeling과 겹침 검사`는 Modeling과 RM Group을 모두 지정한 뒤 `지하철` 또는 `공공기관` 공간 구분을 선택해야 실행할 수 있습니다. 모든 `IS` Modeling Tag를 검사하며, 지하철은 `MV_FC_02` 계단과 `MV_FC_03` 에스컬레이터를, 공공기관은 `MV_FC_01` 계단과 `MV_FC_03` 에스컬레이터를 추가로 검사합니다. `공공기관`은 공용 객체코드표의 `공공시설건물` 구분과 동일하게 처리합니다.
+
+각 검사 유형의 상위 체크박스를 해제하면 해당 하위 점검 항목도 비활성화됩니다. RM의 `Modeling과 겹침 검사`와 Bounding Box의 `Modeling Bounds 일치`는 Modeling Group이 지정된 경우에만 활성화됩니다. Bounding Box의 나머지 항목은 Modeling Group 없이도 실행할 수 있습니다.
+
+Tag 판정은 `%APPDATA%/SketchUp/SketchUp 2026/SketchUp/SeoulSpace/tag_catalog.json` 공용 객체코드표를 우선 사용합니다. 파일이 없거나 읽을 수 없으면 위의 고정 Tag 규칙으로 동작합니다. 말단 Solid가 Untagged이면 가장 가까운 상위 Tag Helper Container의 Tag를 상속해 판정합니다.
+
 점검은 항목별 비동기 단계로 실행되어 완료된 검사 Card부터 표시합니다. 뒤집힌 Face 검사는 먼저 말단 Solid Group 수를 계산하고 Solid 하나의 검사가 끝날 때마다 진행률을 갱신합니다. Solid 겹침 검사는 Group Bounding Box가 겹치는 후보를 찾은 뒤 각 Group을 연결된 Shell로 분리하고, Shell Bounding Box가 겹치는 조합만 임시 Boolean 교차 검사합니다. 후보 Group 쌍 하나가 끝날 때마다 진행률을 갱신하며 원본 Solid는 변경하지 않습니다.
+
+실행 중 `검사 취소`를 누르면 임시 Boolean 검사 Group을 정리하고 완료된 단계까지의 결과를 표시합니다. 일부만 실행되었거나 아직 시작하지 않은 점검 항목은 결과에서 `취소됨`으로 표시합니다.
+
+RM과 Modeling의 겹침 검사는 `기타공간 RM → 문 RM → 창문 RM → 계단 RM` 순서로 처리합니다. 전체 Solid를 미리 복사하지 않고 AABB 후보에 포함된 Shell만 지연 생성하며, 각 RM 종류가 끝날 때 해당 종류의 임시 Shell을 해제합니다. 최종 판정에는 체적 교집합을 반환하는 `intersect`를 사용합니다.
+
+겹침 결과는 Error와 Warning을 별도 결과 카드로 표시하며 Error 카드가 먼저 나옵니다. `기타공간 RM ↔ 구조/창문(IS_WD)`은 Warning, `문 RM ↔ 구조/문(IS_DR)`과 `창문 RM ↔ 구조/창문(IS_WD)`은 정상으로 제외하고, 그 밖의 겹침과 Boolean 검사 실패는 Error로 판정합니다.
 
 Modeling 검사에서는 앞면 재질의 `alpha`가 `1.0` 미만이거나 32bpp Texture에 `255` 미만의 Alpha 픽셀이 있으면 투명 재질로 판단하며, 이 경우 뒷면 Material을 허용합니다. RM 검사는 투명 여부와 관계없이 각 Face의 뒷면 Material 누락을 확인합니다.
 
@@ -61,6 +74,7 @@ SeoulSpaceVerify/
     ├── modeling_inspector.rb
     ├── modeling_material_service.rb
     ├── solid_overlap_inspector.rb
+    ├── rm_modeling_tag_catalog.rb
     ├── overlap_overlay.rb
     ├── model_focus_service.rb
     ├── material_transparency_cache.rb
@@ -84,6 +98,7 @@ SeoulSpaceVerify/
 - `seoul_space_verify/modeling_inspector.rb`: Modeling 점검 규칙
 - `seoul_space_verify/modeling_material_service.rb`: Modeling Group의 Edge Material 정리
 - `seoul_space_verify/solid_overlap_inspector.rb`: 말단 Solid의 Bounding Box 후보 선별 및 임시 Boolean 교차 검사
+- `seoul_space_verify/rm_modeling_tag_catalog.rb`: Tag Helper 공용 객체코드표와 RM–Modeling 겹침 검사 폴백 규칙
 - `seoul_space_verify/overlap_overlay.rb`: 선택한 Solid 겹침 체적의 비파괴 3D Overlay 표시
 - `seoul_space_verify/model_focus_service.rb`: Raw Geometry Group Focus 및 모델 표시 상태 복원
 - `seoul_space_verify/material_transparency_cache.rb`: 재질 및 Texture Alpha 판정 캐시

@@ -51,7 +51,7 @@ class ModelingInspectorTest < Minitest::Test
     end
   end
 
-  FakeLayer = Struct.new(:visible) do
+  FakeLayer = Struct.new(:visible, :name) do
     def visible?
       visible != false
     end
@@ -629,9 +629,15 @@ class ModelingInspectorTest < Minitest::Test
 
     session = inspector.begin_inspection(root, [], ['solid_overlap'])
     session.advance
-    session.cancel
+    cancelled = session.cancel
 
     assert_equal %i[begin inspect end], calls
+    assert cancelled[:cancelled]
+    assert_equal 1, cancelled[:current]
+    assert_equal 2, cancelled[:total]
+    assert cancelled[:inspection][:cancelled]
+    refute cancelled[:inspection][:passed]
+    assert_equal 'cancelled', cancelled[:inspection][:rules].first[:status]
   end
 
   def test_visible_overlap_scope_excludes_hidden_solids_and_hidden_ancestors
@@ -657,6 +663,186 @@ class ModelingInspectorTest < Minitest::Test
     inspector.begin_inspection(root, [], ['solid_overlap'], 'modeling', 'visible')
 
     assert_equal [visible], candidates.map { |context| context[:group] }
+  end
+
+  def test_rm_modeling_overlap_runs_in_requested_rm_category_order_and_inherits_tags
+    calls = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_cross_pairs) do |first, second|
+      calls << [:candidates, first.map { |item| item[:effective_tag_name] }]
+      first.product(second)
+    end
+    overlap_inspector.define_singleton_method(:begin_session) do |contexts, _target_entities|
+      calls << [:begin, contexts.map { |item| item[:effective_tag_name] }]
+    end
+    overlap_inspector.define_singleton_method(:inspect_pair) do |first, second, _entities, _transform|
+      calls << [:inspect, first[:effective_tag_name], second[:effective_tag_name]]
+      overlap = first[:effective_tag_name] == 'F01F01_RM_DR'
+      {
+        ok: true,
+        overlap: overlap,
+        volume_mm3: overlap ? 12.5 : 0.0,
+        overlay_geometry: overlap ? { triangles: [:triangle], lines: [:line] } : nil
+      }
+    end
+    overlap_inspector.define_singleton_method(:release_contexts) do |contexts|
+      calls << [:release, contexts.map { |item| item[:effective_tag_name] }.uniq]
+    end
+    overlap_inspector.define_singleton_method(:end_session) { calls << [:end] }
+
+    catalog = Object.new
+    catalog.define_singleton_method(:normalize_building_type) { |value| value.to_s }
+    catalog.define_singleton_method(:rm_kind) do |tag, building_type:|
+      raise 'wrong building' unless building_type == 'subway'
+      {
+        'F01F01_IP_RM_23' => :other,
+        'F01F01_RM_DR' => :door,
+        'F01F01_RM_WD' => :window,
+        'F01F02_IP_RM_05' => :stair
+      }[tag]
+    end
+    catalog.define_singleton_method(:modeling_kind) do |tag, building_type:|
+      :structure if building_type == 'subway' && tag == 'F01F01_IS_WL'
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      Object.new,
+      overlap_inspector,
+      -> { catalog }
+    )
+    rm_children = [
+      tagged_leaf_container('기타공간 RM', 'F01F01_IP_RM_23'),
+      tagged_leaf_container('문 RM', 'F01F01_RM_DR'),
+      tagged_leaf_container('창문 RM', 'F01F01_RM_WD'),
+      tagged_leaf_container('계단 RM', 'F01F02_IP_RM_05')
+    ]
+    modeling = group(
+      'Modeling',
+      entities: [tagged_leaf_container('벽', 'F01F01_IS_WL')]
+    )
+    rm = group('RM', entities: rm_children)
+
+    session = inspector.begin_inspection(
+      rm,
+      [],
+      ['rm_modeling_overlap'],
+      'rm',
+      'all',
+      modeling,
+      [],
+      'subway'
+    )
+    events = []
+    events << session.advance until session.complete?
+
+    assert_equal 4, session.rm_modeling_overlap_pair_count
+    assert_equal [
+      '기타공간 RM 검사 1 / 1 Pair',
+      '문 RM 검사 1 / 1 Pair',
+      '창문 RM 검사 1 / 1 Pair',
+      '계단 RM 검사 1 / 1 Pair'
+    ], events.map { |event| event[:label] }
+    assert_equal %w[
+      F01F01_IP_RM_23 F01F01_RM_DR F01F01_RM_WD F01F02_IP_RM_05
+    ], calls.select { |call| call[0] == :inspect }.map { |call| call[1] }
+    assert_equal 4, calls.count { |call| call[0] == :release }
+    assert_equal :end, calls.last.first
+    rule = events.last[:inspection][:rules].first
+    assert_equal 'rm_modeling_overlap', rule[:id]
+    assert_equal 1, rule[:count]
+    assert_equal 'rm_modeling_overlap_error', rule[:items].first[:code]
+    assert_equal %w[error warning], rule[:severity_groups].map { |group| group[:severity] }
+    assert_equal [1, 0], rule[:severity_groups].map { |group| group[:count] }
+    assert_includes rule[:items].first[:message], '문 RM'
+  end
+
+  def test_rm_modeling_overlap_classifies_normal_error_and_warning_pairs
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_cross_pairs) { |first, second| first.product(second) }
+    overlap_inspector.define_singleton_method(:begin_session) { |_contexts, _entities| true }
+    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities, _transform|
+      { ok: true, overlap: true, volume_mm3: 5.0 }
+    end
+    overlap_inspector.define_singleton_method(:release_contexts) { |_contexts| true }
+    overlap_inspector.define_singleton_method(:end_session) { true }
+
+    catalog = Object.new
+    catalog.define_singleton_method(:normalize_building_type) { |_value| 'subway' }
+    catalog.define_singleton_method(:rm_kind) do |tag, building_type:|
+      raise 'wrong building' unless building_type == 'subway'
+      {
+        'F01F01_IP_RM_23' => :other,
+        'F01F01_RM_DR' => :door,
+        'F01F01_RM_WD' => :window
+      }[tag]
+    end
+    catalog.define_singleton_method(:modeling_kind) do |tag, building_type:|
+      raise 'wrong building' unless building_type == 'subway'
+      {
+        'F01F01_IS_WL' => :structure,
+        'F01F01_IS_DR' => :door,
+        'F01F01_IS_WD' => :window
+      }[tag]
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      Object.new,
+      overlap_inspector,
+      -> { catalog }
+    )
+    rm = group('RM', entities: [
+      tagged_leaf_container('기타공간 RM', 'F01F01_IP_RM_23'),
+      tagged_leaf_container('문 RM', 'F01F01_RM_DR'),
+      tagged_leaf_container('창문 RM', 'F01F01_RM_WD')
+    ])
+    modeling = group('Modeling', entities: [
+      tagged_leaf_container('구조 벽', 'F01F01_IS_WL'),
+      tagged_leaf_container('구조 문', 'F01F01_IS_DR'),
+      tagged_leaf_container('구조 창문', 'F01F01_IS_WD')
+    ])
+
+    session = inspector.begin_inspection(
+      rm, [], ['rm_modeling_overlap'], 'rm', 'all', modeling, [], 'subway'
+    )
+    event = session.advance until session.complete?
+    result = event[:inspection]
+    rule = result[:rules].first
+
+    assert_equal 9, session.rm_modeling_overlap_pair_count
+    assert_equal 7, rule[:count]
+    assert_equal [6, 1], rule[:severity_groups].map { |group| group[:count] }
+    assert_equal 6, result[:error_count]
+    assert_equal 1, result[:warning_count]
+    refute result[:passed]
+    refute rule[:items].any? { |item| item[:message].start_with?('문 RM Solid가 구조/문 ') }
+    refute rule[:items].any? { |item| item[:message].start_with?('창문 RM Solid가 구조/창문 ') }
+  end
+
+  def test_other_rm_with_structural_window_is_warning_only
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_cross_pairs) { |first, second| first.product(second) }
+    overlap_inspector.define_singleton_method(:begin_session) { |_contexts, _entities| true }
+    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities, _transform|
+      { ok: true, overlap: true, volume_mm3: 2.0 }
+    end
+    overlap_inspector.define_singleton_method(:release_contexts) { |_contexts| true }
+    overlap_inspector.define_singleton_method(:end_session) { true }
+    catalog = Object.new
+    catalog.define_singleton_method(:normalize_building_type) { |_value| 'subway' }
+    catalog.define_singleton_method(:rm_kind) { |_tag, building_type:| building_type == 'subway' ? :other : nil }
+    catalog.define_singleton_method(:modeling_kind) { |_tag, building_type:| building_type == 'subway' ? :window : nil }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector, -> { catalog })
+    rm = group('RM', entities: [tagged_leaf_container('기타공간 RM', 'F01F01_IP_RM_23')])
+    modeling = group('Modeling', entities: [tagged_leaf_container('구조 창문', 'F01F01_IS_WD')])
+
+    session = inspector.begin_inspection(
+      rm, [], ['rm_modeling_overlap'], 'rm', 'all', modeling, [], 'subway'
+    )
+    event = session.advance until session.complete?
+    result = event[:inspection]
+
+    assert result[:passed]
+    assert_equal 0, result[:error_count]
+    assert_equal 1, result[:warning_count]
+    assert_equal 'rm_modeling_overlap_warning', result[:rules].first[:items].first[:code]
   end
 
   def test_only_selected_rules_are_run_and_returned
@@ -719,6 +905,11 @@ class ModelingInspectorTest < Minitest::Test
       faces: faces,
       normal: normal
     )
+  end
+
+  def tagged_leaf_container(name, tag_name)
+    leaf = group("#{name} Solid", entities: [entity('Face')], solid: true)
+    group(name, entities: [leaf], layer: FakeLayer.new(true, tag_name))
   end
 
   def entity(

@@ -9,6 +9,7 @@
   var progressRules = [];
   var targetSelections = {};
   var inspectionQueue = [];
+  var inspectionRuleQueue = {};
   var inspectionResults = {};
   var activeInspectionType = 'modeling';
   var resultsModalReturnFocus = null;
@@ -27,7 +28,7 @@
       eyebrow: '02 · RM',
       label: 'RM',
       title: 'RM 점검',
-      description: '선택한 RM 그룹의 Solid Group, 재질, Edge, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      description: '선택한 RM 그룹의 구조와 Modeling 간 체적 겹침을 포함해 점검합니다.',
       placeholderTitle: '점검할 RM Group을 선택하세요'
     },
     bounding_box: {
@@ -59,6 +60,7 @@
     elements.resultsActionMessage = document.getElementById('results-action-message');
     elements.refreshSelection = document.getElementById('refresh-selection-button');
     elements.inspect = document.getElementById('inspect-button');
+    elements.cancelInspection = document.getElementById('cancel-inspection-button');
     elements.inspectionOptionCounts = Array.prototype.slice.call(
       document.querySelectorAll('[data-option-count]')
     );
@@ -68,6 +70,7 @@
     elements.solidOverlapScopes = Array.prototype.slice.call(
       document.querySelectorAll('.inspection-scope-select')
     );
+    elements.rmBuildingType = document.getElementById('rm-building-type');
     elements.placeholder = document.getElementById('inspection-placeholder');
     elements.results = document.getElementById('inspection-results');
     elements.summaryStatus = document.getElementById('summary-status');
@@ -238,6 +241,7 @@
     inspectionRunning = false;
     progressRules = [];
     inspectionQueue = [];
+    inspectionRuleQueue = {};
     inspectionResults = {};
     resetRuleProgress();
     var previousTargets = targetSelections;
@@ -288,6 +292,9 @@
     elements.selectionMessage.classList.remove('success');
     elements.inspect.disabled = false;
     elements.inspect.textContent = '다시 점검';
+    elements.cancelInspection.hidden = true;
+    elements.cancelInspection.disabled = false;
+    elements.cancelInspection.textContent = '검사 취소';
 
     if (!payload.ok) {
       inspectionQueue = [];
@@ -307,13 +314,22 @@
     updateResultButtons();
     elements.placeholder.hidden = true;
     elements.results.hidden = false;
-    elements.summaryStatus.textContent = payload.passed ? '통과' : '확인 필요';
-    elements.summaryStatus.className = payload.passed ? 'pass' : 'fail';
+    var warningOnly = !payload.cancelled && Number(payload.error_count || 0) === 0 &&
+      Number(payload.warning_count || 0) > 0;
+    elements.summaryStatus.textContent = payload.cancelled ? '취소됨' :
+      (warningOnly ? '경고' : (payload.passed ? '통과' : '확인 필요'));
+    elements.summaryStatus.className = payload.cancelled ? 'cancelled' :
+      (warningOnly ? 'warning' : (payload.passed ? 'pass' : 'fail'));
     elements.summaryCount.textContent = String(payload.issue_count);
     elements.summaryRoot.textContent = payload.root.name;
     elements.summaryRoot.title = payload.root.name;
-    elements.ruleList.innerHTML = payload.rules.map(ruleMarkup).join('');
-    setOverallStatus(payload.passed ? '통과' : '확인 필요', payload.passed ? 'pass' : 'fail');
+    elements.ruleList.innerHTML = rulesMarkup(payload.rules);
+    setOverallStatus(
+      payload.cancelled ? '검사 취소됨' :
+        (warningOnly ? '경고 확인' : (payload.passed ? '통과' : '확인 필요')),
+      payload.cancelled ? 'cancelled' :
+        (warningOnly ? 'warning' : (payload.passed ? 'pass' : 'fail'))
+    );
 
     bindRuleToggles();
     bindMaterialActions();
@@ -332,6 +348,9 @@
     elements.selectionMessage.classList.remove('success');
     elements.inspect.disabled = true;
     elements.inspect.textContent = '점검 중...';
+    elements.cancelInspection.hidden = false;
+    elements.cancelInspection.disabled = false;
+    elements.cancelInspection.textContent = '검사 취소';
     setTargetControlsDisabled(true);
     setOptionControlsDisabled(true);
     elements.placeholder.hidden = true;
@@ -353,6 +372,11 @@
       progressLabel += ' · ' + overlapScopeLabel + ' · Overlap 후보 ' +
         String(payload.overlap_pair_count) + '쌍';
     }
+    if (selected.indexOf('rm_modeling_overlap') !== -1) {
+      var buildingLabel = payload.building_type === 'public' ? '공공기관' : '지하철';
+      progressLabel += ' · ' + buildingLabel + ' · RM↔Modeling 후보 ' +
+        String(payload.rm_modeling_overlap_pair_count || 0) + '쌍';
+    }
     updateProgress(0, payload.total, progressLabel);
     prepareRuleProgress(payload.inspection_type || activeInspectionType, selected);
     setOverallStatus('점검 중', 'running');
@@ -364,6 +388,7 @@
       inspectionQueue = [];
       elements.inspect.disabled = false;
       elements.inspect.textContent = '다시 점검';
+      elements.cancelInspection.hidden = true;
       setTargetControlsDisabled(false);
       setOptionControlsDisabled(false);
       updateInspectionOptions();
@@ -384,7 +409,7 @@
 
     if (payload.rule) {
       progressRules.push(payload.rule);
-      elements.ruleList.innerHTML = progressRules.map(ruleMarkup).join('');
+      elements.ruleList.innerHTML = rulesMarkup(progressRules);
       bindRuleToggles();
     }
 
@@ -477,7 +502,7 @@
   function selectedRuleIds(type) {
     var inspectionType = type || activeInspectionType;
     return elements.inspectionRuleInputs.filter(function (input) {
-      return ruleAppliesToType(input, inspectionType) && input.checked;
+      return ruleAppliesToType(input, inspectionType) && input.checked && !input.disabled;
     }).map(function (input) {
       return input.value;
     });
@@ -489,8 +514,13 @@
   }
 
   function roleReady(type) {
-    return !!targetSelections[type] &&
-      (type !== 'bounding_box' || !!targetSelections.modeling);
+    return !!targetSelections[type];
+  }
+
+  function inspectionTypeSelected(type) {
+    return elements.targetChecks.some(function (input) {
+      return input.value === type && input.checked;
+    });
   }
 
   function selectedInspectionTypes() {
@@ -506,7 +536,8 @@
       var type = button.getAttribute('data-inspection-type');
       var result = roleReady(type) ? inspectionResults[type] : null;
       var hasResult = !!result;
-      var passed = hasResult && result.passed === true;
+      var hasWarnings = hasResult && Number(result.warning_count || 0) > 0;
+      var passed = hasResult && result.passed === true && !hasWarnings;
       var needsAttention = hasResult && !passed;
       var available = !inspectionRunning && hasResult;
       var active = available && type === activeInspectionType;
@@ -543,6 +574,7 @@
   function runNextInspection() {
     var type = inspectionQueue.shift();
     if (!type) return;
+    var ruleIds = inspectionRuleQueue[type] || selectedRuleIds(type);
 
     inspectionRunning = true;
     activeInspectionType = type;
@@ -553,10 +585,70 @@
     elements.inspect.textContent = '점검 중...';
     setOverallStatus('점검 중', 'running');
     global.sketchup.runModelingInspection(
-      selectedRuleIds(type),
+      ruleIds,
       type,
-      overlapScopeForType(type)
+      overlapScopeForType(type),
+      buildingTypeFor(type)
     );
+  }
+
+  function cancelledInspection(type, ruleIds) {
+    var target = targetSelections[type] || { name: '-', entity_id: null };
+    var rules = (ruleIds || []).map(function (ruleId) {
+      var row = ruleProgressRow(type, ruleId);
+      var title = row ? row.querySelector('strong') : null;
+      var description = row ? row.querySelector('small') : null;
+      var rule = {
+        id: ruleId,
+        title: title ? title.textContent : ruleId,
+        description: description ? description.textContent : '',
+        status: 'cancelled',
+        count: 0,
+        truncated: false,
+        show_details: false,
+        items: []
+      };
+      if (ruleId === 'rm_modeling_overlap') {
+        rule.severity_groups = [
+          { id: 'rm_modeling_overlap_error', title: 'Modeling과 겹침 검사 · Error', description: '', severity: 'error', count: 0, items: [] },
+          { id: 'rm_modeling_overlap_warning', title: 'Modeling과 겹침 검사 · Warning', description: '', severity: 'warning', count: 0, items: [] }
+        ];
+      }
+      return rule;
+    });
+    return {
+      ok: true,
+      cancelled: true,
+      passed: false,
+      root: target,
+      issue_count: 0,
+      rules: rules
+    };
+  }
+
+  function renderInspectionCancelled(payload) {
+    if (!payload || !payload.ok || !payload.inspection) {
+      renderInspection(payload || { ok: false, message: '검사를 취소하지 못했습니다.' });
+      return;
+    }
+
+    var cancelledType = payload.inspection_type || activeInspectionType;
+    var pendingTypes = inspectionQueue.slice();
+    inspectionQueue = [];
+    pendingTypes.forEach(function (type) {
+      inspectionResults[type] = cancelledInspection(type, inspectionRuleQueue[type]);
+    });
+    activeInspectionType = cancelledType;
+    renderInspection(payload.inspection);
+    elements.selectionMessage.textContent = '검사를 취소했습니다. 완료된 단계까지의 결과만 표시합니다.';
+    elements.selectionMessage.classList.remove('success');
+    elements.resultsActionMessage.textContent = elements.selectionMessage.textContent;
+    elements.resultsActionMessage.classList.remove('success');
+    updateResultButtons();
+  }
+
+  function buildingTypeFor(type) {
+    return type === 'rm' && elements.rmBuildingType ? elements.rmBuildingType.value : '';
   }
 
   function overlapScopeForType(type) {
@@ -570,6 +662,7 @@
   }
 
   function updateInspectionOptions() {
+    setOptionControlsDisabled(inspectionRunning);
     elements.inspectionOptionCounts.forEach(function (count) {
       var type = count.getAttribute('data-option-count');
       var available = elements.inspectionRuleInputs.filter(function (input) {
@@ -579,46 +672,91 @@
     });
     var chosenTypes = selectedInspectionTypes();
     var runnable = chosenTypes.length > 0 && chosenTypes.every(function (type) {
-      return roleReady(type) && selectedRuleIds(type).length > 0;
+      var selected = selectedRuleIds(type);
+      if (!roleReady(type) || selected.length === 0) return false;
+      if (type === 'rm' && selected.indexOf('rm_modeling_overlap') !== -1) {
+        return !!targetSelections.modeling && !!buildingTypeFor(type);
+      }
+      if (type === 'bounding_box' && selected.indexOf('bounding_box_model_bounds') !== -1) {
+        return !!targetSelections.modeling;
+      }
+      return true;
     });
     elements.inspect.disabled = inspectionRunning || !runnable;
     updateOverlapScopeControl();
+    updateRmModelingOverlapControl();
   }
 
   function setOptionControlsDisabled(disabled) {
     elements.inspectionRuleInputs.forEach(function (input) {
       var card = input.closest('[data-card-type]');
-      input.disabled = disabled || !roleReady(card.getAttribute('data-card-type'));
+      var type = card.getAttribute('data-card-type');
+      var requiresModeling = input.value === 'rm_modeling_overlap' ||
+        input.value === 'bounding_box_model_bounds';
+      input.disabled = disabled || !roleReady(type) || !inspectionTypeSelected(type) ||
+        (requiresModeling && !targetSelections.modeling);
     });
     updateOverlapScopeControl();
+    updateRmModelingOverlapControl();
+  }
+
+  function updateRmModelingOverlapControl() {
+    if (!elements.rmBuildingType) return;
+    var rule = document.getElementById('check-rm-modeling-overlap');
+    elements.rmBuildingType.disabled = inspectionRunning || !roleReady('rm') || !inspectionTypeSelected('rm') ||
+      !targetSelections.modeling || !rule || !rule.checked;
   }
 
   function updateOverlapScopeControl() {
     elements.solidOverlapScopes.forEach(function (scope) {
       var card = scope.closest('[data-card-type]');
       var overlapRule = card.querySelector('input[value="solid_overlap"]');
-      scope.disabled = inspectionRunning || !roleReady(card.getAttribute('data-card-type')) ||
+      var type = card.getAttribute('data-card-type');
+      scope.disabled = inspectionRunning || !roleReady(type) || !inspectionTypeSelected(type) ||
         !overlapRule.checked;
     });
   }
 
+  function rulesMarkup(rules) {
+    var cards = [];
+    (rules || []).forEach(function (rule) {
+      if (!Array.isArray(rule.severity_groups)) {
+        cards.push(rule);
+        return;
+      }
+
+      rule.severity_groups.forEach(function (group) {
+        var card = {};
+        Object.keys(group).forEach(function (key) { card[key] = group[key]; });
+        card.status = rule.status;
+        cards.push(card);
+      });
+    });
+    return cards.map(ruleMarkup).join('');
+  }
+
   function ruleMarkup(rule) {
-    var passed = rule.count === 0;
+    var cancelled = rule.status === 'cancelled';
+    var passed = !cancelled && rule.count === 0;
+    var warning = !cancelled && rule.severity === 'warning' && rule.count > 0;
     var hasChecks = Array.isArray(rule.checks);
     var details = hasChecks
       ? '<div class="material-check-list">' + rule.checks.map(materialCheckMarkup).join('') + '</div>'
       : issueListMarkup(rule, passed);
     var collapsible = hasChecks || details !== '';
+    var stateClass = cancelled ? 'cancelled' : (warning ? 'warning' : (passed ? 'pass' : 'fail'));
+    var stateIcon = cancelled ? '&#8212;' : (warning ? '&#9888;' : (passed ? '&#10003;' : '!'));
+    var stateLabel = cancelled ? '취소됨' : (passed ? '통과' : escapeHtml(String(rule.count)) + '건');
 
     return [
-      '<article class="rule-card ', passed ? 'pass' : 'fail', '">',
+      '<article class="rule-card ', stateClass, '">',
       '<div class="rule-header-row">',
       '<button class="rule-header" type="button" aria-expanded="true"',
       collapsible ? '' : ' disabled', '>',
-      '<span class="rule-icon" aria-hidden="true">', passed ? '&#10003;' : '!', '</span>',
+      '<span class="rule-icon" aria-hidden="true">', stateIcon, '</span>',
       '<span class="rule-title"><strong>', escapeHtml(rule.title), '</strong>',
       '<span>', escapeHtml(rule.description), '</span></span>',
-      '<span class="rule-count">', passed ? '통과' : escapeHtml(String(rule.count)) + '건', '</span>',
+      '<span class="rule-count">', stateLabel, '</span>',
       '</button>',
       ruleActions(rule, passed),
       '</div>',
@@ -628,7 +766,7 @@
   }
 
   function ruleActions(rule, passed) {
-    if (passed || rule.id !== 'reversed_face') return '';
+    if (passed || rule.status === 'cancelled' || rule.id !== 'reversed_face') return '';
 
     var disabled = inspectionRunning ? ' disabled' : '';
     return '<button id="reverse-all-reversed-faces-button" class="primary-button compact rule-action-button" data-card-action="true" type="button"' +
@@ -640,7 +778,7 @@
 
     var items = check.items.map(issueMarkup).join('');
     var truncated = check.truncated
-      ? '<p class="truncated-notice">상세 목록은 처음 200건만 표시됩니다. 총 오류 수에는 전체 항목이 포함됩니다.</p>'
+      ? '<p class="truncated-notice">상세 목록은 처음 200건만 표시됩니다. 총 항목 수에는 전체 항목이 포함됩니다.</p>'
       : '';
 
     return '<div class="issue-list">' + items + truncated + '</div>';
@@ -768,7 +906,9 @@
       'missing_back_face_material',
       'back_face_material',
       'reversed_face',
-      'solid_overlap'
+      'solid_overlap',
+      'rm_modeling_overlap_error',
+      'rm_modeling_overlap_warning'
     ].indexOf(issue.code) !== -1;
   }
 
@@ -834,6 +974,9 @@
       reversed_face: 'REVERSED FACE',
       solid_overlap: 'SOLID OVERLAP',
       solid_overlap_check_failed: 'OVERLAP ERROR',
+      rm_modeling_overlap_error: 'RM–MODELING ERROR',
+      rm_modeling_overlap_warning: 'RM–MODELING WARNING',
+      rm_modeling_overlap_check_failed: 'RM–MODELING ERROR',
       unpainted_front_face: 'FRONT 미지정',
       missing_back_face_material: 'BACK 미지정',
       group_material: 'GROUP 재질',
@@ -1035,13 +1178,20 @@
     var issueCount = rules.reduce(function (sum, rule) {
       return sum + (rule ? Number(rule.count) || 0 : 0);
     }, 0);
+    var warningCount = rules.reduce(function (sum, rule) {
+      if (!rule || !Array.isArray(rule.severity_groups)) return sum;
+      return sum + rule.severity_groups.reduce(function (groupSum, group) {
+        return groupSum + (group && group.severity === 'warning' ? Number(group.count) || 0 : 0);
+      }, 0);
+    }, 0);
+    var errorCount = issueCount - warningCount;
 
     return Object.assign({}, base, partial, {
       rules: rules,
       issue_count: issueCount,
-      passed: rules.every(function (rule) {
-        return !rule || (Number(rule.count) || 0) === 0;
-      })
+      error_count: errorCount,
+      warning_count: warningCount,
+      passed: errorCount === 0
     });
   }
 
@@ -1233,10 +1383,21 @@
     elements.inspect.addEventListener('click', function () {
       inspectionResults = {};
       inspectionQueue = selectedInspectionTypes();
+      inspectionRuleQueue = {};
+      inspectionQueue.forEach(function (type) {
+        inspectionRuleQueue[type] = selectedRuleIds(type);
+      });
       updateResultButtons();
       resetResults();
       resetRuleProgress();
       runNextInspection();
+    });
+    elements.cancelInspection.addEventListener('click', function () {
+      if (!inspectionRunning) return;
+
+      elements.cancelInspection.disabled = true;
+      elements.cancelInspection.textContent = '취소 중...';
+      global.sketchup.cancelModelingInspection();
     });
     elements.inspectionNavItems.forEach(function (button) {
       button.addEventListener('click', function () {
@@ -1252,6 +1413,9 @@
     elements.inspectionRuleInputs.forEach(function (input) {
       input.addEventListener('change', updateInspectionOptions);
     });
+    if (elements.rmBuildingType) {
+      elements.rmBuildingType.addEventListener('change', updateInspectionOptions);
+    }
     elements.close.addEventListener('click', function () {
       global.sketchup.closeDialog();
     });
@@ -1300,6 +1464,7 @@
     renderInspection: renderInspection,
     renderInspectionStart: renderInspectionStart,
     renderInspectionProgress: renderInspectionProgress,
+    renderInspectionCancelled: renderInspectionCancelled,
     renderMaterialAction: renderMaterialAction,
     renderGroupMoveAction: renderGroupMoveAction,
     renderFocusResult: renderFocusResult

@@ -248,6 +248,24 @@ h2 {
   background: var(--danger);
 }
 
+.status.warning {
+  color: var(--warning);
+  border-color: rgba(240, 195, 106, 0.4);
+}
+
+.status.warning i {
+  background: var(--warning);
+}
+
+.status.cancelled {
+  color: var(--warning);
+  border-color: rgba(240, 195, 106, 0.4);
+}
+
+.status.cancelled i {
+  background: var(--warning);
+}
+
 .workspace-content {
   flex: 1 1 0;
   min-height: 0;
@@ -678,6 +696,44 @@ h2 {
   opacity: 0.55;
 }
 
+.rm-modeling-controls {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+}
+
+.rm-modeling-controls > label {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.building-type-select {
+  flex: 0 0 auto;
+  max-width: 116px;
+  height: 22px;
+  padding: 0 20px 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-raised);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.building-type-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.building-type-select:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.55;
+}
+
 .primary-button,
 .secondary-button,
 .danger-button {
@@ -835,6 +891,14 @@ h2 {
   color: var(--danger);
 }
 
+.result-summary strong.warning {
+  color: var(--warning);
+}
+
+.result-summary strong.cancelled {
+  color: var(--warning);
+}
+
 .inspection-progress {
   margin-top: 10px;
   padding: 12px 14px;
@@ -945,6 +1009,16 @@ h2 {
   background: var(--danger-soft);
 }
 
+.rule-card.warning .rule-icon {
+  color: var(--warning);
+  background: rgba(240, 195, 106, 0.14);
+}
+
+.rule-card.cancelled .rule-icon {
+  color: var(--warning);
+  background: rgba(240, 195, 106, 0.14);
+}
+
 .rule-title strong,
 .rule-title span {
   display: block;
@@ -964,6 +1038,14 @@ h2 {
 
 .rule-card.fail .rule-count {
   color: var(--danger);
+}
+
+.rule-card.warning .rule-count {
+  color: var(--warning);
+}
+
+.rule-card.cancelled .rule-count {
+  color: var(--warning);
 }
 
 .issue-list {

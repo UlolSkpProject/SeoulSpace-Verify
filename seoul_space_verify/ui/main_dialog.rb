@@ -74,8 +74,11 @@ module SeoulSpaceVerify
           cancel_inspection
           execute('renderSelection', @application.capture_group_target(role, inspection_type))
         end
-        dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope|
-          push_inspection(rule_ids, inspection_type, overlap_scope)
+        dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope, building_type|
+          push_inspection(rule_ids, inspection_type, overlap_scope, building_type)
+        end
+        dlg.add_action_callback('cancelModelingInspection') do
+          execute('renderInspectionCancelled', cancel_inspection)
         end
         dlg.add_action_callback('removeEdgeMaterials') do |_context, inspection_type|
           material_action(@application.remove_edge_materials(inspection_type))
@@ -131,12 +134,13 @@ module SeoulSpaceVerify
         execute('renderSelection', @application.refresh_selection(inspection_type))
       end
 
-      def push_inspection(rule_ids, inspection_type = 'modeling', overlap_scope = 'all')
+      def push_inspection(rule_ids, inspection_type = 'modeling', overlap_scope = 'all', building_type = nil)
         cancel_inspection
         payload = @application.start_selected_group_inspection(
           rule_ids,
           inspection_type,
-          overlap_scope
+          overlap_scope,
+          building_type
         )
         unless payload[:ok]
           execute('renderInspection', payload)
@@ -161,13 +165,13 @@ module SeoulSpaceVerify
 
       def cancel_inspection
         @inspection_generation += 1
-        if @inspection_timer_id
-          ::UI.stop_timer(@inspection_timer_id)
+        begin
+          ::UI.stop_timer(@inspection_timer_id) if @inspection_timer_id
+        rescue StandardError
+          nil
+        ensure
           @inspection_timer_id = nil
         end
-      rescue StandardError
-        @inspection_timer_id = nil
-      ensure
         @application.cancel_modeling_inspection
       end
 

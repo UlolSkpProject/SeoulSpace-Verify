@@ -96,8 +96,14 @@
                     <select id="rm-solid-overlap-scope" class="inspection-scope-select" aria-label="RM Solid 겹침 검사 범위" disabled><option value="all">전체</option><option value="visible">표시된 Solid만</option></select>
                   </span>
                 </div>
+                <div class="inspection-option rm-modeling-overlap-card">
+                  <input id="check-rm-modeling-overlap" data-inspection-rule type="checkbox" value="rm_modeling_overlap">
+                  <span><label for="check-rm-modeling-overlap"><strong>Modeling과 겹침 검사</strong></label><small>문·창문·계단·기타공간 RM과 구조·이동시설 Modeling</small><small class="option-duration severe">기타공간 → 문 → 창문 → 계단 순으로 검사합니다.</small>
+                    <span class="rm-modeling-controls"><label for="rm-building-type">공간 구분</label><select id="rm-building-type" class="building-type-select" aria-label="RM Modeling 겹침 검사 공간 구분" disabled><option value="">선택</option><option value="subway">지하철</option><option value="public">공공기관</option></select></span>
+                  </span>
+                </div>
               </div>
-              <small class="card-rule-count" data-option-count="rm">3 / 5개 선택</small>
+              <small class="card-rule-count" data-option-count="rm">3 / 6개 선택</small>
               <button id="nav-rm" class="inspection-view-button" data-inspection-type="rm" type="button" aria-pressed="false" disabled>결과 보기</button>
             </article>
             <article class="inspection-type-card" data-card-type="bounding_box">
@@ -117,6 +123,7 @@
           </div>
           <div class="inspection-run">
             <span id="overall-status" class="status"><i aria-hidden="true"></i> 선택 필요</span>
+            <button id="cancel-inspection-button" class="secondary-button" type="button" hidden>검사 취소</button>
             <button id="inspect-button" class="primary-button" type="button" disabled>점검 실행</button>
           </div>
         </section>
@@ -144,7 +151,7 @@
               <strong id="summary-status">-</strong>
             </div>
             <div>
-              <span>오류</span>
+              <span>검출 항목</span>
               <strong id="summary-count">0</strong>
             </div>
             <div>

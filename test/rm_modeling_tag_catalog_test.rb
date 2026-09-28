@@ -1,0 +1,89 @@
+# frozen_string_literal: true
+
+require 'minitest/autorun'
+require 'tmpdir'
+require 'json'
+require_relative '../seoul_space_verify/rm_modeling_tag_catalog'
+
+class RmModelingTagCatalogTest < Minitest::Test
+  Catalog = SeoulSpaceVerify::RmModelingTagCatalog
+
+  def test_catalog_classifies_rm_kinds_and_building_specific_obstacles
+    catalog = Catalog.new([
+      row('구조', 'RM', 'DR', '문(공간)'),
+      row('구조', 'RM', 'WD', '창문(공간)'),
+      row('지하철', 'IP', 'RM_05', '계단(공간)'),
+      row('공공시설건물', 'ET', 'RM_01', '기타 공간'),
+      row('지하철', 'MV', 'FC_02', '계단'),
+      row('공공시설건물', 'MV', 'FC_01', '계단'),
+      row('구조', 'IS', 'WL', '벽'),
+      row('구조', 'IS', 'DR', '문'),
+      row('구조', 'IS', 'WD', '창문')
+    ])
+
+    assert_equal :door, catalog.rm_kind('F01F01_RM_DR', building_type: '지하철')
+    assert_equal :window, catalog.rm_kind('F01F01_RM_WD', building_type: '공공기관')
+    assert_equal :stair, catalog.rm_kind('B01F01_IP_RM_05', building_type: 'subway')
+    refute catalog.modeling_obstacle?('B01F01_IP_RM_05', building_type: 'subway')
+    assert_equal :other, catalog.rm_kind('F01F01_ET_RM_01', building_type: '공공시설건물')
+    assert catalog.modeling_obstacle?('F01F01_IS_WL', building_type: 'public')
+    assert_equal :structure, catalog.modeling_kind('F01F01_IS_WL', building_type: 'public')
+    assert_equal :door, catalog.modeling_kind('F01F01_IS_DR', building_type: 'subway')
+    assert_equal :window, catalog.modeling_kind('F01F01_IS_WD', building_type: 'public')
+    assert catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'subway')
+    refute catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'public')
+    assert catalog.modeling_obstacle?('F01F01_MV_FC_01', building_type: '공공기관')
+  end
+
+  def test_only_exact_other_space_category_is_included
+    catalog = Catalog.new([
+      row('지하철', 'ET', 'RM_01', '기타공간(진입불가 구역)'),
+      row('지하철', 'IP', 'RM_23', '기타공간')
+    ])
+
+    assert_nil catalog.rm_kind('F01F01_ET_RM_01', building_type: 'subway')
+    assert_equal :other, catalog.rm_kind('F01F01_IP_RM_23', building_type: 'subway')
+  end
+
+  def test_missing_catalog_uses_requested_static_rules
+    Dir.mktmpdir do |directory|
+      catalog = Catalog.load(path: File.join(directory, 'tag_catalog.json'))
+
+      assert_equal :door, catalog.rm_kind('F01F01_RM_DR', building_type: 'subway')
+      assert catalog.modeling_obstacle?('F01F01_IS_PL', building_type: 'public')
+      assert_equal :door, catalog.modeling_kind('F01F01_IS_DR', building_type: 'public')
+      assert_equal :window, catalog.modeling_kind('F01F01_IS_WD', building_type: 'public')
+      assert_equal :structure, catalog.modeling_kind('F01F01_IS_WL', building_type: 'public')
+      assert catalog.modeling_obstacle?('F01F01_MV_FC_01', building_type: 'public')
+      assert catalog.modeling_obstacle?('F01F01_MV_FC_03', building_type: 'public')
+      refute catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'public')
+      assert catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'subway')
+      refute_nil catalog.error
+      assert_equal :fallback, catalog.source
+    end
+  end
+
+  def test_shared_file_is_loaded_as_utf8_json
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, 'tag_catalog.json')
+      File.write(path, JSON.generate(categories: [row('공공시설건물', 'MV', 'FC_09', '계단')]))
+
+      catalog = Catalog.load(path: path)
+
+      assert catalog.modeling_obstacle?('F01F01_MV_FC_09', building_type: '공공기관')
+      refute catalog.modeling_obstacle?('F01F01_MV_FC_01', building_type: 'public')
+      assert_equal path, catalog.source
+    end
+  end
+
+  private
+
+  def row(division, major_code, minor_code, minor_category)
+    {
+      'division' => division,
+      'major_code' => major_code,
+      'minor_code' => minor_code,
+      'minor_category' => minor_category
+    }
+  end
+end

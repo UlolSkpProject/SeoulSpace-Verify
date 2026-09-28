@@ -189,7 +189,7 @@ module SeoulSpaceVerify
       payload[:captured_role] = role.to_s
       payload[:message] = "#{inspection_label(role)} Group을 지정했습니다."
       if role.to_s == 'bounding_box' && !payload.dig(:targets, :modeling)
-        payload[:message] += ' Bounding Box 점검에는 Modeling 그룹도 지정하세요.'
+        payload[:message] += ' Modeling Bounds 일치 검사를 사용하려면 Modeling 그룹도 지정하세요.'
       end
       payload
     end
@@ -226,6 +226,9 @@ module SeoulSpaceVerify
 
       if @inspection_type == 'bounding_box'
         root = @bounding_box_target[:entity]
+        unless valid_bounding_box_target?(@modeling_target, Sketchup.active_model)
+          return selection_error('전체 Bounding Box 점검에는 Modeling Group을 지정하세요.')
+        end
         modeling_root = @modeling_target[:entity]
         paths = bounding_box_target_paths
         result = bounding_box_inspector.inspect(root, modeling_root, paths)
@@ -256,7 +259,8 @@ module SeoulSpaceVerify
     def start_selected_group_inspection(
       rule_ids = nil,
       inspection_type = nil,
-      overlap_scope = 'all'
+      overlap_scope = 'all',
+      building_type = nil
     )
       @inspection_type = normalize_inspection_type(inspection_type)
       @overlap_scope = normalize_overlap_scope(overlap_scope)
@@ -267,15 +271,28 @@ module SeoulSpaceVerify
       return selection_state unless selection_state[:ok]
 
       selected_rule_ids = if rule_ids.nil?
-                            inspection_rule_definitions.keys.map(&:to_s)
+                            inspection_rule_definitions.keys.map(&:to_s) - ['rm_modeling_overlap']
                           else
                             Array(rule_ids).map(&:to_s).reject(&:empty?)
                           end
       return selection_error('점검할 항목을 하나 이상 선택하세요.') if selected_rule_ids.empty?
+      rm_modeling_overlap = selected_rule_ids.include?('rm_modeling_overlap')
+      if rm_modeling_overlap
+        return selection_error('Modeling과 겹침 검사는 RM 검사에서만 사용할 수 있습니다.') unless @inspection_type == 'rm'
+        unless valid_bounding_box_target?(@modeling_target, Sketchup.active_model)
+          return selection_error('Modeling과 겹침 검사에는 Modeling Group을 지정하세요.')
+        end
+        building_type = normalize_building_type(building_type)
+      end
+      bounding_box_model_bounds = selected_rule_ids.include?('bounding_box_model_bounds')
+      if @inspection_type == 'bounding_box' && bounding_box_model_bounds &&
+         !valid_bounding_box_target?(@modeling_target, Sketchup.active_model)
+        return selection_error('Modeling Bounds 일치 검사에는 Modeling Group을 지정하세요.')
+      end
 
       if @inspection_type == 'bounding_box'
         root = @bounding_box_target[:entity]
-        modeling_root = @modeling_target[:entity]
+        modeling_root = @modeling_target && @modeling_target[:entity]
         paths = bounding_box_target_paths
         @inspection_session = bounding_box_inspector.begin_inspection(
           root,
@@ -287,13 +304,21 @@ module SeoulSpaceVerify
         @inspected_bounding_box_paths = paths
       else
         root = target_for(@inspection_type)[:entity]
-        @inspection_session = @inspector.begin_inspection(
+        inspection_arguments = [
           root,
           target_ancestor_path(@inspection_type),
           selected_rule_ids,
           @inspection_type,
           @overlap_scope
-        )
+        ]
+        if rm_modeling_overlap
+          inspection_arguments.concat([
+            @modeling_target[:entity],
+            @modeling_target[:ancestor_path],
+            building_type
+          ])
+        end
+        @inspection_session = @inspector.begin_inspection(*inspection_arguments)
       end
       @inspected_root = root
       @inspection_rule_ids = selected_rule_ids
@@ -305,9 +330,15 @@ module SeoulSpaceVerify
         total: @inspection_session.total_steps,
         solid_count: @inspection_session.solid_count,
         overlap_pair_count: @inspection_session.overlap_pair_count,
+        rm_modeling_overlap_pair_count: if @inspection_session.respond_to?(:rm_modeling_overlap_pair_count)
+                                          @inspection_session.rm_modeling_overlap_pair_count
+                                        else
+                                          0
+                                        end,
         selected_rule_ids: selected_rule_ids,
         inspection_type: @inspection_type,
         overlap_scope: @overlap_scope,
+        building_type: building_type,
         selections: selection_state[:selections]
       }
     rescue StandardError => e
@@ -339,8 +370,19 @@ module SeoulSpaceVerify
     end
 
     def cancel_modeling_inspection
-      @inspection_session.cancel if @inspection_session&.respond_to?(:cancel)
-      @inspection_session = nil
+      session = @inspection_session
+      return selection_error("진행 중인 #{inspection_label} 점검이 없습니다.") unless session
+
+      begin
+        payload = session.cancel if session.respond_to?(:cancel)
+      ensure
+        @inspection_session = nil
+      end
+      payload = { ok: true, completed: true, cancelled: true } unless payload.is_a?(Hash)
+      payload.merge(
+        inspection_type: @inspection_type,
+        selections: selection_payload(@inspection_type)[:selections]
+      )
     end
 
     def remove_edge_materials(inspection_type = nil)
@@ -622,7 +664,7 @@ module SeoulSpaceVerify
       @overlap_scope = @inspection_overlap_scopes.fetch(type, 'all')
       if type == 'bounding_box'
         @inspected_root = @bounding_box_target[:entity]
-        @inspected_modeling_root = @modeling_target[:entity]
+        @inspected_modeling_root = @modeling_target && @modeling_target[:entity]
         @inspected_bounding_box_paths = bounding_box_target_paths
       else
         @inspected_root = target_for(type)[:entity]
@@ -756,12 +798,8 @@ module SeoulSpaceVerify
       modeling = valid_bounding_box_target?(@modeling_target, model) ? @modeling_target[:entity] : nil
       @bounding_box_target = nil unless bounding_box
       @modeling_target = nil unless modeling
-      message = if !bounding_box && !modeling
-                  'Bounding Box와 Modeling Group을 각각 지정하세요.'
-                elsif !bounding_box
+      message = if !bounding_box
                   'Bounding Box Group을 지정하세요.'
-                elsif !modeling
-                  'Modeling Group을 지정하세요.'
                 elsif bounding_box == modeling
                   'Bounding Box와 Modeling에는 서로 다른 Group을 지정하세요.'
                 end
@@ -842,7 +880,7 @@ module SeoulSpaceVerify
     def bounding_box_target_paths
       {
         bounding_box: @bounding_box_target[:ancestor_path],
-        modeling: @modeling_target[:ancestor_path]
+        modeling: @modeling_target ? @modeling_target[:ancestor_path] : []
       }
     end
 
@@ -860,6 +898,14 @@ module SeoulSpaceVerify
 
     def normalize_overlap_scope(overlap_scope)
       overlap_scope.to_s == 'visible' ? 'visible' : 'all'
+    end
+
+    def normalize_building_type(building_type)
+      value = building_type.to_s
+      return 'public' if %w[public 공공기관 공공시설건물].include?(value)
+      return 'subway' if %w[subway 지하철].include?(value)
+
+      raise ArgumentError, '공간 구분을 선택하세요.'
     end
 
     def inspection_label(inspection_type = @inspection_type)
