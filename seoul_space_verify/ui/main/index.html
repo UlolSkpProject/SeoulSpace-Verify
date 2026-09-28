@@ -73,7 +73,7 @@
                 <label class="inspection-option" for="check-reversed-face"><input id="check-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small><small class="option-duration">형상이 복잡할수록 처리 시간이 길어질 수 있습니다.</small></span></label>
                 <div class="inspection-option inspection-option-with-scope">
                   <input id="check-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
-                  <span><label for="check-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small><small class="option-duration severe">Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.</small>
+                  <span><label for="check-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small><small class="option-duration severe">Solid가 많을 경우 처리 시간이 상당히 길어질 수 있습니다.</small>
                     <select id="solid-overlap-scope" class="inspection-scope-select" aria-label="Modeling Solid 겹침 검사 범위" disabled><option value="all">전체</option><option value="visible">표시된 Solid만</option></select>
                   </span>
                 </div>
@@ -92,12 +92,18 @@
                 <label class="inspection-option" for="check-rm-reversed-face"><input id="check-rm-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><strong>뒤집힌 Face 검사</strong><small>말단 Solid의 Face 방향</small><small class="option-duration">형상이 복잡할수록 처리 시간이 길어질 수 있습니다.</small></span></label>
                 <div class="inspection-option inspection-option-with-scope">
                   <input id="check-rm-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">
-                  <span><label for="check-rm-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small><small class="option-duration severe">Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.</small>
+                  <span><label for="check-rm-solid-overlap"><strong>Solid 겹침 검사</strong></label><small>말단 Solid의 체적 교차</small><small class="option-duration severe">Solid가 많을 경우 처리 시간이 상당히 길어질 수 있습니다.</small>
                     <select id="rm-solid-overlap-scope" class="inspection-scope-select" aria-label="RM Solid 겹침 검사 범위" disabled><option value="all">전체</option><option value="visible">표시된 Solid만</option></select>
                   </span>
                 </div>
+                <div class="inspection-option rm-modeling-overlap-card">
+                  <input id="check-rm-modeling-overlap" data-inspection-rule type="checkbox" value="rm_modeling_overlap">
+                  <span><label for="check-rm-modeling-overlap"><strong>Modeling과 겹침 검사</strong></label><small id="rm-modeling-overlap-description" data-default-description="문·창문·계단·기타공간 RM과 구조·이동시설 Modeling">문·창문·계단·기타공간 RM과 구조·이동시설 Modeling</small>
+                    <span class="rm-modeling-controls"><label for="rm-building-type">공간 구분</label><select id="rm-building-type" class="building-type-select" aria-label="RM Modeling 겹침 검사 공간 구분" disabled><option value="">선택</option><option value="subway">지하철</option><option value="public">공공기관</option></select></span>
+                  </span>
+                </div>
               </div>
-              <small class="card-rule-count" data-option-count="rm">3 / 5개 선택</small>
+              <small class="card-rule-count" data-option-count="rm">3 / 6개 선택</small>
               <button id="nav-rm" class="inspection-view-button" data-inspection-type="rm" type="button" aria-pressed="false" disabled>결과 보기</button>
             </article>
             <article class="inspection-type-card" data-card-type="bounding_box">
@@ -108,7 +114,7 @@
                 <label class="inspection-option" for="check-bounding-box-solid-aabb"><input id="check-bounding-box-solid-aabb" data-inspection-rule type="checkbox" value="bounding_box_solid_aabb" checked><span><strong>Solid Group · AABB</strong><small>Solid와 축 정렬 직육면체</small></span></label>
                 <label class="inspection-option" for="check-bounding-box-center"><input id="check-bounding-box-center" data-inspection-rule type="checkbox" value="bounding_box_center" checked><span><strong>중심 좌표 확인</strong><small>X, Y 좌표가 0, 0인지 확인</small></span></label>
                 <label class="inspection-option" for="check-bounding-box-material"><input id="check-bounding-box-material" data-inspection-rule type="checkbox" value="bounding_box_material" checked><span><strong>내부 재질 확인</strong><small>Face 앞·뒷면과 Edge</small></span></label>
-                <label class="inspection-option" for="check-bounding-box-model-bounds"><input id="check-bounding-box-model-bounds" data-inspection-rule type="checkbox" value="bounding_box_model_bounds" checked><span><strong>Modeling Bounds 일치</strong><small>실제 Modeling Group과 비교</small></span></label>
+                <label class="inspection-option" for="check-bounding-box-model-bounds"><input id="check-bounding-box-model-bounds" data-inspection-rule type="checkbox" value="bounding_box_model_bounds" checked><span><strong>Modeling Bounds 일치</strong><small id="bounding-box-model-bounds-description" data-default-description="실제 Modeling Group과 비교">실제 Modeling Group과 비교</small></span></label>
                 <label class="inspection-option" for="check-bounding-box-tag"><input id="check-bounding-box-tag" data-inspection-rule type="checkbox" value="bounding_box_tag" checked><span><strong>Bounding Box 태그</strong><small>그룹에 boundingbox 태그 지정</small></span></label>
               </div>
               <small class="card-rule-count" data-option-count="bounding_box">5 / 5개 선택</small>
@@ -117,6 +123,7 @@
           </div>
           <div class="inspection-run">
             <span id="overall-status" class="status"><i aria-hidden="true"></i> 선택 필요</span>
+            <button id="cancel-inspection-button" class="secondary-button" type="button" hidden>검사 취소</button>
             <button id="inspect-button" class="primary-button" type="button" disabled>점검 실행</button>
           </div>
         </section>
@@ -144,7 +151,7 @@
               <strong id="summary-status">-</strong>
             </div>
             <div>
-              <span>오류</span>
+              <span>검출 항목</span>
               <strong id="summary-count">0</strong>
             </div>
             <div>

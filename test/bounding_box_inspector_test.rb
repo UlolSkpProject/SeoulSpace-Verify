@@ -197,6 +197,27 @@ class BoundingBoxInspectorTest < Minitest::Test
     assert_equal [1.0, 0.0], @inspector.world_center_xy(bounding_box)
   end
 
+  def test_cancel_returns_completed_and_unstarted_rule_statuses
+    bounding_box = box_group('BoundingBox')
+    session = @inspector.begin_inspection(
+      bounding_box,
+      nil,
+      [],
+      %w[bounding_box_solid_aabb bounding_box_material bounding_box_tag]
+    )
+
+    session.advance
+    cancelled = session.cancel
+
+    assert cancelled[:cancelled]
+    assert_equal 1, cancelled[:current]
+    assert_equal 3, cancelled[:total]
+    assert_equal %w[completed cancelled cancelled],
+                 cancelled[:inspection][:rules].map { |rule| rule[:status] }
+    assert cancelled[:inspection][:cancelled]
+    refute cancelled[:inspection][:passed]
+  end
+
   def test_model_bounds_use_transformed_geometry_instead_of_rotated_definition_bounds
     bounding_box = box_group('BoundingBox')
     rotation = Transformation.new(angle: Math::PI / 4.0)

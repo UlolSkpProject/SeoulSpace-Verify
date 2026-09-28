@@ -27,6 +27,7 @@ module SeoulSpaceVerify
         operation_started: true,
         temporary_entities: [],
         shells_by_context: {},
+        allowed_context_ids: Array(contexts).to_h { |context| [context.object_id, true] },
         target_entities: target_entities
       }
       workspace = target_entities.add_group
@@ -40,22 +41,6 @@ module SeoulSpaceVerify
       @session[:workspace] = workspace
       @session[:workspace_entities] = workspace_entities
 
-      Array(contexts).uniq.each do |context|
-        descriptors = shell_descriptors(context)
-        raise 'Solid를 연결된 Shell로 분리할 수 없습니다.' if descriptors.empty?
-
-        @session[:shells_by_context][context.object_id] = descriptors.each_with_index.map do |descriptor, index|
-          shell_group = build_shell_operand(
-            descriptor,
-            workspace_entities,
-            @session[:temporary_entities]
-          )
-          raise 'Solid Shell 검사 복사본을 만들 수 없습니다.' unless shell_group
-
-          tag_shell(shell_group, context, index)
-          descriptor.merge(group: shell_group)
-        end
-      end
       true
     rescue StandardError
       end_session
@@ -102,6 +87,45 @@ module SeoulSpaceVerify
       pairs
     rescue StandardError
       []
+    end
+
+    def candidate_cross_pairs(first_contexts, second_contexts)
+      first = bounded_contexts(first_contexts)
+      second = bounded_contexts(second_contexts)
+      events = first.map { |item| [item[1][:min][0], :first, item] } +
+               second.map { |item| [item[1][:min][0], :second, item] }
+      active = { first: [], second: [] }
+      pairs = []
+
+      events.sort_by(&:first).each do |minimum_x, side, current|
+        active.each_value do |items|
+          items.reject! { |_context, bounds| bounds[:max][0] - minimum_x <= LINEAR_TOLERANCE_INCHES }
+        end
+        other_side = side == :first ? :second : :first
+        active[other_side].each do |candidate|
+          next unless bounds_overlap_with_volume?(candidate[1], current[1])
+
+          pairs << (side == :first ? [current[0], candidate[0]] : [candidate[0], current[0]])
+        end
+        active[side] << current
+      end
+      pairs
+    rescue StandardError
+      []
+    end
+
+    def release_contexts(contexts)
+      return false unless @session
+
+      Array(contexts).compact.uniq.each do |context|
+        shells = @session[:shells_by_context].delete(context.object_id)
+        Array(shells).each do |shell|
+          group = shell[:group]
+          @session[:temporary_entities].delete(group)
+          erase_temporary_entities([group])
+        end
+      end
+      true
     end
 
     def inspect_pair(first, second, target_entities, overlay_parent_transformation = nil)
@@ -168,11 +192,9 @@ module SeoulSpaceVerify
     end
 
     def inspect_prepared_pair(first, second, overlay_parent_transformation)
-      first_shells = @session[:shells_by_context][first.object_id]
-      second_shells = @session[:shells_by_context][second.object_id]
-      if first_shells.nil? || second_shells.nil?
-        return failure('Solid 검사 세션에서 원본 Solid를 찾을 수 없습니다.')
-      end
+      first_shells = prepared_shells(first)
+      second_shells = prepared_shells(second)
+      return failure('Solid를 연결된 Shell로 분리할 수 없습니다.') if first_shells.empty? || second_shells.empty?
 
       shell_pairs = shell_candidate_pairs(first_shells, second_shells)
       return overlap_result(0.0, nil) if shell_pairs.empty?
@@ -186,6 +208,29 @@ module SeoulSpaceVerify
       end
     rescue StandardError => e
       failure("#{e.class}: #{e.message}")
+    end
+
+    def prepared_shells(context)
+      cached = @session[:shells_by_context][context.object_id]
+      return cached if cached
+      unless @session[:allowed_context_ids][context.object_id]
+        raise 'Solid 검사 세션에서 원본 Solid를 찾을 수 없습니다.'
+      end
+
+      descriptors = shell_descriptors(context)
+      raise 'Solid를 연결된 Shell로 분리할 수 없습니다.' if descriptors.empty?
+
+      @session[:shells_by_context][context.object_id] = descriptors.each_with_index.map do |descriptor, index|
+        shell_group = build_shell_operand(
+          descriptor,
+          @session[:workspace_entities],
+          @session[:temporary_entities]
+        )
+        raise 'Solid Shell 검사 복사본을 만들 수 없습니다.' unless shell_group
+
+        tag_shell(shell_group, context, index)
+        descriptor.merge(group: shell_group)
+      end
     end
 
     def inspect_pair_by_shells(
@@ -346,6 +391,13 @@ module SeoulSpaceVerify
     def shell_candidate_pairs(first_shells, second_shells)
       first_shells.product(second_shells).filter_map do |first, second|
         [first, second] if bounds_overlap_with_volume?(first[:bounds], second[:bounds])
+      end
+    end
+
+    def bounded_contexts(contexts)
+      Array(contexts).select { |context| context[:leaf] && context[:solid] }.filter_map do |context|
+        bounds = transformed_bounds(context)
+        [context, bounds] if bounds
       end
     end
 

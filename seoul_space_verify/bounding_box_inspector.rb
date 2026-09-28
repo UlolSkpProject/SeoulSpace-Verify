@@ -55,8 +55,11 @@ module SeoulSpaceVerify
         return completed_payload if complete?
 
         step = @steps.fetch(@current_step)
+        rule = @inspector.send(:rule_result, step[:rule_id])
+        rule[:status] = 'running'
         step[:action].call
         @current_step += 1
+        rule[:status] = 'completed'
         payload = {
           ok: true,
           completed: complete?,
@@ -78,7 +81,13 @@ module SeoulSpaceVerify
         @current_step >= total_steps
       end
 
-      def cancel; end
+      def cancel
+        return cancelled_payload if @cancelled
+
+        @cancelled = true
+        @inspector.send(:cancel_incomplete_rules)
+        cancelled_payload
+      end
 
       private
 
@@ -90,6 +99,20 @@ module SeoulSpaceVerify
           total: total_steps,
           percent: 100,
           label: '점검 완료',
+          issue_count: @inspector.send(:current_issue_count),
+          inspection: @inspector.send(:inspection_result, @bounding_box)
+        }
+      end
+
+      def cancelled_payload
+        {
+          ok: true,
+          completed: true,
+          cancelled: true,
+          current: @current_step,
+          total: total_steps,
+          percent: total_steps.zero? ? 0 : ((@current_step.to_f / total_steps) * 100).round,
+          label: '점검 취소됨',
           issue_count: @inspector.send(:current_issue_count),
           inspection: @inspector.send(:inspection_result, @bounding_box)
         }
@@ -421,6 +444,7 @@ module SeoulSpaceVerify
           id: key.to_s,
           title: definition[:title],
           description: definition[:description],
+          status: 'pending',
           count: 0,
           truncated: false,
           show_details: true,
@@ -459,16 +483,25 @@ module SeoulSpaceVerify
 
     def inspection_result(root)
       active_rules = @active_rule_ids.map { |key| @rules.fetch(key) }
+      cancelled = active_rules.any? { |rule| rule[:status] == 'cancelled' }
       {
         ok: true,
         root: entity_summary(root),
-        modeling_root: entity_summary(@modeling_group),
+        modeling_root: @modeling_group && entity_summary(@modeling_group),
         model_bounds_match: !!(@bounding_box_bounds && @modeling_bounds &&
           bounds_equal?(@bounding_box_bounds, @modeling_bounds)),
-        passed: active_rules.all? { |rule| rule[:count].zero? },
+        cancelled: cancelled,
+        passed: !cancelled && active_rules.all? { |rule| rule[:count].zero? },
         issue_count: current_issue_count,
         rules: active_rules
       }
+    end
+
+    def cancel_incomplete_rules
+      @active_rule_ids.each do |rule_id|
+        rule = @rules.fetch(rule_id)
+        rule[:status] = 'cancelled' unless rule[:status] == 'completed'
+      end
     end
 
     def each_entity(group, &block)

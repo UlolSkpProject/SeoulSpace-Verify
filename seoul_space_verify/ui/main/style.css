@@ -248,6 +248,24 @@ h2 {
   background: var(--danger);
 }
 
+.status.warning {
+  color: var(--warning);
+  border-color: rgba(240, 195, 106, 0.4);
+}
+
+.status.warning i {
+  background: var(--warning);
+}
+
+.status.cancelled {
+  color: var(--warning);
+  border-color: rgba(240, 195, 106, 0.4);
+}
+
+.status.cancelled i {
+  background: var(--warning);
+}
+
 .workspace-content {
   flex: 1 1 0;
   min-height: 0;
@@ -634,6 +652,26 @@ h2 {
   min-width: 0;
 }
 
+.inspection-option > span {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+}
+
+.inspection-option > span > small:not(.option-duration) {
+  justify-self: end;
+  margin-top: 0;
+  text-align: right;
+}
+
+.inspection-option > span > .option-duration,
+.inspection-option > span > .inspection-scope-select,
+.inspection-option > span > .rm-modeling-controls {
+  grid-column: 1 / -1;
+}
+
 .inspection-option strong {
   overflow: hidden;
   font-size: 11px;
@@ -678,6 +716,53 @@ h2 {
   opacity: 0.55;
 }
 
+.rm-modeling-controls {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 7px;
+}
+
+.rm-modeling-controls > label {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.building-type-select {
+  flex: 0 0 auto;
+  max-width: 116px;
+  height: 22px;
+  padding: 0 20px 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface-raised);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.inspection-option-with-scope .inspection-scope-select {
+  margin-top: 7px;
+}
+
+.building-type-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.building-type-select:disabled {
+  color: var(--muted);
+  cursor: default;
+  opacity: 0.55;
+}
+
+.building-type-select.selection-required {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
 .primary-button,
 .secondary-button,
 .danger-button {
@@ -695,15 +780,23 @@ h2 {
   font-weight: 700;
 }
 
-.primary-button:hover:not(:disabled) {
+.primary-button:hover:not(:disabled):not(.selection-required) {
   background: #3a68a2;
 }
 
-.primary-button:disabled {
+.primary-button:disabled,
+.primary-button.selection-required {
   border-color: var(--border);
   color: #666d67;
   background: var(--surface-raised);
+}
+
+.primary-button:disabled {
   cursor: default;
+}
+
+.primary-button.selection-required {
+  cursor: pointer;
 }
 
 .primary-button.compact,
@@ -835,6 +928,14 @@ h2 {
   color: var(--danger);
 }
 
+.result-summary strong.warning {
+  color: var(--warning);
+}
+
+.result-summary strong.cancelled {
+  color: var(--warning);
+}
+
 .inspection-progress {
   margin-top: 10px;
   padding: 12px 14px;
@@ -945,6 +1046,16 @@ h2 {
   background: var(--danger-soft);
 }
 
+.rule-card.warning .rule-icon {
+  color: var(--warning);
+  background: rgba(240, 195, 106, 0.14);
+}
+
+.rule-card.cancelled .rule-icon {
+  color: var(--warning);
+  background: rgba(240, 195, 106, 0.14);
+}
+
 .rule-title strong,
 .rule-title span {
   display: block;
@@ -964,6 +1075,14 @@ h2 {
 
 .rule-card.fail .rule-count {
   color: var(--danger);
+}
+
+.rule-card.warning .rule-count {
+  color: var(--warning);
+}
+
+.rule-card.cancelled .rule-count {
+  color: var(--warning);
 }
 
 .issue-list {
@@ -1028,6 +1147,11 @@ h2 {
   background: var(--danger-soft);
 }
 
+.material-check.warning .material-check-icon {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
 .material-check-title strong,
 .material-check-title span {
   display: block;
@@ -1058,6 +1182,10 @@ h2 {
 
 .material-check.fail .material-check-count {
   color: var(--danger);
+}
+
+.material-check.warning .material-check-count {
+  color: var(--warning);
 }
 
 .action-progress {

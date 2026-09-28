@@ -22,11 +22,12 @@ class UIMainMarkupTest < Minitest::Test
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     assert_equal 2, html.scan('형상이 복잡할수록 처리 시간이 길어질 수 있습니다.').length
-    assert_equal 2, html.scan('Solid가 많을 경우 검사에 상당한 시간이 필요할 수 있습니다.').length
+    assert_equal 2, html.scan('Solid가 많을 경우 처리 시간이 상당히 길어질 수 있습니다.').length
     assert_equal 2, html.scan('class="option-duration"').length
     assert_equal 2, html.scan('class="option-duration severe"').length
     assert_includes style, '.inspection-option .option-duration'
     assert_includes style, '.inspection-option .option-duration.severe'
+    assert_includes style, '.inspection-option-with-scope .inspection-scope-select'
   end
 
   def test_target_name_ids_match_role_keys
@@ -72,10 +73,14 @@ class UIMainMarkupTest < Minitest::Test
 
   def test_material_rule_and_detail_cards_are_collapsible
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     assert_includes script, "var collapsible = hasChecks || details !== '';"
     assert_includes script, 'class="material-check-toggle"'
     assert_includes script, "querySelectorAll('.material-check-toggle:not(:disabled)')"
+    assert_includes script, "var warning = !passed && check.severity === 'warning';"
+    assert_includes style, '.material-check.warning .material-check-icon'
+    assert_includes style, '.material-check.warning .material-check-count'
   end
 
   def test_group_focus_modes_are_wired_for_solid_raw_and_missing_material_rows
@@ -91,10 +96,11 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "'missing_back_face_material'"
     assert_includes script, "'back_face_material'"
     assert_includes script, "'reversed_face'"
-    assert_includes script, '뒤집힌 Face만 표시'
+    assert_includes script, '해당 Solid Group에 Focus하고 뒤집힌 Face 선택'
     assert_includes script, '뒷면 재질 오류 Face만 표시'
     assert_includes script, 'data-focus-mode="solid_group"'
     assert_includes script, 'data-focus-mode="group_entities"'
+    assert_includes script, 'data-focus-mode="group_face_selection"'
     assert_includes script, 'data-focus-entity-ids="'
     assert_includes script, "focusCard.getAttribute('data-focus-mode') || ''"
     assert_includes script, "focusCard.getAttribute('data-focus-entity-ids')"
@@ -145,7 +151,8 @@ class UIMainMarkupTest < Minitest::Test
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
-    assert_includes script, "var passed = hasResult && result.passed === true;"
+    assert_includes script, 'var hasWarnings = hasResult && Number(result.warning_count || 0) > 0;'
+    assert_includes script, 'var passed = hasResult && result.passed === true && !hasWarnings;'
     assert_includes script, "card.classList.toggle('result-pass', passed);"
     assert_includes script, "card.classList.toggle('result-warning', needsAttention);"
     assert_includes script, "button.classList.toggle('has-result', hasResult);"
@@ -170,8 +177,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_equal 2, html.scan('<strong>Edge 검사</strong>').length
     assert_equal 2, html.scan('<small>Material · Soften Coplanar</small>').length
     assert_includes html, 'data-option-count="modeling">3 / 5개 선택'
-    assert_includes html, 'data-option-count="rm">3 / 5개 선택'
-    assert_includes script, "description: '선택한 RM 그룹의 Solid Group, 재질, Edge, 뒤집힌 Face, Solid 겹침을 점검합니다.'"
+    assert_includes html, 'data-option-count="rm">3 / 6개 선택'
+    assert_includes script, "description: '선택한 RM 그룹의 구조와 Modeling 간 체적 겹침을 포함해 점검합니다.'"
 
     assert_includes script, "check.id === 'soften_coplanar'"
     assert_includes script, 'id="disable-soften-coplanar-button"'
@@ -180,6 +187,82 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes dialog, "dlg.add_action_callback('disableSoftenCoplanar')"
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
     assert_includes dialog, "dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|"
+  end
+
+
+  def test_rm_modeling_overlap_has_separate_card_building_selector_and_bridge_argument
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes html, 'class="inspection-option rm-modeling-overlap-card"'
+    assert_includes html, 'value="rm_modeling_overlap"'
+    assert_includes html, 'id="rm-building-type"'
+    assert_includes html, '<option value="subway">지하철</option>'
+    assert_includes html, '<option value="public">공공기관</option>'
+    refute_includes html, '기타공간 → 문 → 창문 → 계단 순으로 검사합니다.'
+    assert_includes script, 'buildingTypeFor(type)'
+    assert_includes script, "input.value === 'rm_modeling_overlap'"
+    assert_includes script, 'function rulesMarkup(rules)'
+    assert_includes script, "rule.severity_groups.forEach"
+    assert_includes script, "severity: 'error'"
+    assert_includes script, "severity: 'warning'"
+    assert_operator script.index("title: 'Modeling과 겹침 검사 · Error'"), :<,
+                    script.index("title: 'Modeling과 겹침 검사 · Warning'")
+    assert_includes dialog, 'inspection_type, overlap_scope, building_type|'
+  end
+
+  def test_dependent_rules_and_parent_inspection_checkboxes_control_availability
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "input.value === 'rm_modeling_overlap' ||"
+    assert_includes script, "input.value === 'bounding_box_model_bounds'"
+    assert_includes script, '!inspectionTypeSelected(type)'
+    assert_includes script, '(requiresModeling && !targetSelections.modeling)'
+    assert_includes script, "selected.indexOf('bounding_box_model_bounds')"
+    assert_includes html, 'id="rm-modeling-overlap-description" data-default-description='
+    assert_includes html, 'id="bounding-box-model-bounds-description" data-default-description='
+    assert_includes script, "var requiresModelingText = 'Modeling Group을 선택해야 검사할 수 있습니다.';"
+    assert_includes script, "description.getAttribute('data-default-description')"
+    assert_includes style, '.inspection-option > span > small:not(.option-duration)'
+    assert_includes style, 'text-align: right;'
+  end
+
+  def test_missing_rm_building_type_redirects_inspect_click_to_selector
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'var promptForBuildingType = !inspectionRunning && runnableExceptBuildingType && missingBuildingType;'
+    assert_includes script, "elements.inspect.classList.toggle('selection-required', promptForBuildingType);"
+    assert_includes script, "elements.inspect.setAttribute('aria-disabled', String(!runnable));"
+    assert_includes script, "elements.inspect.classList.contains('selection-required')"
+    assert_includes script, 'focusRmBuildingType();'
+    assert_includes script, 'elements.rmBuildingType.showPicker();'
+    assert_includes style, '.primary-button.selection-required'
+    assert_includes style, '.building-type-select.selection-required'
+  end
+
+  def test_group_material_description_explains_face_inheritance
+    inspector = File.read(File.expand_path('../seoul_space_verify/modeling_inspector.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes inspector, "description: 'Group단위에 적용된 재질을 Face단위로 상속합니다.'"
+  end
+
+  def test_running_inspection_can_be_cancelled_and_partial_results_are_rendered
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes html, 'id="cancel-inspection-button"'
+    assert_includes script, 'global.sketchup.cancelModelingInspection();'
+    assert_includes script, 'function renderInspectionCancelled(payload)'
+    assert_includes script, "status: 'cancelled'"
+    assert_includes script, "rule.status === 'cancelled'"
+    assert_includes dialog, "dlg.add_action_callback('cancelModelingInspection')"
+    assert_includes style, '.rule-card.cancelled .rule-icon'
   end
 
   def test_all_result_actions_show_in_card_progress
@@ -230,6 +313,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '>면 일괄 뒤집기</button>'
     assert_includes script, 'global.sketchup.reverseAllReversedFaces('
     assert_includes script, 'reversedFaceEntityIds()'
+    assert_includes script, 'ids.concat(item.entity_ids.map(String))'
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces')"
     assert_includes script, "card.querySelector(':scope > .issue-list, :scope > .material-check-list')"
     assert_match(/\.rule-header-row\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) auto;/, style)
