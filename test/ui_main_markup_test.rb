@@ -73,10 +73,14 @@ class UIMainMarkupTest < Minitest::Test
 
   def test_material_rule_and_detail_cards_are_collapsible
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     assert_includes script, "var collapsible = hasChecks || details !== '';"
     assert_includes script, 'class="material-check-toggle"'
     assert_includes script, "querySelectorAll('.material-check-toggle:not(:disabled)')"
+    assert_includes script, "var warning = !passed && check.severity === 'warning';"
+    assert_includes style, '.material-check.warning .material-check-icon'
+    assert_includes style, '.material-check.warning .material-check-count'
   end
 
   def test_group_focus_modes_are_wired_for_solid_raw_and_missing_material_rows
@@ -92,10 +96,11 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "'missing_back_face_material'"
     assert_includes script, "'back_face_material'"
     assert_includes script, "'reversed_face'"
-    assert_includes script, '뒤집힌 Face만 표시'
+    assert_includes script, '해당 Solid Group에 Focus하고 뒤집힌 Face 선택'
     assert_includes script, '뒷면 재질 오류 Face만 표시'
     assert_includes script, 'data-focus-mode="solid_group"'
     assert_includes script, 'data-focus-mode="group_entities"'
+    assert_includes script, 'data-focus-mode="group_face_selection"'
     assert_includes script, 'data-focus-entity-ids="'
     assert_includes script, "focusCard.getAttribute('data-focus-mode') || ''"
     assert_includes script, "focusCard.getAttribute('data-focus-entity-ids')"
@@ -308,6 +313,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '>면 일괄 뒤집기</button>'
     assert_includes script, 'global.sketchup.reverseAllReversedFaces('
     assert_includes script, 'reversedFaceEntityIds()'
+    assert_includes script, 'ids.concat(item.entity_ids.map(String))'
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces')"
     assert_includes script, "card.querySelector(':scope > .issue-list, :scope > .material-check-list')"
     assert_match(/\.rule-header-row\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0, 1fr\) auto;/, style)

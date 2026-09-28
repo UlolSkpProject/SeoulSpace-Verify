@@ -276,7 +276,8 @@ module SeoulSpaceVerify
       },
       component: {
         title: 'Component Instance 존재',
-        description: 'Group 계층에 포함된 Component Instance를 확인합니다.'
+        description: 'Group 계층에 포함된 Component Instance를 확인합니다.',
+        severity: 'warning'
       },
       raw_geometry: {
         title: 'Raw-Geometry (Edge, Face)',
@@ -564,6 +565,7 @@ module SeoulSpaceVerify
           id: key.to_s,
           title: definition[:title],
           description: definition[:description],
+          severity: definition.fetch(:severity, 'error'),
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
@@ -612,7 +614,7 @@ module SeoulSpaceVerify
         {
           id: 'rm_modeling_overlap_warning',
           title: 'Modeling과 겹침 검사 · Warning',
-          description: '기타공간 RM과 구조/창문(IS_WD)의 체적 겹침입니다.',
+          description: '기타공간·계단 RM과 구조/창문(IS_WD)의 체적 겹침입니다.',
           severity: 'warning',
           count: 0,
           truncated: false,
@@ -930,11 +932,11 @@ module SeoulSpaceVerify
     def inspection_result(root)
       active_rules = @active_rule_ids.map { |key| @rules.fetch(key) }
       cancelled = active_rules.any? { |rule| rule[:status] == 'cancelled' }
-      warning_count = active_rules.sum do |rule|
-        Array(rule[:severity_groups]).sum do |group|
-          group[:severity] == 'warning' ? group[:count].to_i : 0
-        end
+      active_rules.each do |rule|
+        rule[:warning_count] = warning_count_for_rule(rule)
+        rule[:error_count] = rule[:count].to_i - rule[:warning_count]
       end
+      warning_count = active_rules.sum { |rule| rule[:warning_count] }
       error_count = current_issue_count - warning_count
       {
         ok: true,
@@ -948,6 +950,16 @@ module SeoulSpaceVerify
       }
     end
 
+    def warning_count_for_rule(rule)
+      severity_group_count = Array(rule[:severity_groups]).sum do |group|
+        group[:severity] == 'warning' ? group[:count].to_i : 0
+      end
+      check_count = Array(rule[:checks]).sum do |check|
+        check[:severity] == 'warning' ? check[:count].to_i : 0
+      end
+      severity_group_count + check_count
+    end
+
     def cancel_incomplete_rules
       @active_rule_ids.each do |rule_id|
         rule = @rules.fetch(rule_id)
@@ -958,7 +970,7 @@ module SeoulSpaceVerify
     def rm_modeling_overlap_disposition(rm_kind, modeling_kind)
       return :normal if rm_kind == :door && modeling_kind == :door
       return :normal if rm_kind == :window && modeling_kind == :window
-      return :warning if rm_kind == :other && modeling_kind == :window
+      return :warning if [:other, :stair].include?(rm_kind) && modeling_kind == :window
 
       :error
     end
@@ -985,13 +997,14 @@ module SeoulSpaceVerify
 
     def inspect_reversed_faces(group, path, instance_path)
       @face_orientation_inspector.reversed_faces(group).each do |face|
-        add_issue(
+        add_grouped_entity_issue(
           :reversed_face,
           'reversed_face',
-          face,
+          group,
           path,
-          'Face의 앞면이 Solid 내부를 향하고 있습니다.',
-          focus_path: instance_path
+          instance_path,
+          face,
+          '뒤집힌 Face'
         )
       end
     end

@@ -28,6 +28,18 @@ module SeoulSpaceVerify
         model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
         set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
         fit_focused_view(model)
+      when 'group_face_selection'
+        model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
+        targets = active_entities_by_id(model, focus_entity_ids)
+        faces = targets.select { |entity| face?(entity) }
+        expected_count = Array(focus_entity_ids).map(&:to_s).reject(&:empty?).uniq.length
+        if faces.length != expected_count
+          restore
+          return error('Focus할 Group 내부의 뒤집힌 Face를 찾을 수 없습니다.')
+        end
+
+        model.selection.clear
+        model.selection.add(faces)
       when 'group_entities'
         model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
         set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)

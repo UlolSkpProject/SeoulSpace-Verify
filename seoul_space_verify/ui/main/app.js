@@ -774,7 +774,10 @@
   function ruleMarkup(rule) {
     var cancelled = rule.status === 'cancelled';
     var passed = !cancelled && rule.count === 0;
-    var warning = !cancelled && rule.severity === 'warning' && rule.count > 0;
+    var warning = !cancelled && rule.count > 0 && (
+      rule.severity === 'warning' ||
+      (Number(rule.warning_count || 0) > 0 && Number(rule.error_count || 0) === 0)
+    );
     var hasChecks = Array.isArray(rule.checks);
     var details = hasChecks
       ? '<div class="material-check-list">' + rule.checks.map(materialCheckMarkup).join('') + '</div>'
@@ -822,15 +825,16 @@
 
   function materialCheckMarkup(check) {
     var passed = check.count === 0;
+    var warning = !passed && check.severity === 'warning';
     var details = check.id === 'edge_material' ? '' : issueListMarkup(check, passed);
     var collapsible = details !== '';
 
     return [
-      '<section class="material-check ', passed ? 'pass' : 'fail', '">',
+      '<section class="material-check ', passed ? 'pass' : (warning ? 'warning' : 'fail'), '">',
       '<div class="material-check-header">',
       '<button class="material-check-toggle" type="button" aria-expanded="true"',
       collapsible ? '' : ' disabled', '>',
-      '<span class="material-check-icon" aria-hidden="true">', passed ? '&#10003;' : '!', '</span>',
+      '<span class="material-check-icon" aria-hidden="true">', passed ? '&#10003;' : (warning ? '&#9888;' : '!'), '</span>',
       '<span class="material-check-title"><strong>', escapeHtml(check.title), '</strong>',
       '<span>', escapeHtml(check.description), '</span></span>',
       '</button>',
@@ -882,7 +886,12 @@
       focusTitle = '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시 · 드래그하여 오류 로그 복사';
     } else if (focusable) {
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
-      if (groupedEntityFocus) {
+      if (issue.code === 'reversed_face') {
+        focusAttribute += ' data-focus-mode="group_face_selection"';
+        focusAttribute += ' data-focus-entity-ids="' +
+          escapeHtml(Array(issue.entity_ids).map(String).join('|')) + '"';
+        focusTitle = '클릭하여 해당 Solid Group에 Focus하고 뒤집힌 Face 선택 · 드래그하여 오류 로그 복사';
+      } else if (groupedEntityFocus) {
         focusAttribute += ' data-focus-mode="group_entities"';
         var focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
           ? issue.entity_ids
@@ -893,8 +902,6 @@
           focusTitle = '클릭하여 해당 Group의 Raw-Geometry만 표시 · 드래그하여 오류 로그 복사';
         } else if (issue.code === 'back_face_material') {
           focusTitle = '클릭하여 해당 Group의 뒷면 재질 오류 Face만 표시 · 드래그하여 오류 로그 복사';
-        } else if (issue.code === 'reversed_face') {
-          focusTitle = '클릭하여 해당 Group의 뒤집힌 Face만 표시 · 드래그하여 오류 로그 복사';
         } else {
           focusTitle = '클릭하여 해당 Group의 재질 누락 Face만 표시 · 드래그하여 오류 로그 복사';
         }
@@ -921,8 +928,7 @@
       'raw_geometry',
       'unpainted_front_face',
       'missing_back_face_material',
-      'back_face_material',
-      'reversed_face'
+      'back_face_material'
     ].indexOf(issue.code) !== -1;
   }
 
@@ -1092,9 +1098,14 @@
     });
     if (!rule || !Array.isArray(rule.items)) return [];
 
-    return rule.items.map(function (item) {
-      return item && item.entity_id != null ? String(item.entity_id) : '';
-    }).filter(Boolean);
+    return rule.items.reduce(function (ids, item) {
+      if (!item) return ids;
+      if (Array.isArray(item.entity_ids)) {
+        return ids.concat(item.entity_ids.map(String));
+      }
+      if (item.entity_id != null) ids.push(String(item.entity_id));
+      return ids;
+    }, []).filter(Boolean);
   }
 
   function bindMaterialActions() {
@@ -1215,10 +1226,7 @@
       return sum + (rule ? Number(rule.count) || 0 : 0);
     }, 0);
     var warningCount = rules.reduce(function (sum, rule) {
-      if (!rule || !Array.isArray(rule.severity_groups)) return sum;
-      return sum + rule.severity_groups.reduce(function (groupSum, group) {
-        return groupSum + (group && group.severity === 'warning' ? Number(group.count) || 0 : 0);
-      }, 0);
+      return sum + (rule ? Number(rule.warning_count) || 0 : 0);
     }, 0);
     var errorCount = issueCount - warningCount;
 

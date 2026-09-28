@@ -1147,6 +1147,11 @@ h2 {
   background: var(--danger-soft);
 }
 
+.material-check.warning .material-check-icon {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
 .material-check-title strong,
 .material-check-title span {
   display: block;
@@ -1177,6 +1182,10 @@ h2 {
 
 .material-check.fail .material-check-count {
   color: var(--danger);
+}
+
+.material-check.warning .material-check-count {
+  color: var(--warning);
 }
 
 .action-progress {

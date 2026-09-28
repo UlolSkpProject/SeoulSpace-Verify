@@ -261,6 +261,52 @@ class ModelFocusServiceTest < Minitest::Test
     refute other.hidden?
   end
 
+  def test_group_face_selection_hides_rest_without_hiding_group_entities
+    face_class = Struct.new(:persistent_id, :valid?) do
+      def typename
+        'Face'
+      end
+    end
+    other_class = Struct.new(:persistent_id, :hidden) do
+      def hidden?
+        hidden == true
+      end
+
+      def valid?
+        true
+      end
+    end
+    original_selection = FakeEntity.new(true)
+    face_a = face_class.new(11, true)
+    face_b = face_class.new(12, true)
+    other = other_class.new(13, false)
+    model = GroupEntityFocusModel.new(
+      active_entities: [face_a, face_b, other],
+      active_path: [:existing_context],
+      selection: [original_selection],
+      inactive_hidden: false,
+      draw_hidden_objects: true
+    )
+    service = SeoulSpaceVerify::ModelFocusService.new
+
+    result = service.focus(model, '10.20', 'group_face_selection', %w[11 12])
+
+    assert result[:ok]
+    assert_equal ['resolved:10.20'], model.active_path
+    assert_equal true, model.rendering_options['InactiveHidden']
+    assert_equal true, model.rendering_options['DrawHiddenObjects']
+    assert_equal [face_a, face_b], model.selection
+    refute other.hidden?
+
+    restored = service.restore
+
+    assert restored[:ok]
+    assert_equal [:existing_context], model.active_path
+    assert_equal false, model.rendering_options['InactiveHidden']
+    assert_equal [original_selection], model.selection
+    refute other.hidden?
+  end
+
   def test_missing_focus_path_does_not_leave_focus_state_active
     model = FakeModel.new(
       active_path: nil,

@@ -141,7 +141,9 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'Raw-Geometry (Edge, Face)', solid_checks.fetch('raw_geometry')[:title]
     assert_equal 1, solid_checks.fetch('non_solid_leaf')[:count]
     assert_equal 1, solid_checks.fetch('component')[:count]
+    assert_equal 'warning', solid_checks.fetch('component')[:severity]
     assert_equal 1, solid_checks.fetch('raw_geometry')[:count]
+    assert_equal 1, result[:warning_count]
 
     codes = all_issue_codes(result)
     %w[
@@ -335,12 +337,15 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal '앞면 재질이 누락된 Face 2개가 있습니다.', first[:message]
   end
 
-  def test_reversed_face_is_reported_with_leaf_group_focus_path
-    reversed_face = entity('Face', material: :front)
+  def test_reversed_faces_are_grouped_by_solid_leaf
+    reversed_faces = [
+      entity('Face', material: :front),
+      entity('Face', material: :front)
+    ]
     orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) { |_group| [reversed_face] }
+    orientation_inspector.define_singleton_method(:reversed_faces) { |_group| reversed_faces }
     inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
-    leaf = group('Leaf', entities: [reversed_face], solid: true)
+    leaf = group('Leaf', entities: reversed_faces, solid: true)
     root = group('Modeling', entities: [leaf])
 
     result = inspector.inspect(root)
@@ -348,7 +353,9 @@ class ModelingInspectorTest < Minitest::Test
 
     assert_equal 1, rule[:count]
     assert_equal 'reversed_face', rule[:items].first[:code]
-    assert_equal reversed_face.persistent_id, rule[:items].first[:entity_id]
+    assert_equal leaf.persistent_id, rule[:items].first[:entity_id]
+    assert_equal reversed_faces.map(&:persistent_id), rule[:items].first[:entity_ids]
+    assert_equal '뒤집힌 Face 2개가 있습니다.', rule[:items].first[:message]
     assert_equal [root, leaf].map(&:persistent_id).join('.'), rule[:items].first[:focus_pid_path]
   end
 
@@ -640,6 +647,27 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'cancelled', cancelled[:inspection][:rules].first[:status]
   end
 
+  def test_component_instance_is_warning_for_modeling_and_rm
+    component = entity('ComponentInstance', name: 'Window')
+    leaf = group('Leaf', entities: [component], solid: true)
+    root = group('Modeling', entities: [leaf])
+
+    %w[modeling rm].each do |inspection_type|
+      result = @inspector.inspect(root, [], ['solid_leaf'], inspection_type)
+      rule = result[:rules].first
+      component_check = rule[:checks].find { |check| check[:id] == 'component' }
+
+      assert result[:passed]
+      assert_equal 1, result[:issue_count]
+      assert_equal 0, result[:error_count]
+      assert_equal 1, result[:warning_count]
+      assert_equal 0, rule[:error_count]
+      assert_equal 1, rule[:warning_count]
+      assert_equal 'warning', component_check[:severity]
+      assert_equal 1, component_check[:count]
+    end
+  end
+
   def test_visible_overlap_scope_excludes_hidden_solids_and_hidden_ancestors
     candidates = []
     overlap_inspector = Object.new
@@ -816,7 +844,7 @@ class ModelingInspectorTest < Minitest::Test
     refute rule[:items].any? { |item| item[:message].start_with?('창문 RM Solid가 구조/창문 ') }
   end
 
-  def test_other_rm_with_structural_window_is_warning_only
+  def test_other_and_stair_rm_with_structural_window_are_warning_only
     overlap_inspector = Object.new
     overlap_inspector.define_singleton_method(:candidate_cross_pairs) { |first, second| first.product(second) }
     overlap_inspector.define_singleton_method(:begin_session) { |_contexts, _entities| true }
@@ -827,10 +855,20 @@ class ModelingInspectorTest < Minitest::Test
     overlap_inspector.define_singleton_method(:end_session) { true }
     catalog = Object.new
     catalog.define_singleton_method(:normalize_building_type) { |_value| 'subway' }
-    catalog.define_singleton_method(:rm_kind) { |_tag, building_type:| building_type == 'subway' ? :other : nil }
+    catalog.define_singleton_method(:rm_kind) do |tag, building_type:|
+      next unless building_type == 'subway'
+
+      {
+        'F01F01_IP_RM_23' => :other,
+        'F01F02_IP_RM_05' => :stair
+      }[tag]
+    end
     catalog.define_singleton_method(:modeling_kind) { |_tag, building_type:| building_type == 'subway' ? :window : nil }
     inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector, -> { catalog })
-    rm = group('RM', entities: [tagged_leaf_container('기타공간 RM', 'F01F01_IP_RM_23')])
+    rm = group('RM', entities: [
+      tagged_leaf_container('기타공간 RM', 'F01F01_IP_RM_23'),
+      tagged_leaf_container('계단 RM', 'F01F02_IP_RM_05')
+    ])
     modeling = group('Modeling', entities: [tagged_leaf_container('구조 창문', 'F01F01_IS_WD')])
 
     session = inspector.begin_inspection(
@@ -841,8 +879,9 @@ class ModelingInspectorTest < Minitest::Test
 
     assert result[:passed]
     assert_equal 0, result[:error_count]
-    assert_equal 1, result[:warning_count]
-    assert_equal 'rm_modeling_overlap_warning', result[:rules].first[:items].first[:code]
+    assert_equal 2, result[:warning_count]
+    assert result[:rules].first[:items].all? { |item| item[:code] == 'rm_modeling_overlap_warning' }
+    assert result[:rules].first[:items].any? { |item| item[:message].start_with?('계단 RM Solid가 구조/창문 ') }
   end
 
   def test_only_selected_rules_are_run_and_returned

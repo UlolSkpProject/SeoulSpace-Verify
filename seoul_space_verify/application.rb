@@ -758,7 +758,7 @@ module SeoulSpaceVerify
     def reverse_faces_by_persistent_ids(model, entity_ids)
       Array(entity_ids).sum do |entity_id|
         face = find_model_entity_by_persistent_id(model, entity_id)
-        next 0 unless face && entity_type(face) == 'Face'
+        next 0 unless face&.respond_to?(:typename) && face.typename.to_s == 'Face'
         raise '뒤집힌 Face를 수정할 수 없습니다.' unless face.respond_to?(:reverse!)
 
         face.reverse!
