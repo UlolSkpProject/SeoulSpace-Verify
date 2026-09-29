@@ -1542,6 +1542,149 @@ h2 {
   margin-top: 14px;
 }
 
+.tag-tree-modal-backdrop {
+  z-index: 40;
+}
+
+.tag-tree-modal {
+  width: min(620px, 100%);
+  max-height: min(680px, calc(100vh - 48px));
+}
+
+.tag-tree-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.tag-tree-modal-content {
+  min-height: 120px;
+  overflow: auto;
+  padding: 10px 12px 14px;
+  background: #202223;
+  color: #d4d4d4;
+  font-family: "Segoe UI", sans-serif;
+  font-size: 12px;
+}
+
+.tag-tree-status {
+  padding: 18px 10px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.tag-tree-status.error {
+  color: var(--danger);
+}
+
+.tag-tree-selection-message {
+  min-height: 0;
+  padding: 0 18px;
+  color: var(--danger);
+  font-size: 11px;
+}
+
+.tag-tree-selection-message:not(:empty) {
+  padding-top: 10px;
+}
+
+.tag-tree-root,
+.tag-tree-root ul {
+  margin: 0;
+  padding-left: 14px;
+  list-style: none;
+}
+
+.tag-tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: max-content;
+  padding: 2px 6px;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+  user-select: none;
+}
+
+.tag-tree-row:hover {
+  background: #2a2d2e;
+}
+
+.tag-tree-row.selected {
+  background: #264f78;
+}
+
+.tag-tree-row.problem-row {
+  border-left-color: var(--warning);
+}
+
+.tag-tree-row.locked-row {
+  opacity: 0.75;
+}
+
+.tag-tree-indent {
+  flex-shrink: 0;
+  width: 12px;
+  margin-right: 4px;
+}
+
+.tag-tree-icon {
+  margin-right: 4px;
+}
+
+.tag-tree-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-tree-definition {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  color: #777;
+  font-size: 10px;
+  font-style: italic;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tag-tree-child-count {
+  flex-shrink: 0;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #2a2a2a;
+  color: #777;
+  font-size: 10px;
+  line-height: 15px;
+}
+
+.tag-tree-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  margin-left: auto;
+}
+
+.tag-tree-tag-badge {
+  flex-shrink: 0;
+  max-width: none;
+  margin-left: 4px;
+  padding: 1px 5px;
+  overflow: visible;
+  border-radius: 3px;
+  font-size: 10px;
+  text-overflow: clip;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
 #group-picker-modal {
   z-index: 30;
 }

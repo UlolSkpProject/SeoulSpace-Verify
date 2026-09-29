@@ -645,6 +645,64 @@ module SeoulSpaceVerify
       end
     end
 
+    def tag_tree(persistent_id_path, mode = 'path')
+      model = Sketchup.active_model
+      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+      return selection_error('태그 Tree를 확인할 Group 경로가 없습니다.') if persistent_id_path.to_s.empty?
+
+      instance_path = model.instance_path_from_pid_path(persistent_id_path.to_s)
+      entities = instance_path.to_a if instance_path&.respond_to?(:to_a)
+      target = entities&.last
+      unless target && tag_container?(target)
+        return selection_error('태그 Tree를 확인할 Group 또는 Component를 찾을 수 없습니다.')
+      end
+
+      normalized_mode = %w[children siblings missing].include?(mode.to_s) ? mode.to_s : 'path'
+      tree = build_tag_tree_for_issue(entities, normalized_mode)
+
+      {
+        ok: true,
+        persistent_id_path: persistent_id_path.to_s,
+        mode: normalized_mode,
+        tree: tree
+      }
+    rescue StandardError => e
+      selection_error("태그 Tree를 구성하는 중 오류가 발생했습니다: #{e.message}")
+    end
+
+    def select_tag_tree_entities(persistent_id_paths)
+      model = Sketchup.active_model
+      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      paths = Array(persistent_id_paths).map(&:to_s).reject(&:empty?).uniq
+      return selection_error('선택할 Entity 경로가 없습니다.') if paths.empty?
+
+      entity_paths = paths.map do |path|
+        instance_path = model.instance_path_from_pid_path(path)
+        entities = instance_path.to_a if instance_path&.respond_to?(:to_a)
+        return selection_error('선택할 Entity를 찾을 수 없습니다.') if entities.nil? || entities.empty?
+
+        entities
+      end
+      parent_paths = entity_paths.map { |path| path[0...-1] }
+      unless parent_paths.drop(1).all? { |path| same_entity_path?(parent_paths.first, path) }
+        return selection_error('서로 다른 계층의 Entity는 함께 선택할 수 없습니다.')
+      end
+
+      model.active_path = parent_paths.first.empty? ? nil : parent_paths.first
+      selection = model.selection
+      selection.clear
+      targets = entity_paths.map(&:last)
+      if selection.respond_to?(:add)
+        selection.add(targets)
+      elsif selection.respond_to?(:concat)
+        selection.concat(targets)
+      end
+      { ok: true, selected_count: targets.length }
+    rescue StandardError => e
+      selection_error("Entity 선택 중 오류가 발생했습니다: #{e.message}")
+    end
+
 
     def focus_model_group(persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
       model = Sketchup.active_model
@@ -1007,6 +1065,147 @@ module SeoulSpaceVerify
       return '' if name.nil? || name.empty? || %w[Untagged Layer0].include?(name)
 
       name
+    end
+
+    def build_tag_tree_for_issue(entities, mode)
+      target = entities.last
+      case mode
+      when 'children'
+        children = tag_tree_summary_nodes(
+          ordered_tag_tree_children(target),
+          entities,
+          nil
+        )
+        build_tag_tree_chain(entities, [], children, target)
+      when 'siblings'
+        return build_tag_tree_chain(entities, [], nil, target) if entities.length < 2
+
+        parent_entities = entities[0...-1]
+        siblings = ordered_tag_tree_children(parent_entities.last)
+        children = tag_tree_summary_nodes(siblings, parent_entities, target)
+        build_tag_tree_chain(parent_entities, [], children, nil)
+      when 'missing'
+        tree = build_tag_tree_chain(entities, [], nil, target)
+        terminal = tree
+        terminal = terminal[:children].first while terminal[:children].any?
+        terminal[:tag] = missing_tag_tree_badge
+        tree
+      else
+        build_tag_tree_chain(entities, [], nil, target)
+      end
+    end
+
+    def build_tag_tree_chain(entities, ancestor_ids, terminal_children, problem_entity)
+      entity = entities.first
+      current_ids = ancestor_ids + [entity_identifier(entity)]
+      remaining = entities.drop(1)
+      children = if remaining.empty?
+                   terminal_children || []
+                 else
+                   [build_tag_tree_chain(remaining, current_ids, terminal_children, problem_entity)]
+                 end
+      build_tag_tree_node(
+        entity,
+        current_ids.join('.'),
+        children,
+        problem: entity.equal?(problem_entity)
+      )
+    end
+
+    def tag_tree_summary_nodes(entities, parent_entities, problem_entity)
+      grouped = entities.each_with_object({}) do |entity, groups|
+        key = direct_tag_name(entity)
+        groups[key] ||= []
+        groups[key] << entity
+      end
+      parent_ids = parent_entities.map { |entity| entity_identifier(entity) }
+      grouped.map do |tag_name, members|
+        representative = members.first
+        paths = members.map do |member|
+          (parent_ids + [entity_identifier(member)]).join('.')
+        end
+        node = build_tag_tree_node(
+          representative,
+          paths.first,
+          [],
+          problem: members.include?(problem_entity)
+        )
+        extra_count = members.length - 1
+        node[:display_name] = "#{node[:display_name]} 외 #{extra_count}개" if extra_count.positive?
+        node[:persistent_id_paths] = paths
+        node[:direct_child_count] = 0
+        node[:tag] = missing_tag_tree_badge if tag_name.empty?
+        node
+      end
+    end
+
+    def missing_tag_tree_badge
+      {
+        name: '태그 없음',
+        color: 'rgb(96,96,96)',
+        missing: true
+      }
+    end
+
+    def build_tag_tree_node(entity, persistent_id_path, children, problem: false)
+      definition = entity.definition if entity.respond_to?(:definition)
+      component = entity.respond_to?(:typename) && entity.typename.to_s == 'ComponentInstance'
+      name = entity.respond_to?(:name) ? entity.name.to_s : ''
+      definition_name = component && definition&.respond_to?(:name) ? definition.name.to_s : nil
+      display_name = if component
+                       name.empty? ? 'Instance' : name
+                     else
+                       name.empty? ? 'Group' : name
+                     end
+      tag_name = direct_tag_name(entity)
+      {
+        id: entity_identifier(entity),
+        name: name,
+        display_name: display_name,
+        definition_name: definition_name,
+        type: component ? 'component' : 'group',
+        solid: entity.respond_to?(:manifold?) && entity.manifold?,
+        locked: locked_entity?(entity),
+        problem: problem,
+        persistent_id_paths: [persistent_id_path],
+        direct_child_count: ordered_tag_tree_children(entity).length,
+        tag: tag_name.empty? ? nil : { name: tag_name, color: tag_tree_color(entity) },
+        children: children
+      }
+    end
+
+    def same_entity_path?(first, second)
+      first.length == second.length && first.zip(second).all? do |left, right|
+        entity_identifier(left).to_s == entity_identifier(right).to_s
+      end
+    end
+
+    def ordered_tag_tree_children(entity)
+      tag_container_entities(entity)
+        .select { |child| tag_container?(child) }
+        .each_with_index
+        .sort_by do |child, natural_index|
+          if child.respond_to?(:get_attribute)
+            child.get_attribute('ULOL_Tray', 'visual_order', natural_index)
+          else
+            natural_index
+          end
+        end
+        .map(&:first)
+    end
+
+    def tag_tree_color(entity)
+      layer = entity.layer if entity.respond_to?(:layer)
+      color = layer.color if layer&.respond_to?(:color)
+      return 'rgb(96,96,96)' unless color
+
+      channels = %i[red green blue].map do |channel|
+        value = color.public_send(channel) if color.respond_to?(channel)
+        [[value.to_i, 0].max, 255].min
+      end
+      "rgb(#{channels.join(',')})"
+    rescue StandardError
+      'rgb(96,96,96)'
     end
 
     def default_model_tag(model)

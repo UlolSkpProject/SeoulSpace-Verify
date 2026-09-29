@@ -14,6 +14,7 @@
   var activeInspectionType = 'modeling';
   var resultsModalReturnFocus = null;
   var resultExpansionState = {};
+  var activeTagTreeRow = null;
   var inheritanceReturnFocus = null;
   var groupPickerRole = null;
   var groupPickerReturnFocus = null;
@@ -58,6 +59,12 @@
     elements.resultsModalHeading = document.getElementById('results-modal-heading');
     elements.resultsModalContent = document.getElementById('results-modal-content');
     elements.resultsModalClose = document.getElementById('results-modal-close');
+    elements.tagTreeModal = document.getElementById('tag-tree-modal');
+    elements.tagTreeModalTitle = document.getElementById('tag-tree-modal-title');
+    elements.tagTreeModalContent = document.getElementById('tag-tree-modal-content');
+    elements.tagTreeModalClose = document.getElementById('tag-tree-modal-close');
+    elements.tagTreeModalX = document.getElementById('tag-tree-modal-x');
+    elements.tagTreeSelectionMessage = document.getElementById('tag-tree-selection-message');
     elements.resultsActionMessage = document.getElementById('results-action-message');
     elements.inspect = document.getElementById('inspect-button');
     elements.cancelInspection = document.getElementById('cancel-inspection-button');
@@ -104,7 +111,7 @@
   function updateModalState() {
     document.body.classList.toggle('modal-open',
       !elements.resultsModal.hidden || !elements.groupPickerModal.hidden ||
-      !elements.inheritanceModal.hidden);
+      !elements.inheritanceModal.hidden || !elements.tagTreeModal.hidden);
   }
 
   function openResultsModal(returnFocus) {
@@ -121,6 +128,7 @@
   function closeResultsModal() {
     if (elements.resultsModal.hidden) return;
 
+    closeTagTreeModal();
     restoreFocusIfActive();
     elements.resultsModal.hidden = true;
     updateModalState();
@@ -130,6 +138,106 @@
     }
     resultsModalReturnFocus = null;
     resultExpansionState = {};
+  }
+
+  function openTagTreeModal(row) {
+    var persistentIdPath = row.getAttribute('data-focus-path') || '';
+    if (!persistentIdPath) return;
+
+    restoreFocusIfActive();
+    clearFocusVisual();
+    row.classList.add('focused');
+    activeTagTreeRow = row;
+    elements.tagTreeModalTitle.textContent = 'Tag 구조';
+    elements.tagTreeModalContent.innerHTML = '<p class="tag-tree-status">구조를 불러오는 중입니다.</p>';
+    elements.tagTreeSelectionMessage.textContent = '';
+    elements.tagTreeModal.hidden = false;
+    updateModalState();
+    elements.tagTreeModalClose.focus();
+    global.sketchup.tagTree(
+      persistentIdPath,
+      row.getAttribute('data-tag-tree-mode') || 'path'
+    );
+  }
+
+  function closeTagTreeModal() {
+    if (activeTagTreeRow) activeTagTreeRow.classList.remove('focused');
+    activeTagTreeRow = null;
+    elements.tagTreeModal.hidden = true;
+    elements.tagTreeModalContent.innerHTML = '';
+    elements.tagTreeSelectionMessage.textContent = '';
+    updateModalState();
+  }
+
+  function renderTagTree(payload) {
+    if (elements.tagTreeModal.hidden) return;
+    if (!payload || !payload.ok || !payload.tree) {
+      elements.tagTreeModalContent.innerHTML = '<p class="tag-tree-status error">' +
+        escapeHtml(payload && payload.message ? payload.message : 'Tag Tree를 확인할 수 없습니다.') + '</p>';
+      return;
+    }
+
+    if (activeTagTreeRow && payload.persistent_id_path &&
+        activeTagTreeRow.getAttribute('data-focus-path') !== payload.persistent_id_path) return;
+
+    elements.tagTreeModalTitle.textContent = (payload.tree.display_name || payload.tree.name || 'Tag') + ' 구조';
+    elements.tagTreeModalContent.innerHTML = '<ul class="tag-tree-root">' +
+      tagTreeNodeMarkup(payload.tree) + '</ul>';
+  }
+
+  function tagTreeNodeMarkup(node) {
+    var children = Array.isArray(node.children) ? node.children : [];
+    var isGroup = node.type === 'group';
+    var isSolid = node.solid === true;
+    var icons = ['📦', '📁', '🧱', '🧊'];
+    var icon = icons[(isSolid ? 2 : 0) | (isGroup ? 1 : 0)];
+    var childCount = !isSolid && Number(node.direct_child_count) > 0
+      ? '<span class="tag-tree-child-count" title="' + escapeHtml(String(node.direct_child_count)) +
+        ' direct child entities">' + escapeHtml(String(node.direct_child_count)) + '</span>'
+      : '';
+    var definition = node.definition_name
+      ? '<span class="tag-tree-definition">of ' + escapeHtml(node.definition_name) + '</span>'
+      : '';
+    var tag = node.tag
+      ? '<span class="tag-tree-actions">' + tagBadgeMarkup(node.tag, 'tag-tree-tag-badge') + '</span>'
+      : '';
+    var selectionPaths = Array.isArray(node.persistent_id_paths)
+      ? node.persistent_id_paths.filter(Boolean)
+      : [];
+    var selectionAttribute = selectionPaths.length
+      ? ' data-selection-paths="' + escapeHtml(selectionPaths.join('|')) + '"'
+      : '';
+    var descendants = children.length
+      ? '<ul>' + children.map(tagTreeNodeMarkup).join('') + '</ul>'
+      : '';
+
+    return [
+      '<li>',
+      '<div class="tag-tree-row', node.locked ? ' locked-row' : '',
+      node.problem ? ' problem-row' : '', '"', selectionAttribute, '>',
+      '<span class="tag-tree-indent" aria-hidden="true"></span>',
+      '<span class="tag-tree-icon" aria-hidden="true">', icon, '</span>',
+      '<span class="tag-tree-name" title="', escapeHtml(node.display_name || node.name || ''), '">',
+      escapeHtml(node.display_name || node.name || ''), '</span>',
+      childCount,
+      definition,
+      tag,
+      '</div>',
+      descendants,
+      '</li>'
+    ].join('');
+  }
+
+  function renderTagTreeSelection(payload) {
+    if (elements.tagTreeModal.hidden) return;
+    if (payload && payload.ok) {
+      elements.tagTreeSelectionMessage.textContent = '';
+      return;
+    }
+
+    elements.tagTreeSelectionMessage.textContent = payload && payload.message
+      ? payload.message
+      : 'Entity를 선택할 수 없습니다.';
   }
 
   function requestGroupPicker(role, returnFocus) {
@@ -883,6 +991,7 @@
     var rowClass = 'issue-row' + (focusable ? ' focus-card' : '');
     var focusAttribute = '';
     var focusTitle = '';
+    var tagTreeIssue = isTagIssue(issue);
 
     if (focusable && pairPaths.length > 1) {
       focusAttribute = ' data-focus-paths="' + escapeHtml(pairPaths.join('|')) + '"';
@@ -913,6 +1022,11 @@
         focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기';
       } else {
         focusTitle = '클릭하여 해당 Group Focus';
+      }
+      if (tagTreeIssue) {
+        focusAttribute += ' data-tag-tree="true"';
+        focusAttribute += ' data-tag-tree-mode="' + tagTreeMode(issue) + '"';
+        focusTitle = '클릭하여 대상의 Tag Tree 구조 확인';
       }
     }
 
@@ -972,11 +1086,11 @@
     return markup;
   }
 
-  function tagBadgeMarkup(badge) {
+  function tagBadgeMarkup(badge, className) {
     var color = safeTagColor(badge.color);
     var name = String(badge.name || '');
     return [
-      '<span class="issue-tag-badge" title="Tag: ', escapeHtml(name), '" style="background-color:',
+      '<span class="', escapeHtml(className || 'issue-tag-badge'), '" title="Tag: ', escapeHtml(name), '" style="background-color:',
       color, ';color:', tagBadgeTextColor(color), '">', escapeHtml(name), '</span>'
     ].join('');
   }
@@ -1048,6 +1162,31 @@
       'tag_missing',
       'tag_merge_available'
     ].indexOf(issue.code) !== -1;
+  }
+
+  function isTagIssue(issue) {
+    return [
+      'tag_catalog_error',
+      'tag_invalid',
+      'tag_location',
+      'tag_conflict',
+      'tag_missing',
+      'tag_merge_available'
+    ].indexOf(issue.code) !== -1;
+  }
+
+  function tagTreeMode(issue) {
+    if (issue.code === 'tag_conflict') return 'siblings';
+    if (issue.code === 'tag_merge_available') return 'children';
+    if (issue.code === 'tag_missing' &&
+        String(issue.message || '').indexOf('일부 하위 Group에만 태그가 적용되어') !== -1) {
+      return 'children';
+    }
+    if (issue.code === 'tag_missing' &&
+        String(issue.message || '').indexOf('권장 위치인') !== -1) {
+      return 'missing';
+    }
+    return 'path';
   }
 
   function isFocusableIssue(issue) {
@@ -1535,6 +1674,14 @@
     var target = event.target instanceof Element ? event.target : null;
     var selection = global.getSelection ? global.getSelection() : null;
     if (target && target.closest('.issue-message') && selection && !selection.isCollapsed) return;
+    var cardAction = target ? target.closest('[data-card-action="true"]') : null;
+    var tagTreeCard = target
+      ? target.closest('.focus-card[data-tag-tree="true"][data-focus-path]')
+      : null;
+    if (tagTreeCard && !cardAction) {
+      openTagTreeModal(tagTreeCard);
+      return;
+    }
     var componentPlacement = target ? target.closest('.component-placement[data-instance-path]') : null;
     if (componentPlacement) {
       if (componentPlacement.classList.contains('focused')) {
@@ -1552,7 +1699,6 @@
       );
       return;
     }
-    var cardAction = target ? target.closest('[data-card-action="true"]') : null;
     var focusCard = target
       ? target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths]')
       : null;
@@ -1696,6 +1842,24 @@
     elements.resultsModal.addEventListener('click', function (event) {
       if (event.target === event.currentTarget) closeResultsModal();
     });
+    elements.tagTreeModalClose.addEventListener('click', closeTagTreeModal);
+    elements.tagTreeModalX.addEventListener('click', closeTagTreeModal);
+    elements.tagTreeModal.addEventListener('click', function (event) {
+      if (event.target === event.currentTarget) closeTagTreeModal();
+    });
+    elements.tagTreeModalContent.addEventListener('click', function (event) {
+      var row = event.target.closest('.tag-tree-row[data-selection-paths]');
+      if (!row) return;
+
+      elements.tagTreeModalContent.querySelectorAll('.tag-tree-row.selected').forEach(function (selected) {
+        selected.classList.remove('selected');
+      });
+      row.classList.add('selected');
+      elements.tagTreeSelectionMessage.textContent = '';
+      global.sketchup.selectTagTreeEntities(
+        row.getAttribute('data-selection-paths').split('|').filter(Boolean)
+      );
+    });
     elements.inspectionRuleInputs.forEach(function (input) {
       input.addEventListener('change', updateInspectionOptions);
     });
@@ -1732,7 +1896,9 @@
     });
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
-      if (!elements.groupPickerModal.hidden) {
+      if (!elements.tagTreeModal.hidden) {
+        closeTagTreeModal();
+      } else if (!elements.groupPickerModal.hidden) {
         closeGroupPicker();
       } else if (!elements.inheritanceModal.hidden) {
         closeInheritanceModal();
@@ -1757,6 +1923,8 @@
     renderInspectionCancelled: renderInspectionCancelled,
     renderMaterialAction: renderMaterialAction,
     renderGroupMoveAction: renderGroupMoveAction,
-    renderFocusResult: renderFocusResult
+    renderFocusResult: renderFocusResult,
+    renderTagTree: renderTagTree,
+    renderTagTreeSelection: renderTagTreeSelection
   };
 }(window));

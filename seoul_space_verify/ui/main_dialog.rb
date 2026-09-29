@@ -114,6 +114,15 @@ module SeoulSpaceVerify
         dlg.add_action_callback('cleanupTagMerges') do |_context, inspection_type, entity_ids|
           material_action(@application.cleanup_tag_merges(inspection_type, entity_ids))
         end
+        dlg.add_action_callback('tagTree') do |_context, persistent_id_path, mode|
+          execute('renderTagTree', @application.tag_tree(persistent_id_path, mode))
+        end
+        dlg.add_action_callback('selectTagTreeEntities') do |_context, persistent_id_paths|
+          execute(
+            'renderTagTreeSelection',
+            @application.select_tag_tree_entities(persistent_id_paths)
+          )
+        end
         dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|
           focus_model_group(persistent_id_path, focus_mode, focus_entity_ids)
         end

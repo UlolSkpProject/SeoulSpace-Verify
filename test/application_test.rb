@@ -370,14 +370,14 @@ class ApplicationTest < Minitest::Test
     end
   end
 
-  FakeTaggedDefinition = Struct.new(:entities)
+  FakeTaggedDefinition = Struct.new(:entities, :name)
 
   class FakeTaggedComponent < FakeTaggedGroup
     attr_reader :definition
 
     def initialize(name, persistent_id, entities: [], layer: nil)
       super(name, persistent_id, entities: [], layer: layer)
-      @definition = FakeTaggedDefinition.new(entities)
+      @definition = FakeTaggedDefinition.new(entities, "#{name} Definition")
     end
 
     def typename
@@ -1346,6 +1346,119 @@ class ApplicationTest < Minitest::Test
     assert result[:ok]
     assert_equal ['10.20', 'solid_group', nil], focus_service.focused_group
     assert_equal 1, overlay_service.clear_count
+  end
+
+  def test_tag_tree_returns_only_the_ancestor_path_to_the_problem_entity
+    color = Struct.new(:red, :green, :blue).new(24, 96, 180)
+    tag = Struct.new(:name, :color).new('F02F02_IS_DR', color)
+    hidden_descendant = FakeTaggedGroup.new('Must not render', 14, entities: [])
+    component = FakeTaggedComponent.new('Door instance', 13, entities: [hidden_descendant], layer: tag)
+    nested = FakeTaggedGroup.new('Nested', 12, entities: [component])
+    root = FakeTaggedGroup.new('Door', 11, entities: [nested], layer: tag)
+    root.define_singleton_method(:manifold?) { true }
+    model = FakeModel.new([])
+    instance_path = Struct.new(:entities) do
+      def to_a
+        entities
+      end
+    end.new([root, nested, component])
+    model.define_singleton_method(:instance_path_from_pid_path) do |path|
+      path == '11.12.13' ? instance_path : nil
+    end
+    Sketchup.active_model = model
+
+    result = @application.tag_tree('11.12.13')
+
+    assert result[:ok], result[:message]
+    assert_equal '11.12.13', result[:persistent_id_path]
+    assert_equal 'group', result.dig(:tree, :type)
+    assert result.dig(:tree, :solid)
+    assert_equal({ name: 'F02F02_IS_DR', color: 'rgb(24,96,180)' }, result.dig(:tree, :tag))
+    assert_equal 'Nested', result.dig(:tree, :children, 0, :display_name)
+    assert_equal 'component', result.dig(:tree, :children, 0, :children, 0, :type)
+    assert_equal 'Door instance Definition',
+                 result.dig(:tree, :children, 0, :children, 0, :definition_name)
+    assert_equal 'F02F02_IS_DR', result.dig(:tree, :children, 0, :children, 0, :tag, :name)
+    assert_empty result.dig(:tree, :children, 0, :children, 0, :children)
+  end
+
+  def test_tag_tree_summarizes_problem_level_siblings_by_tag_without_descendants
+    color = Struct.new(:red, :green, :blue).new(20, 80, 140)
+    tag_a = Struct.new(:name, :color).new('F02F02_IS_DR', color)
+    tag_b = Struct.new(:name, :color).new('F02F02_IS_WD', color)
+    first = FakeTaggedGroup.new('Group3', 23, entities: [], layer: tag_a)
+    second = FakeTaggedGroup.new('Group4', 24, entities: [], layer: tag_a)
+    third = FakeTaggedGroup.new('Group5', 25, entities: [], layer: tag_b)
+    untagged = FakeTaggedGroup.new(
+      'Group6',
+      26,
+      entities: [FakeTaggedGroup.new('Must not render', 27, entities: [])]
+    )
+    parent = FakeTaggedGroup.new('Group2', 22, entities: [first, second, third, untagged])
+    root = FakeTaggedGroup.new('Group1', 21, entities: [parent])
+    path_class = Struct.new(:entities) do
+      def to_a
+        entities
+      end
+    end
+    model = FakeModel.new([])
+    model.define_singleton_method(:instance_path_from_pid_path) do |path|
+      case path
+      when '21.22' then path_class.new([root, parent])
+      when '21.22.23' then path_class.new([root, parent, first])
+      end
+    end
+    Sketchup.active_model = model
+
+    missing = @application.tag_tree('21.22', 'children')
+    summaries = missing.dig(:tree, :children, 0, :children)
+
+    assert missing[:ok], missing[:message]
+    assert_equal 3, summaries.length
+    same_tag = summaries.find { |node| node.dig(:tag, :name) == 'F02F02_IS_DR' }
+    assert_equal 'Group3 외 1개', same_tag[:display_name]
+    assert_equal %w[21.22.23 21.22.24], same_tag[:persistent_id_paths]
+    no_tag = summaries.find { |node| node.dig(:tag, :missing) }
+    assert_equal '태그 없음', no_tag.dig(:tag, :name)
+    assert_empty summaries.flat_map { |node| node[:children] }
+
+    conflict = @application.tag_tree('21.22.23', 'siblings')
+    conflict_summaries = conflict.dig(:tree, :children, 0, :children)
+    assert_equal 3, conflict_summaries.length
+    assert conflict_summaries.find { |node| node[:problem] }
+    assert_empty conflict_summaries.flat_map { |node| node[:children] }
+
+    recommended_missing = @application.tag_tree('21.22', 'missing')
+    missing_group = recommended_missing.dig(:tree, :children, 0)
+    assert_equal '태그 없음', missing_group.dig(:tag, :name)
+    assert missing_group.dig(:tag, :missing)
+    assert_empty missing_group[:children]
+  end
+
+  def test_tag_tree_summary_row_selects_all_represented_entities
+    first = FakeTaggedGroup.new('First', 33, entities: [])
+    second = FakeTaggedGroup.new('Second', 34, entities: [])
+    parent = FakeTaggedGroup.new('Parent', 32, entities: [first, second])
+    root = FakeTaggedGroup.new('Root', 31, entities: [parent])
+    path_class = Struct.new(:entities) do
+      def to_a
+        entities
+      end
+    end
+    paths = {
+      '31.32.33' => path_class.new([root, parent, first]),
+      '31.32.34' => path_class.new([root, parent, second])
+    }
+    model = FakeModel.new([])
+    model.define_singleton_method(:instance_path_from_pid_path) { |path| paths[path] }
+    Sketchup.active_model = model
+
+    result = @application.select_tag_tree_entities(%w[31.32.33 31.32.34])
+
+    assert result[:ok], result[:message]
+    assert_equal 2, result[:selected_count]
+    assert_equal [root, parent], model.active_path
+    assert_equal [first, second], model.selection
   end
 
   def test_focus_model_group_delegates_grouped_entity_ids

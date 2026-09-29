@@ -211,12 +211,45 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'issueMessageMarkup(issue)'
     assert_includes script, 'function issueMessageMarkup(issue)'
     assert_includes script, 'Array.isArray(issue.tag_badges)'
-    assert_includes script, 'function tagBadgeMarkup(badge)'
+    assert_includes script, 'function tagBadgeMarkup(badge, className)'
     assert_includes script, 'function tagBadgeTextColor(rgbColor)'
     assert_includes script, 'return luminance > 140 ? \'#111\' : \'#fff\';'
-    assert_includes script, 'class="issue-tag-badge"'
+    assert_includes script, "className || 'issue-tag-badge'"
     assert_match(/\.issue-tag-badge\s*\{[^}]*padding:\s*1px 5px;[^}]*border-radius:\s*3px;[^}]*font-size:\s*10px;/m, style)
     assert_match(/\.issue-tag-badge\s*\{[^}]*opacity:\s*0\.85;/m, style)
+  end
+
+  def test_tag_result_rows_open_an_ancestor_and_sibling_summary_tree_modal
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes html, 'id="tag-tree-modal"'
+    assert_includes html, 'id="tag-tree-modal-close"'
+    assert_includes html, 'id="tag-tree-modal-x"'
+    assert_includes html, 'id="tag-tree-modal-close" class="secondary-button" type="button">닫기</button>'
+    assert_includes html, 'id="tag-tree-modal-content"'
+    assert_includes script, 'data-tag-tree="true"'
+    assert_includes script, 'data-tag-tree-mode="'
+    assert_includes script, "if (issue.code === 'tag_conflict') return 'siblings';"
+    assert_includes script, "if (issue.code === 'tag_merge_available') return 'children';"
+    assert_includes script, "return 'children';"
+    assert_includes script, "return 'missing';"
+    assert_includes script, 'function openTagTreeModal(row)'
+    assert_includes script, 'function closeTagTreeModal()'
+    assert_includes script, 'function renderTagTree(payload)'
+    assert_includes script, "var icons = ['📦', '📁', '🧱', '🧊'];"
+    assert_includes script, "children.map(tagTreeNodeMarkup).join('')"
+    assert_includes script, "if (event.target === event.currentTarget) closeTagTreeModal();"
+    assert_includes script, "if (activeTagTreeRow) activeTagTreeRow.classList.remove('focused');"
+    refute_includes script, 'tag-tree-toggle'
+    assert_includes dialog, "dlg.add_action_callback('tagTree')"
+    assert_includes dialog, "dlg.add_action_callback('selectTagTreeEntities')"
+    assert_includes script, 'global.sketchup.selectTagTreeEntities('
+    assert_match(/\.tag-tree-modal-backdrop\s*\{[^}]*z-index:\s*40;/m, style)
+    assert_match(/\.tag-tree-row\s*\{[^}]*cursor:\s*pointer;/m, style)
+    assert_match(/\.tag-tree-tag-badge\s*\{[^}]*padding:\s*1px 5px;[^}]*border-radius:\s*3px;/m, style)
   end
 
   def test_group_focus_modes_are_wired_for_solid_raw_and_missing_material_rows
