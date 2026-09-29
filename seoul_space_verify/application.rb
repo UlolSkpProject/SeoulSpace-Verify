@@ -915,13 +915,12 @@ module SeoulSpaceVerify
     end
 
     def cleanup_tag_merge(root, model, entity_id)
-      parent = find_group_in_hierarchy(root, entity_id)
-      raise '태그를 정리할 Group을 찾을 수 없습니다.' unless parent
-      raise '잠긴 Group의 태그는 정리할 수 없습니다.' if locked_entity?(parent)
-      raise 'Group의 하위 항목에 접근할 수 없습니다.' unless parent.respond_to?(:entities)
+      parent = find_tag_container_in_hierarchy(root, entity_id)
+      raise '태그를 정리할 Group 또는 Component를 찾을 수 없습니다.' unless parent
+      raise '잠긴 Group 또는 Component의 태그는 정리할 수 없습니다.' if locked_entity?(parent)
 
-      children = parent.entities.to_a.select { |entity| group?(entity) }
-      raise '정리할 하위 Group이 없습니다.' if children.empty?
+      children = tag_container_entities(parent).select { |entity| tag_container?(entity) }
+      raise '정리할 하위 Group 또는 Component가 없습니다.' if children.empty?
 
       tagged_children = children.filter_map do |child|
         name = direct_tag_name(child)
@@ -944,10 +943,14 @@ module SeoulSpaceVerify
         raise '상위 Group과 하위 Group의 태그가 달라 정리할 수 없습니다.'
       end
 
-      targets = tagged_children.select { |_child, name| name == merge_tag_name }.map(&:first)
+      targets = matching_tag_descendants(children, merge_tag_name)
       raise '정리할 중복 태그가 없습니다.' if targets.empty?
-      raise '잠긴 하위 Group의 태그는 정리할 수 없습니다.' if targets.any? { |child| locked_entity?(child) }
-      raise 'Group 태그를 변경할 수 없습니다.' unless ([parent] + targets).all? { |group| group.respond_to?(:layer=) }
+      if targets.any? { |child| locked_entity?(child) }
+        raise '잠긴 하위 Group 또는 Component의 태그는 정리할 수 없습니다.'
+      end
+      unless ([parent] + targets).all? { |container| container.respond_to?(:layer=) }
+        raise 'Group 또는 Component 태그를 변경할 수 없습니다.'
+      end
 
       merge_tag = tagged_children.find { |_child, name| name == merge_tag_name }&.first&.layer
       default_tag = default_model_tag(model)
@@ -959,17 +962,43 @@ module SeoulSpaceVerify
       targets.length
     end
 
-    def find_group_in_hierarchy(group, entity_id)
-      return group if entity_identifier(group).to_s == entity_id.to_s
-      return nil unless group.respond_to?(:entities)
+    def matching_tag_descendants(groups, tag_name)
+      Array(groups).each_with_object([]) do |group, matches|
+        next unless direct_tag_name(group) == tag_name
 
-      group.entities.to_a.each do |entity|
-        next unless group?(entity)
+        matches << group
+        children = tag_container_entities(group).select { |entity| tag_container?(entity) }
+        matches.concat(matching_tag_descendants(children, tag_name))
+      end
+    end
 
-        found = find_group_in_hierarchy(entity, entity_id)
+    def find_tag_container_in_hierarchy(container, entity_id)
+      return container if entity_identifier(container).to_s == entity_id.to_s
+
+      tag_container_entities(container).each do |entity|
+        next unless tag_container?(entity)
+
+        found = find_tag_container_in_hierarchy(entity, entity_id)
         return found if found
       end
       nil
+    end
+
+    def tag_container?(entity)
+      entity.respond_to?(:typename) && %w[Group ComponentInstance].include?(entity.typename.to_s)
+    end
+
+    def tag_container_entities(entity)
+      return entity.entities.to_a if group?(entity) && entity.respond_to?(:entities)
+
+      if entity.respond_to?(:typename) && entity.typename.to_s == 'ComponentInstance' &&
+         entity.respond_to?(:definition)
+        definition = entity.definition
+        return definition.entities.to_a if definition&.respond_to?(:entities)
+      end
+      []
+    rescue StandardError
+      []
     end
 
     def direct_tag_name(entity)

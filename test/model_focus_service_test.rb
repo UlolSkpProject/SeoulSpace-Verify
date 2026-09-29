@@ -167,6 +167,33 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal [selected], model.selection
   end
 
+  def test_component_instance_selection_enters_parent_context_and_selects_instance
+    component = Struct.new(:typename) do
+      def valid?
+        true
+      end
+    end.new('ComponentInstance')
+    parent = Object.new
+    original = FakeEntity.new(true)
+    model = FakeModel.new(
+      active_path: [:existing_context],
+      selection: [original],
+      inactive_hidden: false
+    )
+    model.define_singleton_method(:instance_path_from_pid_path) do |path|
+      @requested_paths << path
+      [parent, component]
+    end
+    service = SeoulSpaceVerify::ModelFocusService.new
+
+    result = service.focus(model, '10.20.30', 'instance_selection')
+
+    assert result[:ok]
+    assert_equal [parent], model.active_path
+    assert_equal [component], model.selection
+    assert_equal ['10.20.30'], model.requested_paths
+  end
+
   def test_solid_group_focus_hides_rest_and_hidden_objects_then_restores
     selected = FakeEntity.new(true)
     original_path = [:existing_context]

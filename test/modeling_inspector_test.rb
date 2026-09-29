@@ -18,6 +18,7 @@ class ModelingInspectorTest < Minitest::Test
     :smoothed,
     :faces,
     :normal,
+    :definition,
     keyword_init: true
   ) do
     def manifold?
@@ -85,6 +86,8 @@ class ModelingInspectorTest < Minitest::Test
     @inspector = SeoulSpaceVerify::ModelingInspector.new
   end
 
+  FakeDefinition = Struct.new(:name, :persistent_id, :entities, keyword_init: true)
+
   def test_rule_titles_and_descriptions_match_inspection_card_copy
     definitions = SeoulSpaceVerify::ModelingInspector::RULE_DEFINITIONS
 
@@ -115,6 +118,32 @@ class ModelingInspectorTest < Minitest::Test
 
     assert result[:passed]
     assert_equal 0, result[:issue_count]
+  end
+
+  def test_tag_rule_treats_components_as_group_hierarchy_nodes
+    tag = FakeLayer.new(true, 'F01F01_IS_WL')
+    child_definition = FakeDefinition.new(name: 'Wall part', persistent_id: 802, entities: [])
+    children = 2.times.map do
+      entity('ComponentInstance', definition: child_definition, layer: tag)
+    end
+    category_definition = FakeDefinition.new(
+      name: 'Wall category',
+      persistent_id: 801,
+      entities: children
+    )
+    category = entity('ComponentInstance', definition: category_definition)
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    merge_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_merge_available' }
+
+    assert result[:passed]
+    assert_equal 1, result[:warning_count]
+    assert_equal category.persistent_id, merge_check[:items].first[:entity_id]
+    assert_equal 'Modeling / 지상1층 / Wall category', merge_check[:items].first[:path]
   end
 
   def test_tag_rule_warns_when_identical_depth_three_tags_can_be_merged
@@ -150,6 +179,117 @@ class ModelingInspectorTest < Minitest::Test
 
     refute result[:passed]
     assert_includes all_issue_codes(result), 'tag_conflict'
+  end
+
+  def test_non_fire_deep_tags_matching_each_parent_are_recursively_mergeable
+    tag = FakeLayer.new(true, 'F01F01_IS_WL')
+    depth_five = group('상세 5', entities: [], layer: tag)
+    depth_four = group('상세 4', entities: [depth_five], layer: tag)
+    depth_three = group('상세 3', entities: [depth_four], layer: tag)
+    category = group('벽', entities: [depth_three], layer: tag)
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    codes = all_issue_codes(result)
+    merge_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_merge_available' }
+
+    assert result[:passed]
+    assert_equal 0, result[:error_count]
+    assert_equal 1, result[:warning_count]
+    assert_equal 1, codes.count('tag_merge_available')
+    refute_includes codes, 'tag_location'
+    assert_equal category.persistent_id, merge_check[:items].first[:entity_id]
+  end
+
+  def test_non_fire_deep_tag_under_untagged_parent_is_recursively_mergeable
+    tag = FakeLayer.new(true, 'F01F01_IS_WL')
+    depth_five = group('상세 5', entities: [], layer: tag)
+    depth_four = group('상세 4', entities: [depth_five])
+    depth_three = group('상세 3', entities: [depth_four], layer: tag)
+    category = group('벽', entities: [depth_three], layer: tag)
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    codes = all_issue_codes(result)
+    merge_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_merge_available' }
+
+    assert result[:passed]
+    assert_equal 2, result[:warning_count]
+    assert_equal 2, codes.count('tag_merge_available')
+    refute_includes codes, 'tag_location'
+    assert_includes merge_check[:items].map { |item| item[:entity_id] }, depth_four.persistent_id
+  end
+
+  def test_same_child_tags_are_mergeable_at_any_nested_group_or_component_level
+    tag = FakeLayer.new(true, 'F01F01_IS_DR')
+    component_definition = FakeDefinition.new(name: 'Component1', persistent_id: 813, entities: [])
+    children = [
+      group('Group1', entities: [], layer: tag),
+      group('Group2', entities: [], layer: tag),
+      entity('ComponentInstance', definition: component_definition, layer: tag)
+    ]
+    merge_parent = group('Group', entities: children)
+    category = group('2F문', entities: [merge_parent], layer: tag)
+    floor = group('2F', entities: [category])
+    root = group('모델링', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    codes = all_issue_codes(result)
+    merge_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_merge_available' }
+
+    assert result[:passed]
+    assert_equal 1, result[:warning_count]
+    assert_equal 1, codes.count('tag_merge_available')
+    refute_includes codes, 'tag_location'
+    assert_equal merge_parent.persistent_id, merge_check[:items].first[:entity_id]
+  end
+
+  def test_depth_zero_and_one_tags_are_never_merge_candidates
+    tag = FakeLayer.new(true, 'F01F01_IS_WL')
+    category = group('벽', entities: [], layer: tag)
+    floor = group('2F', entities: [category], layer: tag)
+    root = group('모델링', entities: [floor], layer: tag)
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    codes = all_issue_codes(result)
+
+    refute result[:passed]
+    assert_equal 2, codes.count('tag_location')
+    refute_includes codes, 'tag_merge_available'
+  end
+
+  def test_fire_poi_deep_tags_matching_each_parent_are_recursively_mergeable
+    tag = FakeLayer.new(true, 'F01F01_FF_HY_01')
+    depth_six = group('소방 상세 6', entities: [], layer: tag)
+    depth_five = group('소방 상세 5', entities: [depth_six], layer: tag)
+    depth_four = group('소방 상세 4', entities: [depth_five], layer: tag)
+    facility = group('소화전', entities: [depth_four], layer: tag)
+    fire_container = group('소방 POI', entities: [facility])
+    floor = group('지상1층', entities: [fire_container])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    codes = all_issue_codes(result)
+    merge_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_merge_available' }
+
+    assert result[:passed]
+    assert_equal 0, result[:error_count]
+    assert_equal 1, result[:warning_count]
+    assert_equal 1, codes.count('tag_merge_available')
+    refute_includes codes, 'tag_location'
+    assert_equal facility.persistent_id, merge_check[:items].first[:entity_id]
   end
 
   def test_tag_rule_reports_every_valid_child_conflict_even_with_an_invalid_sibling
@@ -901,6 +1041,63 @@ class ModelingInspectorTest < Minitest::Test
     end
   end
 
+  def test_component_instances_are_grouped_by_definition_with_all_placements
+    definition = FakeDefinition.new(name: 'Window Type A', persistent_id: 900)
+    first = entity('ComponentInstance', definition: definition)
+    second = entity('ComponentInstance', name: 'Window 02', definition: definition)
+    first_owner = group('First owner', entities: [first], solid: true)
+    second_owner = group('Second owner', entities: [second], solid: true)
+    root = group('Modeling', entities: [first_owner, second_owner])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    component_check = result[:rules].first[:checks].find { |check| check[:id] == 'component' }
+
+    assert_equal 2, component_check[:count]
+    assert_equal 1, component_check[:items].length
+    item = component_check[:items].first
+    assert_equal 'Window Type A', item[:definition_name]
+    assert_equal 900, item[:entity_id]
+    assert_equal 2, item[:instance_count]
+    assert_equal [first.persistent_id, second.persistent_id],
+                 item[:placements].map { |placement| placement[:entity_id] }
+    assert_equal [
+      'Modeling / First owner / Window Type A',
+      'Modeling / Second owner / Window 02'
+    ], item[:placements].map { |placement| placement[:path] }
+    assert_equal 'Window Type A · 총 2개', item[:message]
+    assert_equal 2, result[:warning_count]
+  end
+
+  def test_component_definitions_with_same_name_use_separate_rows
+    first_definition = FakeDefinition.new(name: 'Repeated name', persistent_id: 901)
+    second_definition = FakeDefinition.new(name: 'Repeated name', persistent_id: 902)
+    root = group('Modeling', entities: [
+      entity('ComponentInstance', definition: first_definition),
+      entity('ComponentInstance', definition: second_definition)
+    ])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    component_check = result[:rules].first[:checks].find { |check| check[:id] == 'component' }
+
+    assert_equal 2, component_check[:count]
+    assert_equal [901, 902], component_check[:items].map { |item| item[:entity_id] }
+  end
+
+  def test_component_definition_placement_details_are_limited_to_twenty_five
+    definition = FakeDefinition.new(name: 'Repeated component', persistent_id: 903)
+    components = 26.times.map { entity('ComponentInstance', definition: definition) }
+    root = group('Modeling', entities: components)
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    component_check = result[:rules].first[:checks].find { |check| check[:id] == 'component' }
+    item = component_check[:items].first
+
+    assert_equal 26, component_check[:count]
+    assert_equal 26, item[:instance_count]
+    assert_equal 25, item[:placements].length
+    assert item[:placement_truncated]
+  end
+
   def test_visible_overlap_scope_excludes_hidden_solids_and_hidden_ancestors
     candidates = []
     overlap_inspector = Object.new
@@ -1208,7 +1405,8 @@ class ModelingInspectorTest < Minitest::Test
     softened: false,
     smoothed: false,
     faces: nil,
-    normal: nil
+    normal: nil,
+    definition: nil
   )
     @next_id += 1
     FakeEntity.new(
@@ -1224,7 +1422,8 @@ class ModelingInspectorTest < Minitest::Test
       softened: softened,
       smoothed: smoothed,
       faces: faces,
-      normal: normal
+      normal: normal,
+      definition: definition
     )
   end
 end

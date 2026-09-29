@@ -13,10 +13,10 @@
   var inspectionResults = {};
   var activeInspectionType = 'modeling';
   var resultsModalReturnFocus = null;
+  var resultExpansionState = {};
   var inheritanceReturnFocus = null;
   var groupPickerRole = null;
   var groupPickerReturnFocus = null;
-  var messageSelectionRow = null;
   var inspectionTypes = {
     modeling: {
       eyebrow: '01 · MODELING',
@@ -110,6 +110,8 @@
   function openResultsModal(returnFocus) {
     if (elements.resultsModal.hidden) {
       resultsModalReturnFocus = returnFocus || document.activeElement;
+      resultExpansionState = {};
+      resetRenderedExpansionState();
     }
     elements.resultsModal.hidden = false;
     updateModalState();
@@ -127,6 +129,7 @@
       resultsModalReturnFocus.focus();
     }
     resultsModalReturnFocus = null;
+    resultExpansionState = {};
   }
 
   function requestGroupPicker(role, returnFocus) {
@@ -321,6 +324,7 @@
     );
 
     bindRuleToggles();
+    restoreResultExpansionState();
     bindMaterialActions();
     updateInspectionOptions();
   }
@@ -400,6 +404,7 @@
       progressRules.push(payload.rule);
       elements.ruleList.innerHTML = rulesMarkup(progressRules);
       bindRuleToggles();
+      restoreResultExpansionState();
     }
 
     if (payload.completed && payload.inspection) {
@@ -785,7 +790,8 @@
     return [
       '<article class="rule-card ', stateClass, '">',
       '<div class="rule-header-row">',
-      '<button class="rule-header" type="button" aria-expanded="true"',
+      '<button class="rule-header" type="button" aria-expanded="true" data-collapse-key="rule:',
+      escapeHtml(rule.id), '"',
       collapsible ? '' : ' disabled', '>',
       '<span class="rule-icon" aria-hidden="true">', stateIcon, '</span>',
       '<span class="rule-title"><strong>', escapeHtml(rule.title), '</strong>',
@@ -827,7 +833,8 @@
     return [
       '<section class="material-check ', passed ? 'pass' : (warning ? 'warning' : 'fail'), '">',
       '<div class="material-check-header">',
-      '<button class="material-check-toggle" type="button" aria-expanded="true"',
+      '<button class="material-check-toggle" type="button" aria-expanded="true" data-collapse-key="check:',
+      escapeHtml(check.id), '"',
       collapsible ? '' : ' disabled', '>',
       '<span class="material-check-icon" aria-hidden="true">', passed ? '&#10003;' : (warning ? '&#9888;' : '!'), '</span>',
       '<span class="material-check-title"><strong>', escapeHtml(check.title), '</strong>',
@@ -867,27 +874,26 @@
   }
 
   function issueMarkup(issue) {
-    var logText = issueLogText(issue);
     var pairPaths = Array.isArray(issue.focus_pid_paths)
       ? issue.focus_pid_paths.filter(Boolean)
       : [];
     var focusable = isFocusableIssue(issue) && (issue.focus_pid_path || pairPaths.length > 1);
     var groupedEntityFocus = isGroupedEntityFocusIssue(issue);
     var solidGroupFocusable = isSolidGroupIssue(issue);
-    var rowClass = 'issue-row draggable-log' + (focusable ? ' focus-card' : '');
+    var rowClass = 'issue-row' + (focusable ? ' focus-card' : '');
     var focusAttribute = '';
-    var focusTitle = '드래그하여 오류 로그 복사';
+    var focusTitle = '';
 
     if (focusable && pairPaths.length > 1) {
       focusAttribute = ' data-focus-paths="' + escapeHtml(pairPaths.join('|')) + '"';
-      focusTitle = '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시 · 드래그하여 오류 로그 복사';
+      focusTitle = '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시';
     } else if (focusable) {
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
       if (issue.code === 'reversed_face') {
         focusAttribute += ' data-focus-mode="group_face_selection"';
         focusAttribute += ' data-focus-entity-ids="' +
           escapeHtml(Array(issue.entity_ids).map(String).join('|')) + '"';
-        focusTitle = '클릭하여 해당 Solid Group에 Focus하고 뒤집힌 Face 선택 · 드래그하여 오류 로그 복사';
+        focusTitle = '클릭하여 해당 Solid Group에 Focus하고 뒤집힌 Face 선택';
       } else if (groupedEntityFocus) {
         focusAttribute += ' data-focus-mode="group_entities"';
         var focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
@@ -896,28 +902,61 @@
         focusAttribute += ' data-focus-entity-ids="' +
           escapeHtml(focusEntityIds.map(String).join('|')) + '"';
         if (issue.code === 'raw_geometry') {
-          focusTitle = '클릭하여 해당 Group의 Raw-Geometry만 표시 · 드래그하여 오류 로그 복사';
+          focusTitle = '클릭하여 해당 Group의 Raw-Geometry만 표시';
         } else if (issue.code === 'back_face_material') {
-          focusTitle = '클릭하여 해당 Group의 뒷면 재질 오류 Face만 표시 · 드래그하여 오류 로그 복사';
+          focusTitle = '클릭하여 해당 Group의 뒷면 재질 오류 Face만 표시';
         } else {
-          focusTitle = '클릭하여 해당 Group의 재질 누락 Face만 표시 · 드래그하여 오류 로그 복사';
+          focusTitle = '클릭하여 해당 Group의 재질 누락 Face만 표시';
         }
       } else if (solidGroupFocusable) {
         focusAttribute += ' data-focus-mode="solid_group"';
-        focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기 · 드래그하여 오류 로그 복사';
+        focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기';
       } else {
-        focusTitle = '클릭하여 해당 Group Focus · 드래그하여 오류 로그 복사';
+        focusTitle = '클릭하여 해당 Group Focus';
       }
     }
 
+    var pathMarkup = issue.code === 'component' && Array.isArray(issue.placements)
+      ? componentPlacementsMarkup(issue)
+      : '<span class="issue-path">' + escapeHtml(issue.path) + '</span>';
+
     return [
-      '<div class="', rowClass, '" draggable="true" data-allow-drag="true" data-drag-text="', escapeHtml(logText), '"', focusAttribute, ' title="', focusTitle, '">',
+      '<div class="', rowClass, '"', focusAttribute, focusTitle ? ' title="' + escapeHtml(focusTitle) + '"' : '', '>',
       '<span class="issue-type" title="', escapeHtml(issue.type), '">', escapeHtml(issueLabel(issue.code)), '</span>',
-      '<span class="issue-message" draggable="false" title="드래그하여 텍스트 선택 후 복사">',
+      '<span class="issue-message" title="텍스트를 선택하여 복사">',
       escapeHtml(issue.message), '</span>',
       '<span class="issue-actions">', issueActionMarkup(issue), entityIdMarkup(issue), '</span>',
-      '<span class="issue-path">', escapeHtml(issue.path), '</span>',
+      pathMarkup,
       '</div>'
+    ].join('');
+  }
+
+  function componentPlacementsMarkup(issue) {
+    var visiblePlacements = issue.placements.slice(0, 25);
+    var placements = visiblePlacements.map(function (placement, index) {
+      return [
+        '<button class="component-placement" type="button" data-instance-path="',
+        escapeHtml(placement.focus_pid_path || ''), '">',
+        '<span class="component-placement-index">', escapeHtml(String(index + 1)), '</span>',
+        '<span class="component-placement-path">', escapeHtml(placement.path), '</span>',
+        '<span class="component-placement-id">ID ', escapeHtml(String(placement.entity_id)), '</span>',
+        '</button>'
+      ].join('');
+    }).join('');
+    var total = Number(issue.instance_count || issue.placements.length);
+    var truncated = total > 25
+      ? '<span class="component-placement-overflow">...</span>'
+      : '';
+
+    return [
+      '<details class="issue-path component-placement-dropdown" data-collapse-key="component:',
+      escapeHtml(String(issue.entity_id)), '">',
+      '<summary>배치 위치 총 ', escapeHtml(String(total)), '개</summary>',
+      '<div class="component-placement-list">',
+      placements,
+      truncated,
+      '</div>',
+      '</details>'
     ].join('');
   }
 
@@ -1012,16 +1051,9 @@
   }
 
   function entityIdMarkup(issue) {
-    return '<span class="entity-id" draggable="true" data-allow-drag="true" data-drag-text="' + escapeHtml(String(issue.entity_id)) + '" title="드래그하여 Entity ID 복사">ID ' + escapeHtml(String(issue.entity_id)) + '</span>';
-  }
-
-  function issueLogText(issue) {
-    return [
-      '[' + issueLabel(issue.code) + ']',
-      issue.message,
-      issue.path,
-      'Entity ID: ' + String(issue.entity_id)
-    ].join(' | ');
+    var label = issue.code === 'component' ? 'Definition ID ' : 'ID ';
+    var title = issue.code === 'component' ? 'Definition ID 선택 후 복사' : 'Entity ID 선택 후 복사';
+    return '<span class="entity-id" title="' + title + '">' + label + escapeHtml(String(issue.entity_id)) + '</span>';
   }
 
   function issueLabel(code) {
@@ -1069,6 +1101,7 @@
         var expanded = button.getAttribute('aria-expanded') === 'true';
         button.setAttribute('aria-expanded', String(!expanded));
         details.hidden = expanded;
+        rememberResultExpansion(button.getAttribute('data-collapse-key'), !expanded);
       });
     });
 
@@ -1081,7 +1114,58 @@
         var expanded = button.getAttribute('aria-expanded') === 'true';
         button.setAttribute('aria-expanded', String(!expanded));
         details.hidden = expanded;
+        rememberResultExpansion(button.getAttribute('data-collapse-key'), !expanded);
       });
+    });
+
+    elements.ruleList.querySelectorAll('details[data-collapse-key]').forEach(function (details) {
+      details.addEventListener('toggle', function () {
+        rememberResultExpansion(details.getAttribute('data-collapse-key'), details.open);
+      });
+    });
+  }
+
+  function activeResultExpansionState() {
+    resultExpansionState[activeInspectionType] = resultExpansionState[activeInspectionType] || {};
+    return resultExpansionState[activeInspectionType];
+  }
+
+  function rememberResultExpansion(key, expanded) {
+    if (!key || elements.resultsModal.hidden) return;
+    activeResultExpansionState()[key] = !!expanded;
+  }
+
+  function restoreResultExpansionState() {
+    var state = activeResultExpansionState();
+    elements.ruleList.querySelectorAll('button[data-collapse-key]').forEach(function (button) {
+      var key = button.getAttribute('data-collapse-key');
+      if (!Object.prototype.hasOwnProperty.call(state, key)) return;
+
+      var expanded = state[key];
+      var card = button.closest('.rule-card, .material-check');
+      var details = button.classList.contains('rule-header')
+        ? card && card.querySelector(':scope > .issue-list, :scope > .material-check-list')
+        : card && card.querySelector('.issue-list');
+      button.setAttribute('aria-expanded', String(expanded));
+      if (details) details.hidden = !expanded;
+    });
+    elements.ruleList.querySelectorAll('details[data-collapse-key]').forEach(function (details) {
+      var key = details.getAttribute('data-collapse-key');
+      if (Object.prototype.hasOwnProperty.call(state, key)) details.open = state[key];
+    });
+  }
+
+  function resetRenderedExpansionState() {
+    elements.ruleList.querySelectorAll('button[data-collapse-key]').forEach(function (button) {
+      var card = button.closest('.rule-card, .material-check');
+      var details = button.classList.contains('rule-header')
+        ? card && card.querySelector(':scope > .issue-list, :scope > .material-check-list')
+        : card && card.querySelector('.issue-list');
+      button.setAttribute('aria-expanded', 'true');
+      if (details) details.hidden = false;
+    });
+    elements.ruleList.querySelectorAll('details[data-collapse-key]').forEach(function (details) {
+      details.open = false;
     });
   }
 
@@ -1383,6 +1467,23 @@
     var target = event.target instanceof Element ? event.target : null;
     var selection = global.getSelection ? global.getSelection() : null;
     if (target && target.closest('.issue-message') && selection && !selection.isCollapsed) return;
+    var componentPlacement = target ? target.closest('.component-placement[data-instance-path]') : null;
+    if (componentPlacement) {
+      if (componentPlacement.classList.contains('focused')) {
+        restoreFocusIfActive();
+        return;
+      }
+
+      clearFocusVisual();
+      componentPlacement.classList.add('focused');
+      focusActive = true;
+      global.sketchup.focusModelGroup(
+        componentPlacement.getAttribute('data-instance-path'),
+        'instance_selection',
+        []
+      );
+      return;
+    }
     var cardAction = target ? target.closest('[data-card-action="true"]') : null;
     var focusCard = target
       ? target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths]')
@@ -1425,26 +1526,9 @@
     if (!focusActive) return;
 
     var target = event.target instanceof Element ? event.target : null;
-    if (target && target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths]')) return;
+    if (target && target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths], .component-placement[data-instance-path]')) return;
 
     restoreFocusIfActive();
-  }
-
-  function beginMessageSelection(event) {
-    var target = event.target instanceof Element ? event.target : null;
-    var message = target ? target.closest('.issue-message') : null;
-    var row = message ? message.closest('.draggable-log[draggable="true"]') : null;
-    if (!row) return;
-
-    row.setAttribute('draggable', 'false');
-    messageSelectionRow = row;
-  }
-
-  function endMessageSelection() {
-    if (!messageSelectionRow) return;
-
-    messageSelectionRow.setAttribute('draggable', 'true');
-    messageSelectionRow = null;
   }
 
   function preventResultsModalKeyboardNavigation(event) {
@@ -1465,6 +1549,9 @@
 
   function clearFocusVisual() {
     elements.ruleList.querySelectorAll('.focus-card.focused').forEach(function (row) {
+      row.classList.remove('focused');
+    });
+    elements.ruleList.querySelectorAll('.component-placement.focused').forEach(function (row) {
       row.classList.remove('focused');
     });
   }
@@ -1587,11 +1674,7 @@
     });
     document.addEventListener('keydown', preventResultsModalKeyboardNavigation, true);
     document.addEventListener('click', handleFocusClick, true);
-    document.addEventListener('pointerdown', beginMessageSelection, true);
-    document.addEventListener('pointerup', endMessageSelection, true);
-    document.addEventListener('pointercancel', endMessageSelection, true);
     document.addEventListener('pointerdown', handleOutsidePointerDown, true);
-    global.addEventListener('blur', endMessageSelection);
 
     global.sketchup.domReady();
   });

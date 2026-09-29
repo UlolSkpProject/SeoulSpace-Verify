@@ -368,6 +368,21 @@ class ApplicationTest < Minitest::Test
     end
   end
 
+  FakeTaggedDefinition = Struct.new(:entities)
+
+  class FakeTaggedComponent < FakeTaggedGroup
+    attr_reader :definition
+
+    def initialize(name, persistent_id, entities: [], layer: nil)
+      super(name, persistent_id, entities: [], layer: layer)
+      @definition = FakeTaggedDefinition.new(entities)
+    end
+
+    def typename
+      'ComponentInstance'
+    end
+  end
+
   def test_clear_group_target_removes_only_the_requested_role
     modeling = entity('Group', 'Modeling')
     rm = entity('Group', 'RM')
@@ -1224,6 +1239,61 @@ class ApplicationTest < Minitest::Test
     end
     assert_equal ['tag'], rerun_rule_ids
     assert_equal [[:start, 'Cleanup Mergeable Tags', true], [:commit]], model.operations
+  end
+
+  def test_cleanup_tag_merge_recursively_clears_same_tag_chain
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [{ id: 'tag', count: 0, checks: [] }] }
+    inspector = Object.new
+    inspector.define_singleton_method(:inspect) { |*_arguments| inspection }
+    application = SeoulSpaceVerify::Application.new(inspector)
+    model = FakeModel.new([])
+    common_tag = model.layers.add('F01F01_IS_WL')
+    depth_five = FakeTaggedGroup.new('상세 5', 6, layer: common_tag)
+    depth_four = FakeTaggedGroup.new('상세 4', 5, entities: [depth_five], layer: common_tag)
+    depth_three = FakeTaggedGroup.new('상세 3', 4, entities: [depth_four], layer: common_tag)
+    category = FakeTaggedGroup.new('벽', 3, entities: [depth_three], layer: common_tag)
+    floor = FakeTaggedGroup.new('지상1층', 2, entities: [category])
+    root = FakeTaggedGroup.new('Modeling', 1, entities: [floor])
+    Sketchup.active_model = model
+    model.selection = [root]
+    assert application.capture_group_target('modeling')[:ok]
+    assert application.inspect_selected_group('modeling')[:ok]
+
+    result = application.cleanup_tag_merges('modeling', ['3'])
+
+    assert result[:ok], result[:message]
+    assert_equal 3, result[:cleared_groups]
+    assert_same common_tag, category.layer
+    [depth_three, depth_four, depth_five].each do |group|
+      assert_equal 'Untagged', group.layer.name
+    end
+  end
+
+  def test_cleanup_tag_merge_applies_to_component_hierarchy
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [{ id: 'tag', count: 0, checks: [] }] }
+    inspector = Object.new
+    inspector.define_singleton_method(:inspect) { |*_arguments| inspection }
+    application = SeoulSpaceVerify::Application.new(inspector)
+    model = FakeModel.new([])
+    common_tag = model.layers.add('F01F01_IS_WL')
+    children = [
+      FakeTaggedComponent.new('벽 A', 4, layer: common_tag),
+      FakeTaggedComponent.new('벽 B', 5, layer: common_tag)
+    ]
+    category = FakeTaggedComponent.new('벽', 3, entities: children)
+    floor = FakeTaggedGroup.new('지상1층', 2, entities: [category])
+    root = FakeTaggedGroup.new('Modeling', 1, entities: [floor])
+    Sketchup.active_model = model
+    model.selection = [root]
+    assert application.capture_group_target('modeling')[:ok]
+    assert application.inspect_selected_group('modeling')[:ok]
+
+    result = application.cleanup_tag_merges('modeling', ['3'])
+
+    assert result[:ok], result[:message]
+    assert_equal 2, result[:cleared_groups]
+    assert_same common_tag, category.layer
+    children.each { |child| assert_equal 'Untagged', child.layer.name }
   end
 
   def test_modeling_tag_check_requires_and_passes_global_building_type

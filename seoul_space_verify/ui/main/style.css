@@ -1261,10 +1261,6 @@ h2 {
   border-bottom: 1px solid rgba(55, 60, 56, 0.65);
 }
 
-.draggable-log {
-  cursor: grab;
-}
-
 .focus-card {
   transition: background 0.12s, box-shadow 0.12s;
 }
@@ -1283,11 +1279,6 @@ h2 {
   align-items: center;
   justify-content: flex-end;
   gap: 6px;
-}
-
-.draggable-log:active,
-.entity-id:active {
-  cursor: grabbing;
 }
 
 .issue-row:last-child {
@@ -1330,6 +1321,73 @@ h2 {
   font-size: 10px;
 }
 
+.component-placement-dropdown {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--background);
+}
+
+.component-placement-dropdown summary {
+  padding: 6px 8px;
+  color: var(--text);
+  cursor: pointer;
+  font-family: var(--ui-font);
+  font-size: 10px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.component-placement-dropdown[open] summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.component-placement-list {
+  display: grid;
+  gap: 5px;
+  padding: 7px 8px;
+}
+
+.component-placement {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 7px;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: default;
+  font: inherit;
+  text-align: left;
+}
+
+.component-placement:hover,
+.component-placement.focused {
+  background: var(--accent-soft);
+}
+
+.component-placement-index {
+  color: var(--warning);
+  text-align: right;
+}
+
+.component-placement-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.component-placement-id,
+.component-placement-overflow {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.component-placement-overflow {
+  padding-left: 27px;
+  color: var(--warning);
+}
+
 .entity-id {
   align-self: start;
   padding: 3px 6px;
@@ -1337,7 +1395,7 @@ h2 {
   border-radius: 4px;
   color: var(--muted);
   background: var(--background);
-  cursor: grab;
+  cursor: text;
   font-family: var(--mono-font);
   font-size: 11px;
   user-select: text;

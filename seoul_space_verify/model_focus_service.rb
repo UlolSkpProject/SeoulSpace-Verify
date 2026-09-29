@@ -22,6 +22,21 @@ module SeoulSpaceVerify
         return error('Focus할 Group을 찾을 수 없습니다.')
       end
 
+      if focus_mode.to_s == 'instance_selection'
+        entities = instance_path.to_a
+        target = entities.last
+        unless component_instance?(target)
+          restore
+          return error('선택할 Component Instance를 찾을 수 없습니다.')
+        end
+
+        parent_path = entities[0...-1]
+        model.active_path = parent_path.empty? ? nil : parent_path
+        model.selection.clear
+        model.selection.add([target])
+        return { ok: true }
+      end
+
       model.active_path = instance_path
       case focus_mode.to_s
       when 'solid_group'
@@ -480,6 +495,11 @@ module SeoulSpaceVerify
 
     def face?(entity)
       valid_entity?(entity) && entity.respond_to?(:typename) && entity.typename.to_s == 'Face'
+    end
+
+    def component_instance?(entity)
+      valid_entity?(entity) && entity.respond_to?(:typename) &&
+        entity.typename.to_s == 'ComponentInstance'
     end
 
     def duplicate_path(path)

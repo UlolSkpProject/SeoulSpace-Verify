@@ -118,7 +118,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes dialog, "dlg.add_action_callback('clearGroupTarget')"
   end
 
-  def test_error_messages_allow_drag_selection_for_copying
+  def test_error_messages_allow_text_selection_without_drag_and_drop
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
@@ -127,10 +127,13 @@ class UIMainMarkupTest < Minitest::Test
     assert_match(/id="results-action-message"[^>]*title="드래그하여 텍스트 선택 후 복사"/, html)
     assert_match(/id="group-picker-error"[^>]*title="드래그하여 텍스트 선택 후 복사"/, html)
     refute_match(/id="(?:selection-message|results-action-message|group-picker-error)"[^>]*draggable=/, html)
-    assert_includes script, '<span class="issue-message" draggable="false" title="드래그하여 텍스트 선택 후 복사">'
-    assert_includes script, 'function beginMessageSelection(event)'
-    assert_includes script, "row.setAttribute('draggable', 'false');"
-    assert_includes script, "messageSelectionRow.setAttribute('draggable', 'true');"
+    assert_includes script, '<span class="issue-message" title="텍스트를 선택하여 복사">'
+    refute_includes script, 'draggable="true"'
+    refute_includes script, 'data-allow-drag'
+    refute_includes script, 'data-drag-text'
+    refute_includes script, 'function beginMessageSelection(event)'
+    refute_includes style, 'cursor: grab;'
+    refute_includes style, 'cursor: grabbing;'
     assert_includes style, '.issue-message {'
     assert_includes style, 'cursor: text;'
     assert_includes style, 'user-select: text;'
@@ -224,6 +227,37 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "focusCard.getAttribute('data-focus-entity-ids')"
     assert_includes script, '겹침 영역을 X-Ray로 표시'
     assert_includes dialog, "dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|"
+  end
+
+  def test_component_definition_rows_render_instance_count_and_placement_paths
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "issue.code === 'component' && Array.isArray(issue.placements)"
+    assert_includes script, 'function componentPlacementsMarkup(issue)'
+    assert_includes script, '<summary>배치 위치 총 '
+    assert_includes script, 'issue.placements.slice(0, 25)'
+    assert_includes script, "total > 25"
+    assert_includes script, 'class="component-placement" type="button" data-instance-path="'
+    assert_includes script, "'instance_selection'"
+    assert_includes script, "var label = issue.code === 'component' ? 'Definition ID ' : 'ID ';"
+    assert_includes style, '.component-placement-dropdown'
+    assert_includes style, '.component-placement-list'
+    assert_includes style, '.component-placement-path'
+    assert_match(/\.component-placement\s*\{[^}]*cursor:\s*default;/m, style)
+  end
+
+  def test_result_card_expansion_state_is_preserved_until_results_modal_reopens
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'var resultExpansionState = {};'
+    assert_includes script, 'data-collapse-key="rule:'
+    assert_includes script, 'data-collapse-key="check:'
+    assert_includes script, 'function rememberResultExpansion(key, expanded)'
+    assert_includes script, 'function restoreResultExpansionState()'
+    assert_includes script, 'function resetRenderedExpansionState()'
+    assert_includes script, 'restoreResultExpansionState();'
+    assert_includes script, 'resetRenderedExpansionState();'
   end
 
   def test_origin_move_is_disabled_when_bounding_box_model_bounds_are_invalid

@@ -20,6 +20,7 @@ end
 module SeoulSpaceVerify
   class ModelingInspector
     MAX_DETAILS_PER_RULE = 200
+    MAX_COMPONENT_PLACEMENTS = 25
     TAG_FORMAT_PATTERN = /\A(?<floor>[FB]\d{2}[FB]\d{2})_(?<major>[A-Z0-9]+)_(?<minor>[A-Z0-9]+(?:_[A-Z0-9]+)*)\z/i.freeze
 
     class InspectionSession
@@ -37,6 +38,7 @@ module SeoulSpaceVerify
         inspector,
         root,
         contexts,
+        tag_contexts,
         overlap_pairs,
         rm_modeling_pairs_by_kind,
         enabled_rule_ids,
@@ -99,7 +101,7 @@ module SeoulSpaceVerify
           rule_total: 1,
           label: '태그 확인',
           publish: true,
-          action: -> { inspector.send(:inspect_tag_contexts, contexts) }
+          action: -> { inspector.send(:inspect_tag_contexts, tag_contexts) }
         } if enabled_rule_ids.include?(:tag)
         @steps.concat(reversed_steps) if enabled_rule_ids.include?(:reversed_face)
         @steps.concat(overlap_steps) if enabled_rule_ids.include?(:solid_overlap)
@@ -427,6 +429,7 @@ module SeoulSpaceVerify
       @material_transparency = MaterialTransparencyCache.new
       @overlap_geometry_cache = {}
       @grouped_issue_items = {}
+      @component_definition_issue_items = {}
       @overlap_geometry_cache_by_type ||= {}
       @overlap_geometry_cache_by_type[@inspection_type] = @overlap_geometry_cache
       @overlap_parent_transformation = path_transformation(ancestor_path)
@@ -445,6 +448,18 @@ module SeoulSpaceVerify
         Array(ancestor_path).all? { |entity| entity_visible_state?(entity) },
         nil
       )
+      tag_contexts = contexts
+      if @active_rule_ids.include?(:tag)
+        tag_contexts = []
+        collect_tag_contexts(
+          root,
+          [entity_name(root)],
+          Array(ancestor_path) + [root],
+          tag_contexts,
+          nil,
+          nil
+        )
+      end
       catalog = nil
       if (@active_rule_ids & %i[tag rm_modeling_overlap]).any?
         catalog = @tag_catalog_provider.call
@@ -511,6 +526,7 @@ module SeoulSpaceVerify
         self,
         root,
         contexts,
+        tag_contexts,
         overlap_pairs,
         @rm_modeling_pairs_by_kind,
         @active_rule_ids,
@@ -983,8 +999,66 @@ module SeoulSpaceVerify
       end
     end
 
+    def collect_tag_contexts(
+      container,
+      path,
+      instance_path,
+      contexts,
+      inherited_tag_name,
+      parent_context
+    )
+      direct_tag_name = entity_tag_name(container)
+      effective_tag_name = direct_tag_name.empty? ? inherited_tag_name.to_s : direct_tag_name
+      entities = tag_container_entities(container)
+      context = {
+        group: container,
+        path: path,
+        instance_path: instance_path,
+        parent: parent_context,
+        depth: path.length - 1,
+        direct_tag_name: direct_tag_name,
+        effective_tag_name: effective_tag_name
+      }
+      contexts << context
+      entities.select { |entity| tag_container?(entity) }.each do |child|
+        collect_tag_contexts(
+          child,
+          path + [tag_container_name(child)],
+          instance_path + [child],
+          contexts,
+          effective_tag_name,
+          context
+        )
+      end
+    end
+
+    def tag_container?(entity)
+      %w[Group ComponentInstance].include?(entity_type(entity))
+    end
+
+    def tag_container_entities(entity)
+      return entity.entities.to_a if entity_type(entity) == 'Group' && entity.respond_to?(:entities)
+
+      if entity_type(entity) == 'ComponentInstance' && entity.respond_to?(:definition)
+        definition = entity.definition
+        return definition.entities.to_a if definition&.respond_to?(:entities)
+      end
+      []
+    rescue StandardError
+      []
+    end
+
+    def tag_container_name(entity)
+      return entity_name(entity) unless entity_type(entity) == 'ComponentInstance'
+
+      definition = component_definition(entity)
+      name = entity.name.to_s.strip if entity.respond_to?(:name)
+      name.nil? || name.empty? ? component_definition_name(definition, entity) : name
+    end
+
     def inspect_tag_contexts(contexts)
       catalog = @tag_catalog
+      @tag_merge_issues = {}
       root_context = contexts.find { |context| context[:depth].zero? } || contexts.first
       catalog_error = if catalog&.respond_to?(:catalog_error?)
                         catalog.catalog_error?
@@ -1005,6 +1079,7 @@ module SeoulSpaceVerify
       end
 
       contexts.each { |context| validate_context_tag(context, catalog) }
+      inspect_recursive_tag_merges(contexts)
       contexts.each { |context| inspect_tag_location(context) }
 
       contexts.select { |context| context[:depth] == 1 }.each do |floor_context|
@@ -1087,12 +1162,22 @@ module SeoulSpaceVerify
     end
 
     def inspect_tag_location(context)
+      if context[:depth] <= 1 && !context[:direct_tag_name].to_s.empty?
+        add_tag_issue(
+          'tag_location',
+          context,
+          "#{context[:depth].zero? ? '검사 대상' : '층'} Group에는 태그를 적용하면 안 됩니다."
+        )
+        return
+      end
+
       parsed = context[:validated_tag]
       return unless parsed
 
       fire_poi = !rm_inspection? && parsed[:classification1] == 'FF'
       allowed_depths = fire_poi ? [3, 4] : [2, 3]
       return if allowed_depths.include?(context[:depth])
+      return if @mergeable_tag_context_ids&.include?(entity_identifier(context[:group]).to_s)
 
       add_tag_issue(
         'tag_location',
@@ -1158,13 +1243,6 @@ module SeoulSpaceVerify
             "권장 위치 태그 '#{parent_tag}'와 하위 Group 태그 '#{normalized_validated_tag(conflicting_child)}'가 다릅니다."
           )
         end
-        if conflicting_children.empty? && child_tags.any?
-          add_tag_issue(
-            'tag_merge_available',
-            parent,
-            "하위 Group에 같은 태그 '#{parent_tag}'가 중복 적용되어 있어 정리할 수 있습니다."
-          )
-        end
         return
       end
 
@@ -1204,12 +1282,89 @@ module SeoulSpaceVerify
       return if children.any? do |child|
         !child[:direct_tag_name].to_s.empty? && child[:validated_tag].nil?
       end
+    end
 
-      add_tag_issue(
-        'tag_merge_available',
-        parent,
-        "하위 Group의 공통 태그 '#{unique_tags.first}'를 상위 #{recommended_group_label}으로 정리할 수 있습니다."
-      )
+    def inspect_recursive_tag_merges(contexts)
+      children_by_parent = contexts.each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |context, index|
+        parent = context[:parent]
+        index[parent.object_id] << context if parent
+      end
+      candidates = contexts.filter_map do |context|
+        tag_merge_candidate(context, children_by_parent[context.object_id])
+      end
+      candidates_by_context = candidates.to_h do |candidate|
+        [candidate[:context].object_id, candidate]
+      end
+      candidates.reject! do |candidate|
+        merge_candidate_covered?(candidate, candidates_by_context)
+      end
+
+      @mergeable_tag_context_ids = {}
+      candidates.each do |entry|
+        mark_mergeable_tag_contexts(entry, children_by_parent)
+        add_tag_merge_issue(
+          entry[:context],
+          entry[:tag_name],
+          "하위 Group 계층의 공통 태그 '#{entry[:tag_name]}'를 상위 Group으로 정리할 수 있습니다."
+        )
+      end
+    end
+
+    def tag_merge_candidate(context, children)
+      return if context[:depth] < 2 || children.empty?
+      return if !context[:direct_tag_name].to_s.empty? && context[:validated_tag].nil?
+
+      tagged_children = children.reject { |child| child[:direct_tag_name].to_s.empty? }
+      return if tagged_children.empty?
+      return if tagged_children.any? { |child| child[:validated_tag].nil? }
+
+      child_tags = tagged_children.map { |child| normalized_validated_tag(child) }.uniq
+      parent_tag = normalized_validated_tag(context)
+      if parent_tag
+        return unless child_tags == [parent_tag]
+      else
+        return unless tagged_children.length == children.length && child_tags.one?
+      end
+
+      tag_name = parent_tag || child_tags.first
+      parsed_tag = context[:validated_tag] || tagged_children.first[:validated_tag]
+      fire_poi = !rm_inspection? && parsed_tag[:classification1] == 'FF'
+      return if context[:depth] < (fire_poi ? 3 : 2)
+
+      { context: context, tag_name: tag_name }
+    end
+
+    def merge_candidate_covered?(candidate, candidates_by_context)
+      cursor = candidate[:context]
+      while cursor
+        return false unless normalized_validated_tag(cursor) == candidate[:tag_name]
+
+        cursor = cursor[:parent]
+        ancestor_candidate = candidates_by_context[cursor.object_id] if cursor
+        return true if ancestor_candidate && ancestor_candidate[:tag_name] == candidate[:tag_name]
+      end
+      false
+    end
+
+    def mark_mergeable_tag_contexts(candidate, children_by_parent)
+      tag_name = candidate[:tag_name]
+      children_by_parent[candidate[:context].object_id].each do |child|
+        next unless normalized_validated_tag(child) == tag_name
+
+        @mergeable_tag_context_ids[entity_identifier(child[:group]).to_s] = true
+        mark_mergeable_tag_contexts(
+          { context: child, tag_name: tag_name },
+          children_by_parent
+        )
+      end
+    end
+
+    def add_tag_merge_issue(context, tag_name, message)
+      key = entity_identifier(context[:group]).to_s
+      return if @tag_merge_issues.key?(key)
+
+      add_tag_issue('tag_merge_available', context, message)
+      @tag_merge_issues[key] = { context: context, tag_name: tag_name }
     end
 
     def normalized_validated_tag(context)
@@ -1246,7 +1401,8 @@ module SeoulSpaceVerify
         context[:group],
         context[:path],
         message,
-        focus_path: context[:instance_path]
+        focus_path: context[:instance_path],
+        display_path: context[:path].join(' / ')
       )
     end
 
@@ -1430,14 +1586,7 @@ module SeoulSpaceVerify
       return if leaf && %w[Face Edge].include?(type)
 
       if type == 'ComponentInstance'
-        add_issue(
-          :solid_leaf,
-          'component',
-          entity,
-          owner_path,
-          'Component Instance가 포함되어 있습니다. Group으로 변환해야 합니다.',
-          focus_path: instance_path
-        )
+        add_component_definition_issue(entity, owner_path, instance_path)
       elsif %w[Face Edge].include?(type)
         add_grouped_entity_issue(
           :solid_leaf,
@@ -1449,6 +1598,59 @@ module SeoulSpaceVerify
           'Raw-Geometry (Edge, Face)'
         )
       end
+    end
+
+    def add_component_definition_issue(entity, owner_path, instance_path)
+      rule = @rules.fetch(:solid_leaf)
+      detail_rule = detail_rule_for(rule, 'component')
+      definition = component_definition(entity)
+      key = component_definition_key(definition, entity)
+
+      rule[:count] += 1
+      detail_rule[:count] += 1 unless detail_rule.equal?(rule)
+      entity_id = entity_identifier(entity)
+      detail_rule[:entity_ids] ||= []
+      detail_rule[:entity_ids] << entity_id unless detail_rule[:entity_ids].include?(entity_id)
+      return if detail_rule[:show_details] == false
+
+      unless @component_definition_issue_items.key?(key)
+        if detail_rule[:items].length >= MAX_DETAILS_PER_RULE
+          detail_rule[:truncated] = true
+          @component_definition_issue_items[key] = nil
+          return
+        end
+
+        definition_name = component_definition_name(definition, entity)
+        definition_id = definition ? entity_identifier(definition) : entity_id
+        @component_definition_issue_items[key] = {
+          code: 'component',
+          type: 'Component Definition',
+          entity_id: definition_id,
+          definition_name: definition_name,
+          instance_count: 0,
+          placements: [],
+          placement_truncated: false,
+          path: '',
+          message: ''
+        }
+        detail_rule[:items] << @component_definition_issue_items[key]
+      end
+
+      item = @component_definition_issue_items[key]
+      return unless item
+
+      item[:instance_count] += 1
+      if item[:placements].length < MAX_COMPONENT_PLACEMENTS
+        item[:placements] << {
+          entity_id: entity_id,
+          path: component_issue_path(entity, definition, owner_path),
+          focus_pid_path: persistent_id_path(instance_path + [entity])
+        }
+      else
+        item[:placement_truncated] = true
+      end
+      item[:message] = "#{item[:definition_name]} · 총 #{item[:instance_count]}개"
+      item[:path] = "배치 위치 #{item[:instance_count]}곳"
     end
 
     def add_grouped_entity_issue(
@@ -1494,7 +1696,7 @@ module SeoulSpaceVerify
       item[:message] = "#{item_label} #{item[:entity_ids].length}개가 있습니다."
     end
 
-    def add_issue(rule_id, code, entity, owner_path, message, focus_path: nil)
+    def add_issue(rule_id, code, entity, owner_path, message, focus_path: nil, display_path: nil)
       rule = @rules.fetch(rule_id)
       rule[:count] += 1
 
@@ -1514,7 +1716,7 @@ module SeoulSpaceVerify
         code: code,
         type: display_type(entity_type(entity)),
         entity_id: entity_id,
-        path: issue_path(entity, owner_path),
+        path: display_path || issue_path(entity, owner_path),
         message: message,
         focus_pid_path: persistent_id_path(focus_path)
       }
@@ -1536,6 +1738,44 @@ module SeoulSpaceVerify
       return owner_path.join(' / ') if entity_type(entity) == 'Group'
 
       (owner_path + [entity_name(entity)]).join(' / ')
+    end
+
+    def component_definition(entity)
+      entity.definition if entity.respond_to?(:definition)
+    rescue StandardError
+      nil
+    end
+
+    def component_definition_key(definition, entity)
+      if definition
+        if definition.respond_to?(:persistent_id)
+          persistent_id = definition.persistent_id
+          return [:definition_persistent_id, persistent_id.to_s] if persistent_id && persistent_id.to_i != 0
+        end
+        if definition.respond_to?(:guid)
+          guid = definition.guid.to_s
+          return [:definition_guid, guid] unless guid.empty?
+        end
+        return [:definition_object, definition.object_id]
+      end
+
+      [:instance, entity_identifier(entity)]
+    end
+
+    def component_definition_name(definition, entity)
+      name = definition.name.to_s.strip if definition&.respond_to?(:name)
+      return name unless name.nil? || name.empty?
+
+      name = entity.name.to_s.strip if entity.respond_to?(:name)
+      return name unless name.empty?
+
+      "Component Definition ##{entity_identifier(entity)}"
+    end
+
+    def component_issue_path(entity, definition, owner_path)
+      name = entity.name.to_s.strip if entity.respond_to?(:name)
+      name = component_definition_name(definition, entity) if name.nil? || name.empty?
+      (owner_path + [name]).join(' / ')
     end
 
     def entity_summary(entity)
