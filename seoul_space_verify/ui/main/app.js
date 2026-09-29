@@ -21,21 +21,21 @@
       eyebrow: '01 · MODELING',
       label: 'Modeling',
       title: 'Modeling 점검',
-      description: '선택한 Modeling 그룹의 Solid Group, 재질, Edge, 뒤집힌 Face, Solid 겹침을 점검합니다.',
+      description: '선택한 Modeling 그룹의 Solid 여부, 재질, Edge, 태그, Face 방향, Solid 겹침을 점검합니다.',
       placeholderTitle: '점검할 Modeling Group을 선택하세요'
     },
     rm: {
       eyebrow: '02 · RM',
       label: 'RM',
       title: 'RM 점검',
-      description: '선택한 RM 그룹의 구조와 Modeling 간 체적 겹침을 포함해 점검합니다.',
+      description: '선택한 RM 그룹의 Solid 여부, 재질, Edge, 태그와 Modeling 간 체적 겹침을 점검합니다.',
       placeholderTitle: '점검할 RM Group을 선택하세요'
     },
     bounding_box: {
       eyebrow: '03 · BOUNDING BOX',
       label: 'Bounding Box',
       title: 'Bounding Box 점검',
-      description: 'Bounding Box 형상, 중심 좌표, 내부 재질, 실제 Modeling Bounds와의 일치를 점검합니다.',
+      description: 'Bounding Box 형상, 불필요 재질, 중심 좌표, 태그, Modeling 크기를 점검합니다.',
       placeholderTitle: '점검할 Bounding Box와 Modeling Group을 선택하세요'
     }
   };
@@ -58,7 +58,6 @@
     elements.resultsModalContent = document.getElementById('results-modal-content');
     elements.resultsModalClose = document.getElementById('results-modal-close');
     elements.resultsActionMessage = document.getElementById('results-action-message');
-    elements.refreshSelection = document.getElementById('refresh-selection-button');
     elements.inspect = document.getElementById('inspect-button');
     elements.cancelInspection = document.getElementById('cancel-inspection-button');
     elements.inspectionOptionCounts = Array.prototype.slice.call(
@@ -70,7 +69,7 @@
     elements.solidOverlapScopes = Array.prototype.slice.call(
       document.querySelectorAll('.inspection-scope-select')
     );
-    elements.rmBuildingType = document.getElementById('rm-building-type');
+    elements.buildingType = document.getElementById('building-type');
     elements.placeholder = document.getElementById('inspection-placeholder');
     elements.results = document.getElementById('inspection-results');
     elements.summaryStatus = document.getElementById('summary-status');
@@ -89,6 +88,7 @@
     elements.groupPickerOptions = document.getElementById('group-picker-options');
     elements.groupPickerError = document.getElementById('group-picker-error');
     elements.groupPickerClose = document.getElementById('group-picker-close');
+    elements.groupPickerClear = document.getElementById('group-picker-clear');
     elements.inheritanceModal = document.getElementById('inheritance-modal');
     elements.inheritanceCancel = document.getElementById('inheritance-cancel-button');
     elements.inheritanceConfirm = document.getElementById('inheritance-confirm-button');
@@ -155,6 +155,9 @@
 
     elements.groupPickerError.textContent =
       payload && payload.ok === false ? (payload.message || 'Group 목록을 확인할 수 없습니다.') : '';
+    elements.groupPickerClear.disabled = !options.some(function (option) {
+      return option.selected;
+    });
     elements.groupPickerModal.hidden = false;
     updateModalState();
 
@@ -265,21 +268,6 @@
     elements.selectionMessage.textContent = payload.message || '';
     setOverallStatus(roleReady(activeInspectionType) ? '점검 가능' : '대상 필요',
       roleReady(activeInspectionType) ? 'ready' : '');
-  }
-
-  function targetSignature(targets) {
-    return JSON.stringify(['modeling', 'rm', 'bounding_box'].map(function (role) {
-      var target = targets && targets[role];
-      return target ? [role, target.entity_id, target.name] : [role, null, null];
-    }));
-  }
-
-  function renderTargetStatus(payload) {
-    if (inspectionRunning) return;
-    if (targetSignature(payload.targets) === targetSignature(targetSelections) &&
-        payload.model_filename === elements.modelFilename.textContent) return;
-
-    renderSelection(payload);
   }
 
   function renderInspection(payload) {
@@ -561,7 +549,6 @@
   }
 
   function setTargetControlsDisabled(disabled) {
-    elements.refreshSelection.disabled = disabled;
     elements.targetCaptureButtons.forEach(function (button) {
       button.disabled = disabled;
     });
@@ -597,7 +584,7 @@
     var rules = (ruleIds || []).map(function (ruleId) {
       var row = ruleProgressRow(type, ruleId);
       var title = row ? row.querySelector('strong') : null;
-      var description = row ? row.querySelector('small') : null;
+      var description = row ? row.querySelector('small:not(.option-duration)') : null;
       var rule = {
         id: ruleId,
         title: title ? title.textContent : ruleId,
@@ -648,7 +635,9 @@
   }
 
   function buildingTypeFor(type) {
-    return type === 'rm' && elements.rmBuildingType ? elements.rmBuildingType.value : '';
+    return (type === 'modeling' || type === 'rm') && elements.buildingType
+      ? elements.buildingType.value
+      : '';
   }
 
   function overlapScopeForType(type) {
@@ -674,17 +663,24 @@
     });
   }
 
-  function focusRmBuildingType() {
-    if (!elements.rmBuildingType || elements.rmBuildingType.disabled) return;
-    elements.rmBuildingType.classList.add('selection-required');
-    elements.rmBuildingType.focus();
-    if (typeof elements.rmBuildingType.showPicker === 'function') {
+  function focusBuildingType() {
+    if (!elements.buildingType || elements.buildingType.disabled) return;
+    elements.buildingType.classList.add('selection-required');
+    elements.buildingType.focus();
+    if (typeof elements.buildingType.showPicker === 'function') {
       try {
-        elements.rmBuildingType.showPicker();
+        elements.buildingType.showPicker();
       } catch (_error) {
         // Focus remains as a fallback in hosts that reject programmatic pickers.
       }
     }
+  }
+
+  function inspectionNeedsBuildingType(type, selected) {
+    var ruleIds = selected || selectedRuleIds(type);
+    if (type !== 'modeling' && type !== 'rm') return false;
+    return ruleIds.indexOf('tag') !== -1 ||
+      (type === 'rm' && ruleIds.indexOf('rm_modeling_overlap') !== -1);
   }
 
   function updateInspectionOptions() {
@@ -703,8 +699,8 @@
       if (!roleReady(type) || selected.length === 0) return false;
       if (type === 'rm' && selected.indexOf('rm_modeling_overlap') !== -1) {
         if (!targetSelections.modeling) return false;
-        if (!buildingTypeFor(type)) missingBuildingType = true;
       }
+      if (inspectionNeedsBuildingType(type, selected) && !buildingTypeFor(type)) missingBuildingType = true;
       if (type === 'bounding_box' && selected.indexOf('bounding_box_model_bounds') !== -1) {
         return !!targetSelections.modeling;
       }
@@ -716,7 +712,7 @@
     elements.inspect.classList.toggle('selection-required', promptForBuildingType);
     elements.inspect.setAttribute('aria-disabled', String(!runnable));
     updateOverlapScopeControl();
-    updateRmModelingOverlapControl();
+    updateBuildingTypeControl();
   }
 
   function setOptionControlsDisabled(disabled) {
@@ -730,16 +726,17 @@
     });
     updateModelingDependentDescriptions();
     updateOverlapScopeControl();
-    updateRmModelingOverlapControl();
+    updateBuildingTypeControl();
   }
 
-  function updateRmModelingOverlapControl() {
-    if (!elements.rmBuildingType) return;
-    var rule = document.getElementById('check-rm-modeling-overlap');
-    elements.rmBuildingType.disabled = inspectionRunning || !roleReady('rm') || !inspectionTypeSelected('rm') ||
-      !targetSelections.modeling || !rule || !rule.checked;
-    if (elements.rmBuildingType.value) {
-      elements.rmBuildingType.classList.remove('selection-required');
+  function updateBuildingTypeControl() {
+    if (!elements.buildingType) return;
+    var required = selectedInspectionTypes().some(function (type) {
+      return inspectionNeedsBuildingType(type);
+    });
+    elements.buildingType.disabled = inspectionRunning || !required;
+    if (elements.buildingType.value) {
+      elements.buildingType.classList.remove('selection-required');
     }
   }
 
@@ -935,7 +932,13 @@
   function isSolidGroupIssue(issue) {
     return [
       'non_solid_leaf',
-      'component'
+      'component',
+      'tag_catalog_error',
+      'tag_invalid',
+      'tag_location',
+      'tag_conflict',
+      'tag_missing',
+      'tag_merge_available'
     ].indexOf(issue.code) !== -1;
   }
 
@@ -948,6 +951,12 @@
       'missing_back_face_material',
       'back_face_material',
       'reversed_face',
+      'tag_catalog_error',
+      'tag_invalid',
+      'tag_location',
+      'tag_conflict',
+      'tag_missing',
+      'tag_merge_available',
       'solid_overlap',
       'rm_modeling_overlap_error',
       'rm_modeling_overlap_warning'
@@ -1026,6 +1035,12 @@
       back_face_material: 'BACK 재질',
       component: 'COMPONENT',
       raw_geometry: 'RAW GEOMETRY',
+      tag_catalog_error: 'TAG CATALOG',
+      tag_invalid: 'TAG INVALID',
+      tag_location: 'TAG DEPTH',
+      tag_conflict: 'TAG CONFLICT',
+      tag_missing: 'TAG MISSING',
+      tag_merge_available: 'TAG MERGE',
       bounding_box_not_solid: 'NON-SOLID',
       bounding_box_not_aabb: 'NOT AABB',
       bounding_box_center_offset: 'CENTER OFFSET',
@@ -1412,10 +1427,6 @@
     global.SeoulSpaceDialogGuard.install();
     applyInspectionType(activeInspectionType);
 
-    elements.refreshSelection.addEventListener('click', function () {
-      global.sketchup.refreshSelection(activeInspectionType);
-    });
-
     elements.targetCaptureButtons.forEach(function (button) {
       button.addEventListener('click', function () {
         requestGroupPicker(button.getAttribute('data-capture-role'), button);
@@ -1426,7 +1437,7 @@
     });
     elements.inspect.addEventListener('click', function () {
       if (elements.inspect.classList.contains('selection-required')) {
-        focusRmBuildingType();
+        focusBuildingType();
         return;
       }
       if (elements.inspect.disabled || inspectionRunning) return;
@@ -1462,9 +1473,9 @@
     elements.inspectionRuleInputs.forEach(function (input) {
       input.addEventListener('change', updateInspectionOptions);
     });
-    if (elements.rmBuildingType) {
-      elements.rmBuildingType.addEventListener('change', function () {
-        elements.rmBuildingType.classList.remove('selection-required');
+    if (elements.buildingType) {
+      elements.buildingType.addEventListener('change', function () {
+        elements.buildingType.classList.remove('selection-required');
         updateInspectionOptions();
       });
     }
@@ -1483,6 +1494,10 @@
         option.getAttribute('data-group-id'),
         activeInspectionType
       );
+    });
+    elements.groupPickerClear.addEventListener('click', function () {
+      if (elements.groupPickerClear.disabled || !groupPickerRole) return;
+      global.sketchup.clearGroupTarget(groupPickerRole, activeInspectionType);
     });
     elements.inheritanceCancel.addEventListener('click', closeInheritanceModal);
     elements.inheritanceConfirm.addEventListener('click', confirmInheritance);
@@ -1503,14 +1518,10 @@
     document.addEventListener('pointerdown', handleOutsidePointerDown, true);
 
     global.sketchup.domReady();
-    global.setInterval(function () {
-      global.sketchup.checkTargets(activeInspectionType);
-    }, 1000);
   });
 
   global.SeoulSpaceVerify = {
     renderSelection: renderSelection,
-    renderTargetStatus: renderTargetStatus,
     receiveGroupTargetOptions: receiveGroupTargetOptions,
     receiveGroupTargetSelection: receiveGroupTargetSelection,
     renderInspection: renderInspection,

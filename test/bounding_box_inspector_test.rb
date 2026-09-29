@@ -110,6 +110,28 @@ class BoundingBoxInspectorTest < Minitest::Test
     @inspector = SeoulSpaceVerify::BoundingBoxInspector.new
   end
 
+  def test_rule_titles_and_descriptions_match_inspection_card_copy
+    definitions = SeoulSpaceVerify::BoundingBoxInspector::RULE_DEFINITIONS
+
+    assert_equal %i[
+      bounding_box_solid_aabb
+      bounding_box_material
+      bounding_box_center
+      bounding_box_tag
+      bounding_box_model_bounds
+    ], definitions.keys
+    assert_equal ['SolidGroup AABB', ''],
+                 definitions.fetch(:bounding_box_solid_aabb).values_at(:title, :description)
+    assert_equal ['중심 좌표 확인', 'X, Y좌표가 (0,0)인지 확인'],
+                 definitions.fetch(:bounding_box_center).values_at(:title, :description)
+    assert_equal ['불필요 재질 검사', ''],
+                 definitions.fetch(:bounding_box_material).values_at(:title, :description)
+    assert_equal ['Bounds 일치', '모델링과의 크기 비교'],
+                 definitions.fetch(:bounding_box_model_bounds).values_at(:title, :description)
+    assert_equal ['태그 확인', ''],
+                 definitions.fetch(:bounding_box_tag).values_at(:title, :description)
+  end
+
   def test_valid_aabb_centered_at_origin_and_matching_model_passes
     bounding_box = box_group('BoundingBox')
     modeling = box_group('Modeling', persistent_id: 2)

@@ -58,8 +58,56 @@ class RmModelingTagCatalogTest < Minitest::Test
       assert catalog.modeling_obstacle?('F01F01_MV_FC_03', building_type: 'public')
       refute catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'public')
       assert catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'subway')
-      refute_nil catalog.error
+      assert_nil catalog.error
       assert_equal :fallback, catalog.source
+      refute catalog.catalog_available?
+      refute catalog.catalog_error?
+    end
+  end
+
+  def test_tag_validation_uses_full_catalog_and_exposes_ff_classification
+    catalog = Catalog.new([
+      row('지하철', 'FF', 'HY_01', '소화전'),
+      row('공공시설건물', 'IS', 'WL', '벽')
+    ], source: 'tag_catalog.json')
+
+    parsed = catalog.parse_tag('F01F01_FF_HY_01')
+
+    assert_equal 'FF', parsed[:classification1]
+    assert_equal 'HY_01', parsed[:classification2]
+    assert catalog.valid_tag?('F01F01_FF_HY_01', building_type: 'subway')
+    refute catalog.valid_tag?('F01F01_FF_HY_01', building_type: 'public')
+    assert catalog.valid_tag?('B01F02_IS_WL', building_type: 'public')
+    refute catalog.valid_tag?('invalid', building_type: 'public')
+  end
+
+  def test_existing_invalid_catalog_is_reported_instead_of_using_format_fallback
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, 'tag_catalog.json')
+      File.write(path, '{invalid')
+
+      catalog = Catalog.load(path: path)
+
+      assert catalog.catalog_error?
+      refute catalog.catalog_available?
+      assert_equal :invalid, catalog.source
+      refute_nil catalog.error
+    end
+  end
+
+  def test_only_the_official_tag_catalog_filename_is_loaded
+    Dir.mktmpdir do |directory|
+      legacy_directory = File.join(directory, 'TagHelper')
+      Dir.mkdir(legacy_directory)
+      File.write(
+        File.join(legacy_directory, 'catalog.json'),
+        JSON.generate(categories: [row('지하철', 'FF', 'HY_01', '소화전')])
+      )
+
+      catalog = Catalog.load(path: File.join(directory, 'tag_catalog.json'))
+
+      assert_equal :fallback, catalog.source
+      refute catalog.catalog_available?
     end
   end
 

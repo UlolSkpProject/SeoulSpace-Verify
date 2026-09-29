@@ -27,7 +27,51 @@ class UIMainMarkupTest < Minitest::Test
     assert_equal 2, html.scan('class="option-duration severe"').length
     assert_includes style, '.inspection-option .option-duration'
     assert_includes style, '.inspection-option .option-duration.severe'
-    assert_includes style, '.inspection-option-with-scope .inspection-scope-select'
+    assert_includes style, '.inspection-option > span > .inspection-scope-select'
+    assert_match(/\.inspection-option > span > \.inspection-scope-select\s*\{[^}]*justify-self:\s*end;/, style)
+  end
+
+  def test_inspection_option_copy_and_inline_select_layout_match_requested_labels
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_equal 2, html.scan('<strong>Solid여부 확인</strong>').length
+    assert_equal 2, html.scan('<small>Face와 Group에 적용된 재질 확인</small>').length
+    assert_equal 2, html.scan('<small>재질, Soften여부 확인</small>').length
+    assert_equal 2, html.scan('<strong>Face 방향 검사</strong><small>Reversed Face 확인</small>').length
+    assert_match(/for="check-solid-overlap"[^>]*><strong>Solid 겹침 검사<\/strong><\/label><select id="solid-overlap-scope"/, html)
+    assert_match(/for="check-rm-solid-overlap"[^>]*><strong>Solid 겹침 검사<\/strong><\/label><select id="rm-solid-overlap-scope"/, html)
+    assert_includes html, 'data-default-description="RM과 모델링간의 검사"'
+    assert_includes html, 'id="rm-modeling-overlap-description" class="option-guidance"'
+    assert_match(/\.inspection-option > span > \.option-guidance\s*\{[^}]*grid-column:\s*1 \/ -1;/, style)
+    assert_includes html, '<div class="inspection-heading-copy"><h2 id="inspection-options-title">점검 항목 선택</h2><small>검사할 카드를 체크하고 세부 항목을 선택하세요.</small></div>'
+    assert_includes html, '<span class="building-type-controls"><label for="building-type">공간구분</label><select'
+    assert_match(/\.building-type-controls\s*\{[^}]*display:\s*flex;/, style)
+
+    assert_includes html, '<strong>SolidGroup AABB</strong>'
+    assert_includes html, '<strong>중심 좌표 확인</strong><small>X, Y좌표가 (0,0)인지 확인</small>'
+    assert_includes html, '<strong>불필요 재질 검사</strong>'
+    assert_includes html, '<strong>Bounds 일치</strong>'
+    assert_includes html, 'data-default-description="모델링과의 크기 비교"'
+    assert_equal 3, html.scan('<strong>태그 확인</strong>').length
+    assert_includes script, "row.querySelector('small:not(.option-duration)')"
+
+    modeling = html[/<article class="inspection-type-card" data-card-type="modeling">.*?<\/article>/m]
+    rm = html[/<article class="inspection-type-card" data-card-type="rm">.*?<\/article>/m]
+    bounding_box = html[/<article class="inspection-type-card" data-card-type="bounding_box">.*?<\/article>/m]
+    [modeling, rm].each do |card|
+      assert_operator card.index('value="edge"'), :<, card.index('value="tag"')
+      assert_operator card.index('value="tag"'), :<, card.index('value="reversed_face"')
+    end
+    bounding_order = %w[
+      bounding_box_solid_aabb
+      bounding_box_material
+      bounding_box_center
+      bounding_box_tag
+      bounding_box_model_bounds
+    ].map { |rule_id| bounding_box.index(%(value="#{rule_id}")) }
+    assert_equal bounding_order.sort, bounding_order
   end
 
   def test_target_name_ids_match_role_keys
@@ -40,15 +84,22 @@ class UIMainMarkupTest < Minitest::Test
     assert_equal 3, html.scan(/class="secondary-button target-capture-button"[^>]*>그룹 선택<\/button>/).length
     assert_includes html, 'id="group-picker-modal"'
     assert_includes html, 'id="group-picker-options"'
+    assert_includes html, 'id="group-picker-clear" class="danger-button" type="button">선택 해제</button>'
   end
 
-  def test_target_status_rechecks_deleted_groups_and_model_changes
+  def test_manual_target_status_refresh_was_removed
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+    application = File.read(File.expand_path('../seoul_space_verify/application.rb', __dir__), encoding: 'UTF-8')
 
-    assert_includes script, 'global.sketchup.checkTargets(activeInspectionType);'
-    assert_includes script, 'renderTargetStatus: renderTargetStatus'
-    assert_includes dialog, "dlg.add_action_callback('checkTargets')"
+    refute_includes html, 'refresh-selection-button'
+    refute_includes script, 'refreshSelection'
+    refute_includes script, 'checkTargets'
+    refute_includes script, 'renderTargetStatus'
+    refute_includes dialog, "dlg.add_action_callback('refreshSelection')"
+    refute_includes dialog, "dlg.add_action_callback('checkTargets')"
+    refute_includes application, 'def refresh_selection'
   end
 
   def test_group_picker_uses_top_level_group_bridge
@@ -57,9 +108,11 @@ class UIMainMarkupTest < Minitest::Test
 
     assert_includes script, 'global.sketchup.groupTargetOptions'
     assert_includes script, 'global.sketchup.chooseGroupTarget'
+    assert_includes script, 'global.sketchup.clearGroupTarget'
     assert_includes script, 'receiveGroupTargetOptions: receiveGroupTargetOptions'
     assert_includes dialog, "dlg.add_action_callback('groupTargetOptions')"
     assert_includes dialog, "dlg.add_action_callback('chooseGroupTarget')"
+    assert_includes dialog, "dlg.add_action_callback('clearGroupTarget')"
   end
 
   def test_inspection_run_does_not_open_results_modal_automatically
@@ -175,10 +228,10 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes html, 'id="check-rm-edge"'
     assert_equal 2, html.scan('value="edge" checked').length
     assert_equal 2, html.scan('<strong>Edge 검사</strong>').length
-    assert_equal 2, html.scan('<small>Material · Soften Coplanar</small>').length
-    assert_includes html, 'data-option-count="modeling">3 / 5개 선택'
-    assert_includes html, 'data-option-count="rm">3 / 6개 선택'
-    assert_includes script, "description: '선택한 RM 그룹의 구조와 Modeling 간 체적 겹침을 포함해 점검합니다.'"
+    assert_equal 2, html.scan('<small>재질, Soften여부 확인</small>').length
+    assert_includes html, 'data-option-count="modeling">4 / 6개 선택'
+    assert_includes html, 'data-option-count="rm">4 / 7개 선택'
+    assert_includes script, "description: '선택한 RM 그룹의 Solid 여부, 재질, Edge, 태그와 Modeling 간 체적 겹침을 점검합니다.'"
 
     assert_includes script, "check.id === 'soften_coplanar'"
     assert_includes script, 'id="disable-soften-coplanar-button"'
@@ -190,14 +243,16 @@ class UIMainMarkupTest < Minitest::Test
   end
 
 
-  def test_rm_modeling_overlap_has_separate_card_building_selector_and_bridge_argument
+  def test_rm_modeling_overlap_uses_global_building_selector_and_bridge_argument
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
 
     assert_includes html, 'class="inspection-option rm-modeling-overlap-card"'
     assert_includes html, 'value="rm_modeling_overlap"'
-    assert_includes html, 'id="rm-building-type"'
+    assert_includes html, 'id="building-type"'
+    assert_includes html, '<label for="building-type">공간구분</label><select'
+    refute_includes html, 'id="rm-building-type"'
     assert_includes html, '<option value="subway">지하철</option>'
     assert_includes html, '<option value="public">공공기관</option>'
     refute_includes html, '기타공간 → 문 → 창문 → 계단 순으로 검사합니다.'
@@ -222,7 +277,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '!inspectionTypeSelected(type)'
     assert_includes script, '(requiresModeling && !targetSelections.modeling)'
     assert_includes script, "selected.indexOf('bounding_box_model_bounds')"
-    assert_includes html, 'id="rm-modeling-overlap-description" data-default-description='
+    assert_includes html, 'id="rm-modeling-overlap-description" class="option-guidance" data-default-description='
     assert_includes html, 'id="bounding-box-model-bounds-description" data-default-description='
     assert_includes script, "var requiresModelingText = 'Modeling Group을 선택해야 검사할 수 있습니다.';"
     assert_includes script, "description.getAttribute('data-default-description')"
@@ -230,7 +285,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes style, 'text-align: right;'
   end
 
-  def test_missing_rm_building_type_redirects_inspect_click_to_selector
+  def test_missing_building_type_redirects_inspect_click_to_global_selector
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
@@ -238,8 +293,10 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "elements.inspect.classList.toggle('selection-required', promptForBuildingType);"
     assert_includes script, "elements.inspect.setAttribute('aria-disabled', String(!runnable));"
     assert_includes script, "elements.inspect.classList.contains('selection-required')"
-    assert_includes script, 'focusRmBuildingType();'
-    assert_includes script, 'elements.rmBuildingType.showPicker();'
+    assert_includes script, 'function inspectionNeedsBuildingType(type, selected)'
+    assert_includes script, "ruleIds.indexOf('tag') !== -1"
+    assert_includes script, 'focusBuildingType();'
+    assert_includes script, 'elements.buildingType.showPicker();'
     assert_includes style, '.primary-button.selection-required'
     assert_includes style, '.building-type-select.selection-required'
   end

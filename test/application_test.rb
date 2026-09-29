@@ -340,6 +340,24 @@ class ApplicationTest < Minitest::Test
     assert_empty model.selection
   end
 
+  def test_clear_group_target_removes_only_the_requested_role
+    modeling = entity('Group', 'Modeling')
+    rm = entity('Group', 'RM')
+    model = FakeModel.new([modeling])
+    Sketchup.active_model = model
+    assert @application.capture_group_target('modeling')[:ok]
+    model.selection = [rm]
+    assert @application.capture_group_target('rm')[:ok]
+
+    result = @application.clear_group_target('rm', 'rm')
+
+    assert result[:ok], result[:message]
+    assert_equal 'rm', result[:cleared_role]
+    assert_nil result.dig(:targets, :rm)
+    assert_equal 'Modeling', result.dig(:targets, :modeling, :name)
+    assert_includes result[:message], '선택을 해제'
+  end
+
   def test_choose_group_target_rejects_entity_outside_top_level_group_list
     top_level = FakeMoveGroup.new('Top', 301)
     nested = FakeMoveGroup.new('Nested', 302)
@@ -1133,6 +1151,27 @@ class ApplicationTest < Minitest::Test
     assert result[:ok], result[:message]
     assert_same modeling, inspector.reference_root
     assert_equal [], inspector.reference_ancestor_path
+    assert_equal 'public', inspector.building_type
+    assert_equal 'public', result[:building_type]
+  end
+
+  def test_modeling_tag_check_requires_and_passes_global_building_type
+    session = FakeInspectionSession.new([], 0, 0, 1)
+    inspector = FakeIncrementalInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    modeling = entity('Group', 'Modeling')
+    capture_target(application, 'modeling', modeling)
+
+    missing = application.start_selected_group_inspection(['tag'], 'modeling', 'all', nil)
+    refute missing[:ok]
+    assert_includes missing[:message], '공간 구분'
+
+    result = application.start_selected_group_inspection(['tag'], 'modeling', 'all', '공공기관')
+
+    assert result[:ok], result[:message]
+    assert_nil inspector.reference_root
     assert_equal 'public', inspector.building_type
     assert_equal 'public', result[:building_type]
   end

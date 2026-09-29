@@ -85,6 +85,186 @@ class ModelingInspectorTest < Minitest::Test
     @inspector = SeoulSpaceVerify::ModelingInspector.new
   end
 
+  def test_rule_titles_and_descriptions_match_inspection_card_copy
+    definitions = SeoulSpaceVerify::ModelingInspector::RULE_DEFINITIONS
+
+    assert_equal %i[solid_leaf material edge tag reversed_face solid_overlap rm_modeling_overlap],
+                 definitions.keys
+    assert_equal ['Solid여부 확인', ''], definitions.fetch(:solid_leaf).values_at(:title, :description)
+    assert_equal ['재질 검사', 'Face와 Group에 적용된 재질 확인'],
+                 definitions.fetch(:material).values_at(:title, :description)
+    assert_equal ['Edge 검사', '재질, Soften여부 확인'],
+                 definitions.fetch(:edge).values_at(:title, :description)
+    assert_equal ['태그 확인', ''], definitions.fetch(:tag).values_at(:title, :description)
+    assert_equal ['Face 방향 검사', 'Reversed Face 확인'],
+                 definitions.fetch(:reversed_face).values_at(:title, :description)
+    assert_equal ['Solid 겹침 검사', ''],
+                 definitions.fetch(:solid_overlap).values_at(:title, :description)
+    assert_equal ['Modeling과 겹침 검사', 'RM과 모델링간의 검사'],
+                 definitions.fetch(:rm_modeling_overlap).values_at(:title, :description)
+  end
+
+  def test_tag_rule_accepts_recommended_depth_two_tag_without_catalog
+    category = group('계단', entities: [], layer: FakeLayer.new(true, 'F01F01_MV_FC_02'))
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+
+    assert result[:passed]
+    assert_equal 0, result[:issue_count]
+  end
+
+  def test_tag_rule_warns_when_identical_depth_three_tags_can_be_merged
+    first = group('그룹1', entities: [], layer: FakeLayer.new(true, 'F01F01_MV_FC_02'))
+    second = group('그룹2', entities: [], layer: FakeLayer.new(true, 'F01F01_MV_FC_02'))
+    category = group('계단', entities: [first, second])
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+
+    assert result[:passed]
+    assert_equal 1, result[:warning_count]
+    assert_equal 0, result[:error_count]
+    assert_includes all_issue_codes(result), 'tag_merge_available'
+  end
+
+  def test_tag_rule_reports_parent_child_tag_conflict
+    child = group('그룹1', entities: [], layer: FakeLayer.new(true, 'F01F01_IS_DR'))
+    category = group(
+      '계단',
+      entities: [child],
+      layer: FakeLayer.new(true, 'F01F01_MV_FC_02')
+    )
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+
+    refute result[:passed]
+    assert_includes all_issue_codes(result), 'tag_conflict'
+  end
+
+  def test_tag_rule_shifts_recommended_depth_for_fire_poi
+    fire_group = group('소화전', entities: [], layer: FakeLayer.new(true, 'F01F01_FF_HY_01'))
+    poi_container = group('이름 변경 가능', entities: [fire_group])
+    floor = group('지상1층', entities: [poi_container])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+
+    assert result[:passed]
+    assert_equal 0, result[:issue_count]
+
+    fire_group.layer = nil
+    leaf = group('그룹1', entities: [], layer: FakeLayer.new(true, 'F01F01_FF_HY_01'))
+    fire_group.entities << leaf
+    warning = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+
+    assert warning[:passed]
+    assert_equal 1, warning[:warning_count]
+    assert_includes all_issue_codes(warning), 'tag_merge_available'
+  end
+
+  def test_tag_rule_rejects_forbidden_depths_and_does_not_merge_ff_to_depth_two
+    fire_child = group('소화전', entities: [], layer: FakeLayer.new(true, 'F01F01_FF_HY_01'))
+    wrong_fire_parent = group(
+      'POI 컨테이너',
+      entities: [fire_child],
+      layer: FakeLayer.new(true, 'F01F01_FF_HY_01')
+    )
+    floor = group(
+      '지상1층',
+      entities: [wrong_fire_parent],
+      layer: FakeLayer.new(true, 'F01F01_IS_WL')
+    )
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    codes = all_issue_codes(result)
+
+    assert_equal 2, codes.count('tag_location')
+    refute_includes codes, 'tag_merge_available'
+  end
+
+  def test_rm_tag_rule_keeps_ff_on_the_normal_depth_two_rule
+    category = group('방재시설 RM', entities: [], layer: FakeLayer.new(true, 'F01F01_FF_HY_01'))
+    floor = group('지상1층', entities: [category])
+    root = group('RM', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'rm', 'all', nil, [], 'subway'
+    )
+
+    assert result[:passed]
+    assert_equal 0, result[:issue_count]
+  end
+
+  def test_tag_rule_reports_incomplete_depth_three_assignment
+    tagged = group('그룹1', entities: [], layer: FakeLayer.new(true, 'F01F01_IS_WL'))
+    untagged = group('그룹2', entities: [])
+    category = group('벽', entities: [tagged, untagged])
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+
+    assert_includes all_issue_codes(result), 'tag_missing'
+    assert_equal 1, result[:error_count]
+  end
+
+  def test_tag_rule_reports_missing_depth_two_group
+    floor_without_category = group('지상1층', entities: [])
+    root = group('Modeling', entities: [floor_without_category])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+
+    assert_includes all_issue_codes(result), 'tag_missing'
+  end
+
+  def test_tag_rule_uses_catalog_when_present_and_reports_invalid_catalog_file
+    categories = [{
+      'division' => '지하철',
+      'major_code' => 'IS',
+      'minor_code' => 'WL',
+      'minor_category' => '벽'
+    }]
+    category = group('계단', entities: [], layer: FakeLayer.new(true, 'F01F01_MV_FC_02'))
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+    catalog = SeoulSpaceVerify::RmModelingTagCatalog.new(categories, source: 'tag_catalog.json')
+
+    invalid_tag = inspector_with_tag_catalog(catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    assert_includes all_issue_codes(invalid_tag), 'tag_invalid'
+
+    broken_catalog = SeoulSpaceVerify::RmModelingTagCatalog.new(
+      [], source: :invalid, error: 'JSON parse error'
+    )
+    catalog_error = inspector_with_tag_catalog(broken_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    assert_equal ['tag_catalog_error'], all_issue_codes(catalog_error)
+  end
+
   def test_overlap_overlay_cache_is_kept_separately_for_modeling_and_rm
     root = group('Root', entities: [])
     @inspector.begin_inspection(root, [], ['material'], 'modeling')
@@ -99,8 +279,14 @@ class ModelingInspectorTest < Minitest::Test
   def test_valid_group_hierarchy_passes
     face = entity('Face', material: :front)
     edge = entity('Edge')
-    leaf = group('Wall', entities: [face, edge], solid: true)
-    root = group('Modeling', entities: [leaf])
+    leaf = group(
+      'Wall',
+      entities: [face, edge],
+      solid: true,
+      layer: FakeLayer.new(true, 'F01F01_IS_WL')
+    )
+    floor = group('지상1층', entities: [leaf])
+    root = group('Modeling', entities: [floor])
 
     result = @inspector.inspect(root)
 
@@ -523,23 +709,24 @@ class ModelingInspectorTest < Minitest::Test
     events << session.advance until session.complete?
 
     assert_equal 2, session.solid_count
-    assert_equal 6, session.total_steps
-    assert_equal [1, 2, 3, 4, 5, 6], events.map { |event| event[:current] }
-    assert_equal %w[solid_leaf material edge reversed_face reversed_face solid_overlap],
+    assert_equal 7, session.total_steps
+    assert_equal [1, 2, 3, 4, 5, 6, 7], events.map { |event| event[:current] }
+    assert_equal %w[solid_leaf material edge tag reversed_face reversed_face solid_overlap],
                  events.map { |event| event[:rule_id] }
-    assert_equal [1, 1, 1, 1, 2, 1], events.map { |event| event[:rule_current] }
-    assert_equal [1, 1, 1, 2, 2, 1], events.map { |event| event[:rule_total] }
+    assert_equal [1, 1, 1, 1, 1, 2, 1], events.map { |event| event[:rule_current] }
+    assert_equal [1, 1, 1, 1, 2, 2, 1], events.map { |event| event[:rule_total] }
     assert_equal [
       'solid_leaf',
       'material',
       'edge',
+      'tag',
       nil,
       'reversed_face',
       'solid_overlap'
     ], events.map { |event| event[:rule]&.fetch(:id) }
     assert_equal [solid_a, solid_b], inspected_groups
     assert events.last[:completed]
-    assert_equal 1, events.last[:inspection][:issue_count]
+    assert_equal 4, events.last[:inspection][:issue_count]
   end
 
   def test_solid_overlap_pair_is_reported
@@ -910,6 +1097,18 @@ class ModelingInspectorTest < Minitest::Test
   end
 
   private
+
+  def format_only_tag_catalog
+    SeoulSpaceVerify::RmModelingTagCatalog.new([], source: :fallback)
+  end
+
+  def inspector_with_tag_catalog(catalog)
+    SeoulSpaceVerify::ModelingInspector.new(
+      SeoulSpaceVerify::FaceOrientationInspector.new,
+      SeoulSpaceVerify::SolidOverlapInspector.new,
+      -> { catalog }
+    )
+  end
 
   def all_issue_codes(result)
     result[:rules].flat_map do |rule|

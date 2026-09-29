@@ -54,12 +54,6 @@ module SeoulSpaceVerify
         )
         dlg.set_file(File.join(__dir__, 'main', 'index.html'))
         dlg.add_action_callback('domReady') { push_selection }
-        dlg.add_action_callback('refreshSelection') do |_context, inspection_type|
-          push_selection(inspection_type)
-        end
-        dlg.add_action_callback('checkTargets') do |_context, inspection_type|
-          execute('renderTargetStatus', @application.selection_payload(inspection_type))
-        end
         dlg.add_action_callback('groupTargetOptions') do |_context, role, inspection_type|
           execute('receiveGroupTargetOptions', @application.group_target_options(role, inspection_type))
         end
@@ -68,6 +62,13 @@ module SeoulSpaceVerify
           execute(
             'receiveGroupTargetSelection',
             @application.choose_group_target(role, entity_id, inspection_type)
+          )
+        end
+        dlg.add_action_callback('clearGroupTarget') do |_context, role, inspection_type|
+          cancel_inspection
+          execute(
+            'receiveGroupTargetSelection',
+            @application.clear_group_target(role, inspection_type)
           )
         end
         dlg.add_action_callback('captureGroupTarget') do |_context, role, inspection_type|
@@ -131,7 +132,7 @@ module SeoulSpaceVerify
 
       def push_selection(inspection_type = 'modeling')
         cancel_inspection
-        execute('renderSelection', @application.refresh_selection(inspection_type))
+        execute('renderSelection', @application.selection_payload(inspection_type))
       end
 
       def push_inspection(rule_ids, inspection_type = 'modeling', overlap_scope = 'all', building_type = nil)

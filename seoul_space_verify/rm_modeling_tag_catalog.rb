@@ -51,7 +51,7 @@ module SeoulSpaceVerify
       'subway' => %w[MV_FC_02 MV_FC_03].freeze,
       'public' => %w[MV_FC_01 MV_FC_03].freeze
     }.freeze
-    TAG_PATTERN = /\A[FB]\d{2}[FB]\d{2}_(.+)\z/i.freeze
+    TAG_PATTERN = /\A(?<floor>[FB]\d{2}[FB]\d{2})_(?<major>[A-Z0-9]+)_(?<minor>[A-Z0-9]+(?:_[A-Z0-9]+)*)\z/i.freeze
 
     attr_reader :path, :error, :source
 
@@ -67,17 +67,16 @@ module SeoulSpaceVerify
     end
 
     def self.load(path: default_path)
-      source = path
-      legacy = File.join(File.dirname(path), 'TagHelper', 'catalog.json')
-      source = legacy if !File.file?(source) && File.file?(legacy)
-      data = JSON.parse(File.read(source, encoding: 'bom|utf-8'))
+      return new([], path: path, source: :fallback) unless File.file?(path)
+
+      data = JSON.parse(File.read(path, encoding: 'bom|utf-8'))
       categories = data['categories'] if data.is_a?(Hash)
       raise '객체코드표의 categories 형식이 올바르지 않습니다.' unless categories.is_a?(Array)
       raise '객체코드표에 분류 항목이 없습니다.' if categories.empty?
 
-      new(categories, path: path, source: source)
+      new(categories, path: path, source: path)
     rescue StandardError => e
-      new([], path: path, error: e.message, source: :fallback)
+      new([], path: path, error: e.message, source: :invalid)
     end
 
     def initialize(categories, path: nil, error: nil, source: :catalog)
@@ -87,9 +86,18 @@ module SeoulSpaceVerify
       @rm_codes = building_hash { {} }
       @modeling_codes = building_hash { {} }
       @movement_codes = building_hash { {} }
+      @valid_codes = building_hash { {} }
       Array(categories).each { |row| add_row(row) }
       install_fallback_rules if Array(categories).empty?
       freeze_rules
+    end
+
+    def catalog_available?
+      source != :fallback && source != :invalid
+    end
+
+    def catalog_error?
+      source == :invalid
     end
 
     def normalize_building_type(value)
@@ -125,6 +133,31 @@ module SeoulSpaceVerify
       nil
     end
 
+    def parse_tag(tag_name)
+      match = TAG_PATTERN.match(tag_name.to_s.strip)
+      return nil unless match
+
+      floor = match[:floor].upcase
+      major = match[:major].upcase
+      minor = match[:minor].upcase
+      {
+        floor: floor,
+        classification1: major,
+        classification2: minor,
+        code: "#{major}_#{minor}",
+        normalized: "#{floor}_#{major}_#{minor}"
+      }
+    end
+
+    def valid_tag?(tag_name, building_type:)
+      parsed = parse_tag(tag_name)
+      return false unless parsed
+      return true unless catalog_available?
+
+      building = normalize_building_type(building_type)
+      @valid_codes.fetch(building).key?(parsed[:code])
+    end
+
     private
 
     def building_hash
@@ -142,6 +175,7 @@ module SeoulSpaceVerify
       return if major_code.empty? || minor_code.empty?
 
       code = "#{major_code}_#{minor_code}"
+      buildings.each { |building| @valid_codes[building][code] = true }
       name = normalized_category_name(row['minor_category'])
       kind = RM_KIND_NAMES[name]
       if kind && rm_space_code?(major_code, minor_code)
@@ -171,15 +205,17 @@ module SeoulSpaceVerify
       @rm_codes.each_value(&:freeze)
       @modeling_codes.each_value(&:freeze)
       @movement_codes.each_value(&:freeze)
+      @valid_codes.each_value(&:freeze)
       @rm_codes.freeze
       @modeling_codes.freeze
       @movement_codes.freeze
+      @valid_codes.freeze
       freeze
     end
 
     def tag_code(tag_name)
-      match = TAG_PATTERN.match(tag_name.to_s.strip)
-      match && match[1].upcase
+      parsed = parse_tag(tag_name)
+      parsed && parsed[:code]
     end
 
     def normalized_category_name(value)

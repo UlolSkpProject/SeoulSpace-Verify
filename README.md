@@ -8,37 +8,39 @@ SketchUp 2026용 공간 모델 검증 확장 프로그램입니다.
 
 창 헤더에는 현재 모델 파일명이 표시됩니다. 그 아래에서 SketchUp Group을 하나씩 선택해 Modeling, RM, Bounding Box 역할에 각각 지정합니다. 지정된 역할의 검사 체크박스가 활성화되며, 체크한 검사는 Modeling → RM → Bounding Box 순서로 실행됩니다. 세 검사 카드는 가로로 배치되고, 완료된 결과가 있는 카드만 하단의 `결과 보기` 버튼으로 모달을 열 수 있습니다. `점검 실행`은 검사 카드 영역 안에 있으며, 실행 중에는 진행 상황을 모달에 표시합니다.
 
-1. `Solid Group 확인`: 모든 말단 Group의 Solid 여부와 Group 계층 안의 Component, 치수, 텍스트 및 비정상 위치의 raw geometry 확인
+1. `Solid여부 확인`: 모든 말단 Group의 Solid 여부와 Group 계층 안의 Component, 치수, 텍스트 및 비정상 위치의 raw geometry 확인
 2. `재질 검사`: 앞면 Material 누락과 Group, Edge Material을 확인합니다. Modeling은 불투명 앞면의 불필요한 뒷면 Material을, RM은 뒷면 Material 누락을 확인합니다.
-3. `뒤집힌 Face 검사`: 말단 Solid Group의 Face 방향 확인
-4. `Solid 겹침 검사`: 말단 Solid Group 사이의 체적 Overlap 확인
-5. RM의 `Modeling과 겹침 검사`: 공간 구분에 따라 문·창문·계단·기타공간 RM이 구조 및 이동시설 Modeling Solid와 겹치는지 확인
+3. `Edge 검사`: Edge Material과 Soften Coplanar 상태 확인
+4. `태그 확인`: 태그 형식·카탈로그 유효성·적용 Depth·상하위 충돌 확인
+5. `Face 방향 검사`: 말단 Solid Group의 Reversed Face 확인
+6. `Solid 겹침 검사`: 말단 Solid Group 사이의 체적 Overlap 확인
+7. RM의 `Modeling과 겹침 검사`: 공간 구분에 따라 문·창문·계단·기타공간 RM이 구조 및 이동시설 Modeling Solid와 겹치는지 확인
 
 모델링 계층 노드는 Group만 허용하며, Face와 Edge는 말단 Group 내부에서만 허용합니다.
 
-Group 선택 아래의 `점검 항목 선택` 카드에서 Modeling, RM, BB의 규칙을 각각 선택할 수 있습니다. Modeling과 RM은 Solid Group 확인과 재질 검사가 기본 선택되고, 뒤집힌 Face 검사와 Solid 겹침 검사는 기본 해제됩니다. 검사할 카드마다 하나 이상의 항목을 선택해야 `점검 실행`을 누를 수 있으며, 선택하지 않은 규칙은 검사 단계, Progress, 결과 Card에서 제외됩니다.
+Group 선택 아래의 `점검 항목 선택` 카드에서 Modeling, RM, BB의 규칙을 각각 선택할 수 있습니다. Modeling과 RM은 Solid여부, 재질, Edge, 태그 검사가 기본 선택되고, Face 방향 검사와 Solid 겹침 검사는 기본 해제됩니다. 검사할 카드마다 하나 이상의 항목을 선택해야 `점검 실행`을 누를 수 있으며, 선택하지 않은 규칙은 검사 단계, Progress, 결과 Card에서 제외됩니다.
 
 Solid 겹침 검사 카드의 범위 선택은 기본값인 `전체`와 `표시된 Solid만`을 제공합니다. `표시된 Solid만`은 숨긴 Group, 숨긴 상위 Group, 꺼진 Tag 또는 Tag Folder에 속한 말단 Solid를 후보에서 제외합니다.
 
-RM의 `Modeling과 겹침 검사`는 Modeling과 RM Group을 모두 지정한 뒤 `지하철` 또는 `공공기관` 공간 구분을 선택해야 실행할 수 있습니다. 모든 `IS` Modeling Tag를 검사하며, 지하철은 `MV_FC_02` 계단과 `MV_FC_03` 에스컬레이터를, 공공기관은 `MV_FC_01` 계단과 `MV_FC_03` 에스컬레이터를 추가로 검사합니다. `공공기관`은 공용 객체코드표의 `공공시설건물` 구분과 동일하게 처리합니다.
+점검 항목 상단의 공간 구분은 Modeling/RM `태그 확인`과 RM의 `Modeling과 겹침 검사`가 공유합니다. 이들 항목을 실행하려면 `지하철` 또는 `공공기관`을 선택해야 합니다. 겹침 검사는 모든 `IS` Modeling Tag를 검사하며, 지하철은 `MV_FC_02` 계단과 `MV_FC_03` 에스컬레이터를, 공공기관은 `MV_FC_01` 계단과 `MV_FC_03` 에스컬레이터를 추가로 검사합니다. `공공기관`은 공용 객체코드표의 `공공시설건물` 구분과 동일하게 처리합니다.
 
-각 검사 유형의 상위 체크박스를 해제하면 해당 하위 점검 항목도 비활성화됩니다. RM의 `Modeling과 겹침 검사`와 Bounding Box의 `Modeling Bounds 일치`는 Modeling Group이 지정된 경우에만 활성화됩니다. Bounding Box의 나머지 항목은 Modeling Group 없이도 실행할 수 있습니다.
+각 검사 유형의 상위 체크박스를 해제하면 해당 하위 점검 항목도 비활성화됩니다. RM의 `Modeling과 겹침 검사`와 Bounding Box의 `Bounds 일치`는 Modeling Group이 지정된 경우에만 활성화됩니다. Bounding Box의 나머지 항목은 Modeling Group 없이도 실행할 수 있습니다.
 
-Tag 판정은 `%APPDATA%/SketchUp/SketchUp 2026/SketchUp/SeoulSpace/tag_catalog.json` 공용 객체코드표를 우선 사용합니다. 파일이 없거나 읽을 수 없으면 위의 고정 Tag 규칙으로 동작합니다. 말단 Solid가 Untagged이면 가장 가까운 상위 Tag Helper Container의 Tag를 상속해 판정합니다.
+태그 확인은 `%APPDATA%/SketchUp/SketchUp 2026/SketchUp/SeoulSpace/tag_catalog.json`만 공식 객체코드표로 사용합니다. 파일이 있으면 선택한 공간 구분의 전체 코드 유효성을 검사하고, 없으면 `층층_분류1_분류2` 형식만 검사합니다. 파일이 있지만 읽거나 해석할 수 없으면 카탈로그 오류로 판정합니다. 일반 태그의 권장 위치는 Depth 2이고 Depth 3은 병합 가능한 Warning이며, Modeling의 분류1 `FF` 소방 POI 태그는 Depth 3이 권장 위치이고 Depth 4는 병합 가능한 Warning입니다.
 
-점검은 항목별 비동기 단계로 실행되어 완료된 검사 Card부터 표시합니다. 뒤집힌 Face 검사는 먼저 말단 Solid Group 수를 계산하고 Solid 하나의 검사가 끝날 때마다 진행률을 갱신합니다. Solid 겹침 검사는 Group Bounding Box가 겹치는 후보를 찾은 뒤 각 Group을 연결된 Shell로 분리하고, Shell Bounding Box가 겹치는 조합만 임시 Boolean 교차 검사합니다. 후보 Group 쌍 하나가 끝날 때마다 진행률을 갱신하며 원본 Solid는 변경하지 않습니다.
+점검은 항목별 비동기 단계로 실행되어 완료된 검사 Card부터 표시합니다. Face 방향 검사는 먼저 말단 Solid Group 수를 계산하고 Solid 하나의 검사가 끝날 때마다 진행률을 갱신합니다. Solid 겹침 검사는 Group Bounding Box가 겹치는 후보를 찾은 뒤 각 Group을 연결된 Shell로 분리하고, Shell Bounding Box가 겹치는 조합만 임시 Boolean 교차 검사합니다. 후보 Group 쌍 하나가 끝날 때마다 진행률을 갱신하며 원본 Solid는 변경하지 않습니다.
 
 실행 중 `검사 취소`를 누르면 임시 Boolean 검사 Group을 정리하고 완료된 단계까지의 결과를 표시합니다. 일부만 실행되었거나 아직 시작하지 않은 점검 항목은 결과에서 `취소됨`으로 표시합니다.
 
 RM과 Modeling의 겹침 검사는 `기타공간 RM → 문 RM → 창문 RM → 계단 RM` 순서로 처리합니다. 전체 Solid를 미리 복사하지 않고 AABB 후보에 포함된 Shell만 지연 생성하며, 각 RM 종류가 끝날 때 해당 종류의 임시 Shell을 해제합니다. 최종 판정에는 체적 교집합을 반환하는 `intersect`를 사용합니다.
 
-겹침 결과는 Error와 Warning을 별도 결과 카드로 표시하며 Error 카드가 먼저 나옵니다. `기타공간 RM ↔ 구조/창문(IS_WD)`은 Warning, `문 RM ↔ 구조/문(IS_DR)`과 `창문 RM ↔ 구조/창문(IS_WD)`은 정상으로 제외하고, 그 밖의 겹침과 Boolean 검사 실패는 Error로 판정합니다.
+겹침 결과는 Error와 Warning을 별도 결과 카드로 표시하며 Error 카드가 먼저 나옵니다. `기타공간·계단 RM ↔ 구조/창문(IS_WD)`은 Warning, `문 RM ↔ 구조/문(IS_DR)`과 `창문 RM ↔ 구조/창문(IS_WD)`은 정상으로 제외하고, 그 밖의 겹침과 Boolean 검사 실패는 Error로 판정합니다.
 
 Modeling 검사에서는 앞면 재질의 `alpha`가 `1.0` 미만이거나 32bpp Texture에 `255` 미만의 Alpha 픽셀이 있으면 투명 재질로 판단하며, 이 경우 뒷면 Material을 허용합니다. RM 검사는 투명 여부와 관계없이 각 Face의 뒷면 Material 누락을 확인합니다.
 
 Material 결과는 앞면, Group, Edge, 뒷면 항목으로 구분합니다. Edge Material은 개별 상세 목록 대신 일괄 제거 버튼을 제공하며, 제거 작업은 SketchUp Undo로 되돌릴 수 있습니다.
 
-- Solid Group 확인의 허용되지 않는 객체, 뒤집힌 Face 검사, 앞면 Material 누락, 뒷면 Material, Raw Geometry 오류를 클릭하면 해당 Group 편집 경로로 들어갑니다.
+- Solid여부 확인의 허용되지 않는 객체, Face 방향 검사, 태그 검사, 앞면 Material 누락, 뒷면 Material, Raw Geometry 오류를 클릭하면 해당 Group 편집 경로로 들어갑니다.
 - Solid 겹침 오류를 클릭하면 해당 두 Solid만 표시하고, Boolean 교차 결과를 붉은 반투명 3D Overlay와 경계선으로 표시합니다. 선택된 카드를 다시 클릭하거나 다른 UI 영역을 클릭하거나 점검 Dialog를 닫으면 Overlay가 제거됩니다.
 - Modeling의 불필요한 뒷면 Material은 항목별 제거와 일괄 제거를 지원합니다.
 - Group Material은 항목별 상속과 일괄 상속을 지원합니다. 상속 전 확인 모달을 표시합니다.
@@ -51,11 +53,11 @@ Raw Geometry 오류를 클릭하면 해당 Group을 편집 경로로 엽니다. 
 
 상단 Group 선택 영역에서 Bounding Box와 Modeling 그룹을 각각 지정합니다. SketchUp 선택을 바꿔도 지정한 Group은 유지되며, Bounding Box 검사는 두 Group이 모두 지정되어야 실행할 수 있습니다.
 
-1. `Solid Group · AABB 확인`: Bounding Box가 Solid Group이고 X, Y, Z축에 정렬된 직육면체인지 확인
-2. `중심 좌표 확인`: Bounding Box 중심의 X, Y 좌표가 0, 0인지 확인
-3. `내부 재질 확인`: Face 앞·뒷면과 Edge에 재질이 없는지 확인하고, 오류 시 일괄 제거 지원
-4. `Modeling Bounds 일치`: 하위 Group의 변환을 누적해 실제 Face/Edge 정점을 월드 좌표로 변환하고, 그 정점에서 계산한 Modeling AABB가 Bounding Box와 일치하는지 확인
-5. `Bounding Box 태그`: Bounding Box Group에 이름이 정확히 `boundingbox`인 태그가 지정됐는지 확인. 없거나 다른 태그면 실패하며, 결과의 `태그 생성·부여` 버튼으로 기존 태그를 재사용하거나 새로 생성해 Group에 지정
+1. `SolidGroup AABB`: Bounding Box가 Solid Group이고 X, Y, Z축에 정렬된 직육면체인지 확인
+2. `불필요 재질 검사`: Face 앞·뒷면과 Edge에 재질이 없는지 확인하고, 오류 시 일괄 제거 지원
+3. `중심 좌표 확인`: Bounding Box 중심의 X, Y 좌표가 0, 0인지 확인
+4. `태그 확인`: Bounding Box Group에 이름이 정확히 `boundingbox`인 태그가 지정됐는지 확인. 없거나 다른 태그면 실패하며, 결과의 `태그 생성·부여` 버튼으로 기존 태그를 재사용하거나 새로 생성해 Group에 지정
+5. `Bounds 일치`: 하위 Group의 변환을 누적해 실제 Face/Edge 정점을 월드 좌표로 변환하고, 그 정점에서 계산한 Modeling AABB가 Bounding Box와 일치하는지 확인
 
 좌표와 Bounds 비교에는 0.01 mm 허용오차를 적용합니다. 재질 제거와 태그 지정 작업은 SketchUp Undo로 되돌릴 수 있습니다.
 

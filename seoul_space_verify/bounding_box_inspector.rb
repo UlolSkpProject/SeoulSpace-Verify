@@ -9,24 +9,24 @@ module SeoulSpaceVerify
 
     RULE_DEFINITIONS = {
       bounding_box_solid_aabb: {
-        title: 'Solid Group · AABB',
-        description: 'Bounding Box가 하나의 Solid Group이며 월드 축에 정렬된 직육면체인지 확인합니다.'
-      },
-      bounding_box_center: {
-        title: '중심 좌표',
-        description: 'Bounding Box 중심의 X, Y 좌표가 0, 0인지 확인합니다.'
+        title: 'SolidGroup AABB',
+        description: ''
       },
       bounding_box_material: {
-        title: '내부 재질',
-        description: 'Bounding Box 내부 Face 앞·뒷면과 Edge에 지정된 재질이 없는지 확인합니다.'
+        title: '불필요 재질 검사',
+        description: ''
       },
-      bounding_box_model_bounds: {
-        title: 'Modeling Bounds 일치',
-        description: 'Bounding Box와 실제 Modeling Group의 월드 AABB가 일치하는지 확인합니다.'
+      bounding_box_center: {
+        title: '중심 좌표 확인',
+        description: 'X, Y좌표가 (0,0)인지 확인'
       },
       bounding_box_tag: {
-        title: 'Bounding Box Tag',
-        description: 'Bounding Box Group에 boundingbox Tag가 지정되어 있는지 확인합니다.'
+        title: '태그 확인',
+        description: ''
+      },
+      bounding_box_model_bounds: {
+        title: 'Bounds 일치',
+        description: '모델링과의 크기 비교'
       }
     }.freeze
 

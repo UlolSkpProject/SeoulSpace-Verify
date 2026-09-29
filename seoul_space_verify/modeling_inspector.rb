@@ -58,7 +58,7 @@ module SeoulSpaceVerify
           rule_id: :solid_leaf,
           rule_current: 1,
           rule_total: 1,
-          label: 'Solid Group 확인',
+          label: 'Solid여부 확인',
           publish: true,
           action: lambda {
             inspector.send(:inspect_solid_contexts, contexts)
@@ -81,6 +81,14 @@ module SeoulSpaceVerify
           publish: true,
           action: -> { inspector.send(:inspect_edge_contexts, contexts) }
         } if enabled_rule_ids.include?(:edge)
+        @steps << {
+          rule_id: :tag,
+          rule_current: 1,
+          rule_total: 1,
+          label: '태그 확인',
+          publish: true,
+          action: -> { inspector.send(:inspect_tag_contexts, contexts) }
+        } if enabled_rule_ids.include?(:tag)
         @steps.concat(reversed_steps) if enabled_rule_ids.include?(:reversed_face)
         @steps.concat(overlap_steps) if enabled_rule_ids.include?(:solid_overlap)
         if enabled_rule_ids.include?(:rm_modeling_overlap)
@@ -140,7 +148,7 @@ module SeoulSpaceVerify
           rule_id: :reversed_face,
           rule_current: index + 1,
           rule_total: count,
-          label: "뒤집힌 Face 검사 #{index + 1} / #{count} Solid",
+          label: "Face 방향 검사 #{index + 1} / #{count} Solid",
           publish: index == count - 1,
           action: -> { @inspector.send(:inspect_reversed_context, context) }
         }
@@ -151,7 +159,7 @@ module SeoulSpaceVerify
           rule_id: :reversed_face,
           rule_current: 1,
           rule_total: 1,
-          label: '뒤집힌 Face 검사 0 / 0 Solid',
+          label: 'Face 방향 검사 0 / 0 Solid',
           publish: true,
           action: -> {}
         }
@@ -244,28 +252,32 @@ module SeoulSpaceVerify
 
     RULE_DEFINITIONS = {
       solid_leaf: {
-        title: 'Solid Group 확인',
-        description: '말단 Group의 Solid 여부와 Component Instance, 계층 중 Raw-Geometry 존재 여부를 확인합니다.'
+        title: 'Solid여부 확인',
+        description: ''
       },
       material: {
         title: '재질 검사',
-        description: '앞면 재질 누락과 Group, 불투명 앞면의 뒷면 재질을 확인합니다.'
+        description: 'Face와 Group에 적용된 재질 확인'
       },
       edge: {
         title: 'Edge 검사',
-        description: 'Edge Material과 Soften Coplanar 사용 여부를 확인합니다.'
+        description: '재질, Soften여부 확인'
+      },
+      tag: {
+        title: '태그 확인',
+        description: ''
       },
       reversed_face: {
-        title: '뒤집힌 Face 검사',
-        description: '말단 Solid Group에서 안쪽을 향하는 Face를 확인합니다.'
+        title: 'Face 방향 검사',
+        description: 'Reversed Face 확인'
       },
       solid_overlap: {
         title: 'Solid 겹침 검사',
-        description: '말단 Solid Group 사이에 체적이 겹치는 부분이 있는지 확인합니다.'
+        description: ''
       },
       rm_modeling_overlap: {
         title: 'Modeling과 겹침 검사',
-        description: '문·창문·계단·기타공간 RM이 구조 및 이동시설 Modeling과 겹치는지 확인합니다.'
+        description: 'RM과 모델링간의 검사'
       }
     }.freeze
 
@@ -321,6 +333,34 @@ module SeoulSpaceVerify
         title: 'Soften Coplanar',
         description: 'Blender 작업 시 오류를 유발할 수 있어 제거가 필요한, 서로 coplanar한 두 Face 사이의 Soften Coplanar 상태를 확인합니다.',
         show_details: false
+      }
+    }.freeze
+
+    TAG_CHECK_DEFINITIONS = {
+      tag_catalog_error: {
+        title: '태그 카탈로그 오류',
+        description: 'tag_catalog.json 파일을 읽고 해석할 수 있는지 확인합니다.'
+      },
+      tag_invalid: {
+        title: '유효하지 않은 태그',
+        description: '태그 형식과 선택한 공간 구분의 카탈로그 유효성을 확인합니다.'
+      },
+      tag_location: {
+        title: '태그 위치 오류',
+        description: '일반 태그는 Depth 2/3, 소방 POI 태그는 Depth 3/4에만 적용할 수 있습니다.'
+      },
+      tag_conflict: {
+        title: '태그 충돌',
+        description: '권장 위치의 태그와 하위 Group 태그가 서로 일치하는지 확인합니다.'
+      },
+      tag_missing: {
+        title: '태그 누락',
+        description: '권장 위치 또는 허용된 하위 위치에 태그가 지정되어 있는지 확인합니다.'
+      },
+      tag_merge_available: {
+        title: '태그 병합 가능',
+        description: '하위 Group의 동일한 태그를 권장 위치로 병합할 수 있습니다.',
+        severity: 'warning'
       }
     }.freeze
 
@@ -393,6 +433,12 @@ module SeoulSpaceVerify
         Array(ancestor_path).all? { |entity| entity_visible_state?(entity) },
         nil
       )
+      catalog = nil
+      if (@active_rule_ids & %i[tag rm_modeling_overlap]).any?
+        catalog = @tag_catalog_provider.call
+        @tag_catalog = catalog
+        @building_type = catalog.normalize_building_type(building_type)
+      end
       overlap_contexts = []
       overlap_pairs = if @active_rule_ids.include?(:solid_overlap)
                         overlap_contexts = if @overlap_scope == 'visible'
@@ -408,8 +454,6 @@ module SeoulSpaceVerify
         raise ArgumentError, 'Modeling과 겹침 검사에는 RM 검사가 필요합니다.' unless rm_inspection?
         raise ArgumentError, 'Modeling Group을 지정하세요.' unless reference_root
 
-        catalog = @tag_catalog_provider.call
-        @building_type = catalog.normalize_building_type(building_type)
         reference_contexts = []
         collect_group_contexts(
           reference_root,
@@ -600,6 +644,20 @@ module SeoulSpaceVerify
         }
       end
 
+      rules[:tag][:checks] = TAG_CHECK_DEFINITIONS.map do |key, definition|
+        {
+          id: key.to_s,
+          title: definition[:title],
+          description: definition[:description],
+          severity: definition.fetch(:severity, 'error'),
+          count: 0,
+          truncated: false,
+          show_details: true,
+          entity_ids: [],
+          items: []
+        }
+      end
+
       rules[:rm_modeling_overlap][:severity_groups] = [
         {
           id: 'rm_modeling_overlap_error',
@@ -646,7 +704,8 @@ module SeoulSpaceVerify
       transformation,
       contexts,
       ancestors_visible,
-      inherited_tag_name
+      inherited_tag_name,
+      parent_context = nil
     )
       visible = ancestors_visible && entity_visible_state?(group)
       effective_material = material?(group) ? group.material : inherited_material
@@ -655,10 +714,12 @@ module SeoulSpaceVerify
       entities = group.entities.to_a
       child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
       leaf = child_groups.empty?
-      contexts << {
+      context = {
         group: group,
         path: path,
         instance_path: instance_path,
+        parent: parent_context,
+        depth: path.length - 1,
         inherited_material: inherited_material,
         effective_material: effective_material,
         entities: entities,
@@ -666,8 +727,10 @@ module SeoulSpaceVerify
         solid: leaf && solid?(group),
         visible: visible,
         transformation: transformation,
+        direct_tag_name: direct_tag_name,
         effective_tag_name: effective_tag_name
       }
+      contexts << context
       child_groups.each do |child|
         collect_group_contexts(
           child,
@@ -677,7 +740,8 @@ module SeoulSpaceVerify
           compose_transformation(transformation, entity_transformation(child)),
           contexts,
           visible,
-          effective_tag_name
+          effective_tag_name,
+          context
         )
       end
     end
@@ -905,6 +969,229 @@ module SeoulSpaceVerify
           ) if soften_coplanar_edge?(entity)
         end
       end
+    end
+
+    def inspect_tag_contexts(contexts)
+      catalog = @tag_catalog
+      root_context = contexts.find { |context| context[:depth].zero? } || contexts.first
+      if !catalog || catalog.catalog_error?
+        message = catalog&.error.to_s.strip
+        message = 'tag_catalog.json 파일을 읽을 수 없습니다.' if message.empty?
+        add_tag_issue(
+          'tag_catalog_error',
+          root_context,
+          "tag_catalog.json 오류: #{message}"
+        ) if root_context
+        return
+      end
+
+      contexts.each { |context| validate_context_tag(context, catalog) }
+      contexts.each { |context| inspect_tag_location(context) }
+
+      contexts.select { |context| context[:depth] == 1 }.each do |floor_context|
+        next unless children_of(floor_context, contexts).empty?
+
+        add_tag_issue(
+          'tag_missing',
+          floor_context,
+          '태그를 적용할 Depth 2 Group이 없습니다.'
+        )
+      end
+
+      depth_two_contexts = contexts.select { |context| context[:depth] == 2 }
+      fire_containers = if rm_inspection?
+                          []
+                        else
+                          depth_two_contexts.select do |context|
+                            context.dig(:parsed_tag, :classification1) == 'FF' ||
+                              descendants_of(context, contexts).any? do |descendant|
+                                descendant.dig(:parsed_tag, :classification1) == 'FF'
+                              end
+                          end
+                        end
+
+      depth_two_contexts.each do |context|
+        if fire_containers.include?(context)
+          inspect_fire_poi_container(context, contexts)
+        else
+          inspect_tag_family(context, children_of(context, contexts), 2)
+        end
+      end
+    end
+
+    def validate_context_tag(context, catalog)
+      tag_name = context[:direct_tag_name].to_s
+      return if tag_name.empty?
+
+      parsed = catalog.parse_tag(tag_name)
+      context[:parsed_tag] = parsed
+      unless parsed
+        add_tag_issue(
+          'tag_invalid',
+          context,
+          "태그 '#{tag_name}'가 층층_분류1_분류2 형식과 맞지 않습니다."
+        )
+        return
+      end
+
+      unless catalog.valid_tag?(tag_name, building_type: @building_type)
+        add_tag_issue(
+          'tag_invalid',
+          context,
+          "태그 '#{tag_name}'가 #{building_type_label} tag_catalog.json에 없습니다."
+        )
+        return
+      end
+
+      context[:validated_tag] = parsed
+    end
+
+    def inspect_tag_location(context)
+      parsed = context[:validated_tag]
+      return unless parsed
+
+      fire_poi = !rm_inspection? && parsed[:classification1] == 'FF'
+      allowed_depths = fire_poi ? [3, 4] : [2, 3]
+      return if allowed_depths.include?(context[:depth])
+
+      add_tag_issue(
+        'tag_location',
+        context,
+        "태그 '#{parsed[:normalized]}'가 허용되지 않는 Depth #{context[:depth]}에 적용되어 있습니다."
+      )
+    end
+
+    def inspect_fire_poi_container(container, contexts)
+      container_tag = container[:validated_tag]
+      if !container[:direct_tag_name].to_s.empty? &&
+         container_tag&.fetch(:classification1, nil) != 'FF'
+        add_tag_issue(
+          'tag_location',
+          container,
+          '소방 POI 컨테이너인 Depth 2 Group에는 태그를 적용할 수 없습니다.'
+        )
+      end
+
+      children_of(container, contexts).each do |category|
+        family = [category] + children_of(category, contexts)
+        non_fire_tag = family.find do |context|
+          parsed = context[:validated_tag]
+          parsed && parsed[:classification1] != 'FF'
+        end
+        if non_fire_tag
+          add_tag_issue(
+            'tag_conflict',
+            non_fire_tag,
+            "소방 POI 계층에 FF가 아닌 태그 '#{non_fire_tag[:validated_tag][:normalized]}'가 적용되어 있습니다."
+          )
+          next
+        end
+
+        inspect_tag_family(category, children_of(category, contexts), 3)
+      end
+    end
+
+    def inspect_tag_family(parent, children, recommended_depth)
+      family = [parent] + children
+      return if family.any? do |context|
+        !context[:direct_tag_name].to_s.empty? && context[:validated_tag].nil?
+      end
+
+      parent_tag = normalized_validated_tag(parent)
+      child_tags = children.filter_map { |child| normalized_validated_tag(child) }
+
+      if parent_tag
+        conflicting_child = children.find do |child|
+          child_tag = normalized_validated_tag(child)
+          child_tag && child_tag != parent_tag
+        end
+        if conflicting_child
+          add_tag_issue(
+            'tag_conflict',
+            conflicting_child,
+            "권장 위치 태그 '#{parent_tag}'와 하위 Group 태그 '#{normalized_validated_tag(conflicting_child)}'가 다릅니다."
+          )
+        elsif child_tags.any?
+          add_tag_issue(
+            'tag_merge_available',
+            parent,
+            "하위 Group에 같은 태그 '#{parent_tag}'가 중복 적용되어 있어 정리할 수 있습니다."
+          )
+        end
+        return
+      end
+
+      if children.empty? || child_tags.empty?
+        add_tag_issue(
+          'tag_missing',
+          parent,
+          "권장 위치인 Depth #{recommended_depth} Group에 태그가 없습니다."
+        )
+        return
+      end
+
+      if child_tags.length != children.length
+        add_tag_issue(
+          'tag_missing',
+          parent,
+          '일부 하위 Group에만 태그가 적용되어 있어 태그 구성이 불완전합니다.'
+        )
+        return
+      end
+
+      unique_tags = child_tags.uniq
+      if unique_tags.length > 1
+        add_tag_issue(
+          'tag_conflict',
+          parent,
+          "하위 Group의 태그가 서로 다릅니다: #{unique_tags.join(', ')}"
+        )
+        return
+      end
+
+      add_tag_issue(
+        'tag_merge_available',
+        parent,
+        "하위 Group의 공통 태그 '#{unique_tags.first}'를 Depth #{recommended_depth} Group으로 병합할 수 있습니다."
+      )
+    end
+
+    def normalized_validated_tag(context)
+      context.dig(:validated_tag, :normalized)
+    end
+
+    def children_of(parent, contexts)
+      contexts.select { |context| context[:parent].equal?(parent) }
+    end
+
+    def descendants_of(parent, contexts)
+      contexts.select do |context|
+        ancestor = context[:parent]
+        found = false
+        while ancestor
+          if ancestor.equal?(parent)
+            found = true
+            break
+          end
+          ancestor = ancestor[:parent]
+        end
+        found
+      end
+    end
+
+    def building_type_label
+      @building_type == 'public' ? '공공시설건물' : '지하철'
+    end
+
+    def add_tag_issue(code, context, message)
+      add_issue(
+        :tag,
+        code,
+        context[:group],
+        context[:path],
+        message,
+        focus_path: context[:instance_path]
+      )
     end
 
     def inspect_structure_contexts(contexts)
