@@ -1275,11 +1275,14 @@ module SeoulSpaceVerify
           child_tag = normalized_validated_tag(child)
           child_tag && child_tag != parent_tag
         end
-        conflicting_children.each do |conflicting_child|
+        if conflicting_children.any?
+          conflicting_tags = conflicting_children.filter_map do |child|
+            normalized_validated_tag(child)
+          end.uniq
           add_tag_issue(
             'tag_conflict',
-            conflicting_child,
-            "권장 위치 태그 '#{parent_tag}'와 하위 Group 태그 '#{normalized_validated_tag(conflicting_child)}'가 다릅니다."
+            parent,
+            "권장 위치 태그 '#{parent_tag}'와 하위 Group 태그 #{conflicting_tags.map { |tag| "'#{tag}'" }.join(', ')}가 다릅니다."
           )
         end
         return

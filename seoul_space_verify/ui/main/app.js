@@ -60,10 +60,8 @@
     elements.resultsModalContent = document.getElementById('results-modal-content');
     elements.resultsModalClose = document.getElementById('results-modal-close');
     elements.tagTreeModal = document.getElementById('tag-tree-modal');
-    elements.tagTreeModalTitle = document.getElementById('tag-tree-modal-title');
     elements.tagTreeModalContent = document.getElementById('tag-tree-modal-content');
     elements.tagTreeModalClose = document.getElementById('tag-tree-modal-close');
-    elements.tagTreeModalX = document.getElementById('tag-tree-modal-x');
     elements.tagTreeSelectionMessage = document.getElementById('tag-tree-selection-message');
     elements.resultsActionMessage = document.getElementById('results-action-message');
     elements.inspect = document.getElementById('inspect-button');
@@ -148,7 +146,6 @@
     clearFocusVisual();
     row.classList.add('focused');
     activeTagTreeRow = row;
-    elements.tagTreeModalTitle.textContent = 'Tag 구조';
     elements.tagTreeModalContent.innerHTML = '<p class="tag-tree-status">구조를 불러오는 중입니다.</p>';
     elements.tagTreeSelectionMessage.textContent = '';
     elements.tagTreeModal.hidden = false;
@@ -180,13 +177,13 @@
     if (activeTagTreeRow && payload.persistent_id_path &&
         activeTagTreeRow.getAttribute('data-focus-path') !== payload.persistent_id_path) return;
 
-    elements.tagTreeModalTitle.textContent = (payload.tree.display_name || payload.tree.name || 'Tag') + ' 구조';
     elements.tagTreeModalContent.innerHTML = '<ul class="tag-tree-root">' +
       tagTreeNodeMarkup(payload.tree) + '</ul>';
   }
 
   function tagTreeNodeMarkup(node) {
     var children = Array.isArray(node.children) ? node.children : [];
+    var summaryMembers = Array.isArray(node.summary_members) ? node.summary_members : [];
     var isGroup = node.type === 'group';
     var isSolid = node.solid === true;
     var icons = ['📦', '📁', '🧱', '🧊'];
@@ -207,15 +204,33 @@
     var selectionAttribute = selectionPaths.length
       ? ' data-selection-paths="' + escapeHtml(selectionPaths.join('|')) + '"'
       : '';
+    var firstSummaryMember = summaryMembers.length > 1 ? summaryMembers[0] : null;
+    var firstSummaryPaths = firstSummaryMember && Array.isArray(firstSummaryMember.persistent_id_paths)
+      ? firstSummaryMember.persistent_id_paths.filter(Boolean)
+      : [];
+    var summaryAttributes = firstSummaryMember
+      ? ' data-summary-collapsed-name="' + escapeHtml(node.display_name || node.name || '') + '"' +
+        ' data-summary-collapsed-paths="' + escapeHtml(selectionPaths.join('|')) + '"' +
+        ' data-summary-first-name="' + escapeHtml(firstSummaryMember.display_name || firstSummaryMember.name || '') + '"' +
+        ' data-summary-first-paths="' + escapeHtml(firstSummaryPaths.join('|')) + '"'
+      : '';
+    var disclosure = summaryMembers.length > 1
+      ? '<button class="tag-tree-summary-toggle" type="button" aria-expanded="false" ' +
+        'aria-label="묶인 요소 펼치기">▶</button>'
+      : '<span class="tag-tree-indent" aria-hidden="true"></span>';
     var descendants = children.length
       ? '<ul>' + children.map(tagTreeNodeMarkup).join('') + '</ul>'
+      : '';
+    var summaryDescendants = summaryMembers.length > 1
+      ? '<ul class="tag-tree-summary-members" hidden>' +
+        summaryMembers.slice(1).map(tagTreeNodeMarkup).join('') + '</ul>'
       : '';
 
     return [
       '<li>',
       '<div class="tag-tree-row', node.locked ? ' locked-row' : '',
-      node.problem ? ' problem-row' : '', '"', selectionAttribute, '>',
-      '<span class="tag-tree-indent" aria-hidden="true"></span>',
+      node.problem ? ' problem-row' : '', '"', selectionAttribute, summaryAttributes, '>',
+      disclosure,
       '<span class="tag-tree-icon" aria-hidden="true">', icon, '</span>',
       '<span class="tag-tree-name" title="', escapeHtml(node.display_name || node.name || ''), '">',
       escapeHtml(node.display_name || node.name || ''), '</span>',
@@ -224,6 +239,7 @@
       tag,
       '</div>',
       descendants,
+      summaryDescendants,
       '</li>'
     ].join('');
   }
@@ -1176,6 +1192,10 @@
   }
 
   function tagTreeMode(issue) {
+    if (issue.code === 'tag_conflict' &&
+        String(issue.message || '').indexOf('권장 위치 태그') !== -1) {
+      return 'children';
+    }
     if (issue.code === 'tag_conflict') return 'siblings';
     if (issue.code === 'tag_merge_available') return 'children';
     if (issue.code === 'tag_missing' &&
@@ -1843,11 +1863,37 @@
       if (event.target === event.currentTarget) closeResultsModal();
     });
     elements.tagTreeModalClose.addEventListener('click', closeTagTreeModal);
-    elements.tagTreeModalX.addEventListener('click', closeTagTreeModal);
     elements.tagTreeModal.addEventListener('click', function (event) {
       if (event.target === event.currentTarget) closeTagTreeModal();
     });
     elements.tagTreeModalContent.addEventListener('click', function (event) {
+      var summaryToggle = event.target.closest('.tag-tree-summary-toggle');
+      if (summaryToggle) {
+        event.preventDefault();
+        event.stopPropagation();
+        var summaryRow = summaryToggle.closest('.tag-tree-row');
+        var summaryMembers = summaryRow.nextElementSibling;
+        if (!summaryMembers || !summaryMembers.classList.contains('tag-tree-summary-members')) return;
+
+        var expanded = summaryToggle.getAttribute('aria-expanded') !== 'true';
+        var summaryName = summaryRow.querySelector('.tag-tree-name');
+        var displayName = summaryRow.getAttribute(expanded
+          ? 'data-summary-first-name'
+          : 'data-summary-collapsed-name');
+        var selectionPaths = summaryRow.getAttribute(expanded
+          ? 'data-summary-first-paths'
+          : 'data-summary-collapsed-paths');
+        summaryToggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+        summaryToggle.setAttribute('aria-label', expanded ? '묶인 요소 접기' : '묶인 요소 펼치기');
+        if (summaryName) {
+          summaryName.textContent = displayName || '';
+          summaryName.title = displayName || '';
+        }
+        if (selectionPaths) summaryRow.setAttribute('data-selection-paths', selectionPaths);
+        summaryMembers.hidden = !expanded;
+        return;
+      }
+
       var row = event.target.closest('.tag-tree-row[data-selection-paths]');
       if (!row) return;
 

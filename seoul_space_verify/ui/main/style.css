@@ -1547,15 +1547,38 @@ h2 {
 }
 
 .tag-tree-modal {
-  width: min(620px, 100%);
+  width: min(465px, 100%);
   max-height: min(680px, calc(100vh - 48px));
 }
 
 .tag-tree-modal-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  padding: 8px 12px;
+}
+
+.tag-tree-modal-header .eyebrow {
+  margin: 0;
+  font-size: 8px;
+  line-height: 1;
+}
+
+.tag-tree-modal-header h2 {
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.tag-tree-modal > .modal-actions {
+  padding: 5px 12px;
+}
+
+.tag-tree-modal > .modal-actions .secondary-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 24px;
+  border-radius: 3px;
 }
 
 .tag-tree-modal-content {
@@ -1596,6 +1619,10 @@ h2 {
   list-style: none;
 }
 
+.tag-tree-root ul.tag-tree-summary-members {
+  padding-left: 0;
+}
+
 .tag-tree-row {
   position: relative;
   display: flex;
@@ -1627,6 +1654,29 @@ h2 {
   flex-shrink: 0;
   width: 12px;
   margin-right: 4px;
+}
+
+.tag-tree-summary-toggle {
+  flex-shrink: 0;
+  width: 12px;
+  height: 16px;
+  margin: 0 4px 0 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #a5a5a5;
+  font-size: 9px;
+  line-height: 16px;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.tag-tree-summary-toggle[aria-expanded="true"] {
+  transform: rotate(90deg);
+}
+
+.tag-tree-summary-toggle:hover {
+  color: #fff;
 }
 
 .tag-tree-icon {

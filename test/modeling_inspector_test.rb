@@ -202,6 +202,8 @@ class ModelingInspectorTest < Minitest::Test
     refute result[:passed]
     assert_includes all_issue_codes(result), 'tag_conflict'
     conflict_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_conflict' }
+    assert_equal 1, conflict_check[:items].length
+    assert_equal category.persistent_id, conflict_check[:items].first[:entity_id]
     assert_equal [
       { name: 'F01F01_MV_FC_02', color: 'rgb(230,210,25)' },
       { name: 'F01F01_IS_DR', color: 'rgb(18,52,86)' }
@@ -319,7 +321,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal facility.persistent_id, merge_check[:items].first[:entity_id]
   end
 
-  def test_tag_rule_reports_every_valid_child_conflict_even_with_an_invalid_sibling
+  def test_tag_rule_groups_valid_child_conflicts_by_parent_even_with_an_invalid_sibling
     children = [
       group('기타', entities: []),
       group('기타', entities: [], layer: FakeLayer.new(true, 'F03F03_IP_RM_23')),
@@ -340,10 +342,16 @@ class ModelingInspectorTest < Minitest::Test
       root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
     )
     codes = all_issue_codes(result)
+    conflict_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_conflict' }
 
-    assert_equal 4, codes.count('tag_conflict')
+    assert_equal 1, codes.count('tag_conflict')
     assert_equal 1, codes.count('tag_invalid')
     refute_includes codes, 'tag_merge_available'
+    assert_equal 1, conflict_check[:items].length
+    assert_equal category.persistent_id, conflict_check[:items].first[:entity_id]
+    assert_includes conflict_check[:items].first[:message], 'F03F03_IP_RM_23'
+    assert_includes conflict_check[:items].first[:message], 'F04F04_RM_DR'
+    assert_includes conflict_check[:items].first[:message], 'F03F03_RM_WD'
   end
 
   def test_tag_rule_shifts_recommended_depth_for_fire_poi

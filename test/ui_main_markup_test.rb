@@ -227,11 +227,14 @@ class UIMainMarkupTest < Minitest::Test
 
     assert_includes html, 'id="tag-tree-modal"'
     assert_includes html, 'id="tag-tree-modal-close"'
-    assert_includes html, 'id="tag-tree-modal-x"'
+    refute_includes html, 'id="tag-tree-modal-x"'
+    refute_includes script, 'tagTreeModalX'
     assert_includes html, 'id="tag-tree-modal-close" class="secondary-button" type="button">닫기</button>'
     assert_includes html, 'id="tag-tree-modal-content"'
+    assert_includes html, '<h2 id="tag-tree-modal-title">Outliner</h2>'
     assert_includes script, 'data-tag-tree="true"'
     assert_includes script, 'data-tag-tree-mode="'
+    assert_includes script, "String(issue.message || '').indexOf('권장 위치 태그')"
     assert_includes script, "if (issue.code === 'tag_conflict') return 'siblings';"
     assert_includes script, "if (issue.code === 'tag_merge_available') return 'children';"
     assert_includes script, "return 'children';"
@@ -241,13 +244,25 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'function renderTagTree(payload)'
     assert_includes script, "var icons = ['📦', '📁', '🧱', '🧊'];"
     assert_includes script, "children.map(tagTreeNodeMarkup).join('')"
+    assert_includes script, "summaryMembers.slice(1).map(tagTreeNodeMarkup).join('')"
+    assert_includes script, 'class="tag-tree-summary-toggle"'
+    assert_includes script, "'data-summary-first-name'"
+    assert_includes script, "'data-summary-first-paths'"
+    assert_includes script, 'summaryName.textContent = displayName'
+    assert_includes script, "summaryMembers.hidden = !expanded;"
     assert_includes script, "if (event.target === event.currentTarget) closeTagTreeModal();"
     assert_includes script, "if (activeTagTreeRow) activeTagTreeRow.classList.remove('focused');"
-    refute_includes script, 'tag-tree-toggle'
     assert_includes dialog, "dlg.add_action_callback('tagTree')"
     assert_includes dialog, "dlg.add_action_callback('selectTagTreeEntities')"
     assert_includes script, 'global.sketchup.selectTagTreeEntities('
     assert_match(/\.tag-tree-modal-backdrop\s*\{[^}]*z-index:\s*40;/m, style)
+    assert_match(/\.tag-tree-modal\s*\{[^}]*width:\s*min\(465px, 100%\);/m, style)
+    assert_match(/\.tag-tree-modal-header\s*\{[^}]*padding:\s*8px 12px;/m, style)
+    assert_match(/\.tag-tree-modal-header\s*\{[^}]*justify-content:\s*space-between;/m, style)
+    assert_match(/\.tag-tree-modal-header h2\s*\{[^}]*font-size:\s*14px;/m, style)
+    assert_match(/\.tag-tree-modal > \.modal-actions\s*\{[^}]*padding:\s*5px 12px;/m, style)
+    assert_match(/\.tag-tree-modal > \.modal-actions \.secondary-button\s*\{[^}]*align-items:\s*center;[^}]*justify-content:\s*center;[^}]*border-radius:\s*3px;/m, style)
+    assert_match(/\.tag-tree-root ul\.tag-tree-summary-members\s*\{[^}]*padding-left:\s*0;/m, style)
     assert_match(/\.tag-tree-row\s*\{[^}]*cursor:\s*pointer;/m, style)
     assert_match(/\.tag-tree-tag-badge\s*\{[^}]*padding:\s*1px 5px;[^}]*border-radius:\s*3px;/m, style)
   end

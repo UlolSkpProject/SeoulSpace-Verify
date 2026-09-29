@@ -1131,7 +1131,20 @@ module SeoulSpaceVerify
           problem: members.include?(problem_entity)
         )
         extra_count = members.length - 1
-        node[:display_name] = "#{node[:display_name]} 외 #{extra_count}개" if extra_count.positive?
+        if extra_count.positive?
+          node[:display_name] = "#{node[:display_name]} 외 #{extra_count}개"
+          node[:summary_members] = members.zip(paths).map do |member, path|
+            member_node = build_tag_tree_node(
+              member,
+              path,
+              [],
+              problem: member.equal?(problem_entity)
+            )
+            member_node[:direct_child_count] = 0
+            member_node[:tag] = missing_tag_tree_badge if tag_name.empty?
+            member_node
+          end
+        end
         node[:persistent_id_paths] = paths
         node[:direct_child_count] = 0
         node[:tag] = missing_tag_tree_badge if tag_name.empty?

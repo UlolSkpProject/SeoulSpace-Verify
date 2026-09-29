@@ -1418,6 +1418,9 @@ class ApplicationTest < Minitest::Test
     same_tag = summaries.find { |node| node.dig(:tag, :name) == 'F02F02_IS_DR' }
     assert_equal 'Group3 외 1개', same_tag[:display_name]
     assert_equal %w[21.22.23 21.22.24], same_tag[:persistent_id_paths]
+    assert_equal %w[Group3 Group4], same_tag[:summary_members].map { |node| node[:display_name] }
+    assert_equal [%w[21.22.23], %w[21.22.24]],
+                 same_tag[:summary_members].map { |node| node[:persistent_id_paths] }
     no_tag = summaries.find { |node| node.dig(:tag, :missing) }
     assert_equal '태그 없음', no_tag.dig(:tag, :name)
     assert_empty summaries.flat_map { |node| node[:children] }
