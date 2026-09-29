@@ -318,6 +318,7 @@ class ApplicationTest < Minitest::Test
     component = entity('ComponentInstance', 'Component')
     model = FakeModel.new([])
     model.define_singleton_method(:entities) { [modeling, component, room_data] }
+    [modeling, component, room_data].each { |entity| model.register_entity(entity) }
     Sketchup.active_model = model
 
     assigned = @application.choose_group_target('modeling', '101')
@@ -325,7 +326,7 @@ class ApplicationTest < Minitest::Test
 
     payload = @application.group_target_options('modeling')
     assert payload[:ok], payload[:message]
-    assert_equal %w[Modeling Room Data], payload[:options].map { |option| option[:name] }
+    assert_equal ['Modeling', 'Room Data'], payload[:options].map { |option| option[:name] }
     assert_equal [true, false], payload[:options].map { |option| option[:selected] }
   end
 
@@ -334,6 +335,7 @@ class ApplicationTest < Minitest::Test
     rm = FakeMoveGroup.new('RM', 202)
     model = FakeModel.new([])
     model.define_singleton_method(:entities) { [modeling, rm] }
+    [modeling, rm].each { |entity| model.register_entity(entity) }
     Sketchup.active_model = model
 
     result = @application.choose_group_target('rm', '202')

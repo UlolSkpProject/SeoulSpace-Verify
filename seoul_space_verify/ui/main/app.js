@@ -924,11 +924,79 @@
       '<div class="', rowClass, '"', focusAttribute, focusTitle ? ' title="' + escapeHtml(focusTitle) + '"' : '', '>',
       '<span class="issue-type" title="', escapeHtml(issue.type), '">', escapeHtml(issueLabel(issue.code)), '</span>',
       '<span class="issue-message" title="텍스트를 선택하여 복사">',
-      escapeHtml(issue.message), '</span>',
+      issueMessageMarkup(issue), '</span>',
       '<span class="issue-actions">', issueActionMarkup(issue), entityIdMarkup(issue), '</span>',
       pathMarkup,
       '</div>'
     ].join('');
+  }
+
+  function issueMessageMarkup(issue) {
+    var remaining = String(issue.message || '');
+    var badges = Array.isArray(issue.tag_badges)
+      ? issue.tag_badges.filter(function (badge) { return badge && badge.name; })
+      : [];
+    if (!badges.length) return escapeHtml(remaining);
+
+    badges.sort(function (first, second) {
+      return String(second.name).length - String(first.name).length;
+    });
+
+    var markup = '';
+    while (remaining) {
+      var match = null;
+      badges.forEach(function (badge) {
+        var name = String(badge.name);
+        var quotedNeedle = "'" + name + "'";
+        var quotedIndex = remaining.indexOf(quotedNeedle);
+        var rawIndex = remaining.indexOf(name);
+        var index = quotedIndex !== -1 && (rawIndex === -1 || quotedIndex <= rawIndex)
+          ? quotedIndex
+          : rawIndex;
+        var length = quotedIndex === index ? quotedNeedle.length : name.length;
+        if (index === -1) return;
+        if (!match || index < match.index || (index === match.index && length > match.length)) {
+          match = { badge: badge, index: index, length: length };
+        }
+      });
+
+      if (!match) {
+        markup += escapeHtml(remaining);
+        break;
+      }
+
+      markup += escapeHtml(remaining.slice(0, match.index));
+      markup += tagBadgeMarkup(match.badge);
+      remaining = remaining.slice(match.index + match.length);
+    }
+    return markup;
+  }
+
+  function tagBadgeMarkup(badge) {
+    var color = safeTagColor(badge.color);
+    var name = String(badge.name || '');
+    return [
+      '<span class="issue-tag-badge" title="Tag: ', escapeHtml(name), '" style="background-color:',
+      color, ';color:', tagBadgeTextColor(color), '">', escapeHtml(name), '</span>'
+    ].join('');
+  }
+
+  function safeTagColor(value) {
+    var channels = String(value || '').match(/\d+/g);
+    if (!channels || channels.length < 3) return 'rgb(96,96,96)';
+    channels = channels.slice(0, 3).map(function (channel) {
+      return Math.max(0, Math.min(255, Number(channel) || 0));
+    });
+    return 'rgb(' + channels.join(',') + ')';
+  }
+
+  function tagBadgeTextColor(rgbColor) {
+    var channels = rgbColor.match(/\d+/g);
+    if (!channels) return '#fff';
+    var luminance = 0.299 * Number(channels[0]) +
+      0.587 * Number(channels[1]) +
+      0.114 * Number(channels[2]);
+    return luminance > 140 ? '#111' : '#fff';
   }
 
   function componentPlacementsMarkup(issue) {

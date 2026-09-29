@@ -1078,7 +1078,9 @@ module SeoulSpaceVerify
         return
       end
 
+      index_tag_badges(contexts)
       contexts.each { |context| validate_context_tag(context, catalog) }
+      index_tag_badges(contexts)
       inspect_recursive_tag_merges(contexts)
       contexts.each { |context| inspect_tag_location(context) }
 
@@ -1159,6 +1161,43 @@ module SeoulSpaceVerify
         code: "#{major}_#{minor}",
         normalized: "#{floor}_#{major}_#{minor}"
       }
+    end
+
+    def index_tag_badges(contexts)
+      @tag_badges_by_name = {}
+      contexts.each do |context|
+        direct_name = context[:direct_tag_name].to_s
+        next if direct_name.empty?
+
+        color = entity_tag_color(context[:group])
+        @tag_badges_by_name[direct_name] = { name: direct_name, color: color }
+        normalized_name = normalized_validated_tag(context)
+        next if normalized_name.nil? || normalized_name.empty?
+
+        @tag_badges_by_name[normalized_name] = { name: normalized_name, color: color }
+      end
+    end
+
+    def entity_tag_color(entity)
+      layer = entity.layer if entity.respond_to?(:layer)
+      color = layer.color if layer&.respond_to?(:color)
+      return 'rgb(96,96,96)' unless color
+
+      channels = %i[red green blue].map do |channel|
+        value = color.public_send(channel) if color.respond_to?(channel)
+        [[value.to_i, 0].max, 255].min
+      end
+      "rgb(#{channels.join(',')})"
+    rescue StandardError
+      'rgb(96,96,96)'
+    end
+
+    def tag_badges_for_message(message)
+      return [] unless @tag_badges_by_name
+
+      @tag_badges_by_name.each_with_object([]) do |(name, badge), badges|
+        badges << badge if message.include?(name)
+      end.uniq { |badge| badge[:name] }
     end
 
     def inspect_tag_location(context)
@@ -1402,7 +1441,8 @@ module SeoulSpaceVerify
         context[:path],
         message,
         focus_path: context[:instance_path],
-        display_path: context[:path].join(' / ')
+        display_path: context[:path].join(' / '),
+        tag_badges: tag_badges_for_message(message)
       )
     end
 
@@ -1696,7 +1736,16 @@ module SeoulSpaceVerify
       item[:message] = "#{item_label} #{item[:entity_ids].length}개가 있습니다."
     end
 
-    def add_issue(rule_id, code, entity, owner_path, message, focus_path: nil, display_path: nil)
+    def add_issue(
+      rule_id,
+      code,
+      entity,
+      owner_path,
+      message,
+      focus_path: nil,
+      display_path: nil,
+      tag_badges: nil
+    )
       rule = @rules.fetch(rule_id)
       rule[:count] += 1
 
@@ -1712,7 +1761,7 @@ module SeoulSpaceVerify
         return
       end
 
-      detail_rule[:items] << {
+      item = {
         code: code,
         type: display_type(entity_type(entity)),
         entity_id: entity_id,
@@ -1720,6 +1769,8 @@ module SeoulSpaceVerify
         message: message,
         focus_pid_path: persistent_id_path(focus_path)
       }
+      item[:tag_badges] = tag_badges if tag_badges && !tag_badges.empty?
+      detail_rule[:items] << item
     end
 
     def detail_rule_for(rule, code)

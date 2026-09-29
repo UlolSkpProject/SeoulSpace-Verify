@@ -204,6 +204,21 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes dialog, "dlg.add_action_callback('cleanupTagMerges')"
   end
 
+  def test_tag_issue_messages_render_scene_tree_style_color_badges
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'issueMessageMarkup(issue)'
+    assert_includes script, 'function issueMessageMarkup(issue)'
+    assert_includes script, 'Array.isArray(issue.tag_badges)'
+    assert_includes script, 'function tagBadgeMarkup(badge)'
+    assert_includes script, 'function tagBadgeTextColor(rgbColor)'
+    assert_includes script, 'return luminance > 140 ? \'#111\' : \'#fff\';'
+    assert_includes script, 'class="issue-tag-badge"'
+    assert_match(/\.issue-tag-badge\s*\{[^}]*padding:\s*1px 5px;[^}]*border-radius:\s*3px;[^}]*font-size:\s*10px;/m, style)
+    assert_match(/\.issue-tag-badge\s*\{[^}]*opacity:\s*0\.85;/m, style)
+  end
+
   def test_group_focus_modes_are_wired_for_solid_raw_and_missing_material_rows
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')

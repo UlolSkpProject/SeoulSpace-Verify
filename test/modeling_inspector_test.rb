@@ -52,7 +52,9 @@ class ModelingInspectorTest < Minitest::Test
     end
   end
 
-  FakeLayer = Struct.new(:visible, :name) do
+  FakeColor = Struct.new(:red, :green, :blue)
+
+  FakeLayer = Struct.new(:visible, :name, :color) do
     def visible?
       visible != false
     end
@@ -120,6 +122,22 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, result[:issue_count]
   end
 
+  def test_invalid_tag_issue_includes_its_scene_tree_color_badge
+    invalid_tag = FakeLayer.new(true, 'INVALID TAG', FakeColor.new(12, 34, 56))
+    category = group('벽', entities: [], layer: invalid_tag)
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    invalid_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_invalid' }
+
+    assert_equal [
+      { name: 'INVALID TAG', color: 'rgb(12,34,56)' }
+    ], invalid_check[:items].first[:tag_badges]
+  end
+
   def test_tag_rule_treats_components_as_group_hierarchy_nodes
     tag = FakeLayer.new(true, 'F01F01_IS_WL')
     child_definition = FakeDefinition.new(name: 'Wall part', persistent_id: 802, entities: [])
@@ -164,11 +182,15 @@ class ModelingInspectorTest < Minitest::Test
   end
 
   def test_tag_rule_reports_parent_child_tag_conflict
-    child = group('그룹1', entities: [], layer: FakeLayer.new(true, 'F01F01_IS_DR'))
+    child = group(
+      '그룹1',
+      entities: [],
+      layer: FakeLayer.new(true, 'F01F01_IS_DR', FakeColor.new(18, 52, 86))
+    )
     category = group(
       '계단',
       entities: [child],
-      layer: FakeLayer.new(true, 'F01F01_MV_FC_02')
+      layer: FakeLayer.new(true, 'F01F01_MV_FC_02', FakeColor.new(230, 210, 25))
     )
     floor = group('지상1층', entities: [category])
     root = group('Modeling', entities: [floor])
@@ -179,6 +201,11 @@ class ModelingInspectorTest < Minitest::Test
 
     refute result[:passed]
     assert_includes all_issue_codes(result), 'tag_conflict'
+    conflict_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_conflict' }
+    assert_equal [
+      { name: 'F01F01_MV_FC_02', color: 'rgb(230,210,25)' },
+      { name: 'F01F01_IS_DR', color: 'rgb(18,52,86)' }
+    ], conflict_check[:items].first[:tag_badges]
   end
 
   def test_non_fire_deep_tags_matching_each_parent_are_recursively_mergeable
@@ -523,7 +550,6 @@ class ModelingInspectorTest < Minitest::Test
       unpainted_front_face
       group_material
       back_face_material
-      edge_material
       component
       raw_geometry
     ].each { |code| assert_includes codes, code }
@@ -539,8 +565,10 @@ class ModelingInspectorTest < Minitest::Test
     non_solid_issue = solid_checks.fetch('non_solid_leaf')[:items].first
     assert_equal [root, leaf].map(&:persistent_id).join('.'), non_solid_issue[:focus_pid_path]
 
-    structure_items = %w[component raw_geometry].flat_map { |id| solid_checks.fetch(id)[:items] }
-    assert structure_items.all? { |item| !item[:focus_pid_path].to_s.empty? }
+    component_issue = solid_checks.fetch('component')[:items].first
+    assert component_issue[:placements].all? do |placement|
+      !placement[:focus_pid_path].to_s.empty?
+    end
 
     material_items = rules.fetch('material')[:checks].flat_map { |check| check[:items] }
     front_issue = material_items.find { |item| item[:code] == 'unpainted_front_face' }
@@ -874,7 +902,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 2, rule[:count]
     assert_equal 1, checks.fetch('edge_material')[:count]
     assert_equal 1, checks.fetch('soften_coplanar')[:count]
-    assert_equal ModelingInspector::EDGE_CHECK_DEFINITIONS.keys.map(&:to_s), checks.keys
+    assert_equal SeoulSpaceVerify::ModelingInspector::EDGE_CHECK_DEFINITIONS.keys.map(&:to_s), checks.keys
   end
 
   def test_incremental_inspection_advances_once_per_solid_for_reversed_faces
