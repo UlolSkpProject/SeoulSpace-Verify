@@ -16,6 +16,7 @@
   var inheritanceReturnFocus = null;
   var groupPickerRole = null;
   var groupPickerReturnFocus = null;
+  var messageSelectionRow = null;
   var inspectionTypes = {
     modeling: {
       eyebrow: '01 · MODELING',
@@ -651,15 +652,12 @@
   }
 
   function updateModelingDependentDescriptions() {
-    var requiresModelingText = 'Modeling Group을 선택해야 검사할 수 있습니다.';
     [
-      document.getElementById('rm-modeling-overlap-description'),
-      document.getElementById('bounding-box-model-bounds-description')
-    ].forEach(function (description) {
-      if (!description) return;
-      description.textContent = targetSelections.modeling
-        ? description.getAttribute('data-default-description')
-        : requiresModelingText;
+      document.getElementById('rm-modeling-overlap-warning'),
+      document.getElementById('bounding-box-model-bounds-warning')
+    ].forEach(function (warning) {
+      if (!warning) return;
+      warning.hidden = !!targetSelections.modeling;
     });
   }
 
@@ -856,6 +854,8 @@
       button = '<button id="remove-all-back-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 일괄 제거</button>';
     } else if (!passed && check.id === 'group_material') {
       button = '<button id="inherit-all-group-materials-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>재질 일괄 상속</button>';
+    } else if (!passed && check.id === 'tag_merge_available') {
+      button = '<button id="cleanup-all-tag-merges-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 정리</button>';
     }
 
     return [
@@ -913,7 +913,8 @@
     return [
       '<div class="', rowClass, '" draggable="true" data-allow-drag="true" data-drag-text="', escapeHtml(logText), '"', focusAttribute, ' title="', focusTitle, '">',
       '<span class="issue-type" title="', escapeHtml(issue.type), '">', escapeHtml(issueLabel(issue.code)), '</span>',
-      '<span class="issue-message">', escapeHtml(issue.message), '</span>',
+      '<span class="issue-message" draggable="false" title="드래그하여 텍스트 선택 후 복사">',
+      escapeHtml(issue.message), '</span>',
       '<span class="issue-actions">', issueActionMarkup(issue), entityIdMarkup(issue), '</span>',
       '<span class="issue-path">', escapeHtml(issue.path), '</span>',
       '</div>'
@@ -1001,6 +1002,10 @@
 
     if (issue.code === 'group_material') {
       return '<button class="primary-button compact inherit-group-material-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>재질 상속</button>';
+    }
+
+    if (issue.code === 'tag_merge_available') {
+      return '<button class="primary-button compact cleanup-tag-merge-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>정리</button>';
     }
 
     return '';
@@ -1123,6 +1128,29 @@
     }, []).filter(Boolean);
   }
 
+  function tagMergeEntityIds() {
+    var result = inspectionResults[activeInspectionType];
+    if (!result || !Array.isArray(result.rules)) return [];
+
+    var tagRule = result.rules.find(function (candidate) {
+      return candidate && candidate.id === 'tag';
+    });
+    if (!tagRule || !Array.isArray(tagRule.checks)) return [];
+
+    var check = tagRule.checks.find(function (candidate) {
+      return candidate && candidate.id === 'tag_merge_available';
+    });
+    if (!check) return [];
+    if (Array.isArray(check.entity_ids) && check.entity_ids.length) {
+      return check.entity_ids.map(String);
+    }
+    if (!Array.isArray(check.items)) return [];
+
+    return check.items.map(function (item) {
+      return item && item.entity_id != null ? String(item.entity_id) : '';
+    }).filter(Boolean);
+  }
+
   function bindMaterialActions() {
     if (inspectionRunning) return;
 
@@ -1156,6 +1184,12 @@
     bindAction('inherit-all-group-materials-button', function (button) {
       openInheritanceModal({ mode: 'all', actionButton: button });
     }, { deferProgress: true, deferDisable: true });
+    bindAction('cleanup-all-tag-merges-button', function () {
+      global.sketchup.cleanupTagMerges(
+        activeInspectionType,
+        tagMergeEntityIds()
+      );
+    });
 
     elements.ruleList.querySelectorAll('.remove-back-material-button').forEach(function (button) {
       button.addEventListener('click', function () {
@@ -1171,6 +1205,16 @@
           entityId: button.getAttribute('data-entity-id'),
           actionButton: button
         });
+      });
+    });
+    elements.ruleList.querySelectorAll('.cleanup-tag-merge-button').forEach(function (button) {
+      button.addEventListener('click', function () {
+        button.disabled = true;
+        startActionProgress(button);
+        global.sketchup.cleanupTagMerges(
+          activeInspectionType,
+          [button.getAttribute('data-entity-id')]
+        );
       });
     });
   }
@@ -1337,6 +1381,8 @@
     if (inspectionRunning) return;
 
     var target = event.target instanceof Element ? event.target : null;
+    var selection = global.getSelection ? global.getSelection() : null;
+    if (target && target.closest('.issue-message') && selection && !selection.isCollapsed) return;
     var cardAction = target ? target.closest('[data-card-action="true"]') : null;
     var focusCard = target
       ? target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths]')
@@ -1382,6 +1428,31 @@
     if (target && target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths]')) return;
 
     restoreFocusIfActive();
+  }
+
+  function beginMessageSelection(event) {
+    var target = event.target instanceof Element ? event.target : null;
+    var message = target ? target.closest('.issue-message') : null;
+    var row = message ? message.closest('.draggable-log[draggable="true"]') : null;
+    if (!row) return;
+
+    row.setAttribute('draggable', 'false');
+    messageSelectionRow = row;
+  }
+
+  function endMessageSelection() {
+    if (!messageSelectionRow) return;
+
+    messageSelectionRow.setAttribute('draggable', 'true');
+    messageSelectionRow = null;
+  }
+
+  function preventResultsModalKeyboardNavigation(event) {
+    if (elements.resultsModal.hidden) return;
+    if (event.key !== 'Tab' && event.key !== ' ' && event.code !== 'Space') return;
+
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function restoreFocusIfActive() {
@@ -1514,8 +1585,13 @@
         closeResultsModal();
       }
     });
+    document.addEventListener('keydown', preventResultsModalKeyboardNavigation, true);
     document.addEventListener('click', handleFocusClick, true);
+    document.addEventListener('pointerdown', beginMessageSelection, true);
+    document.addEventListener('pointerup', endMessageSelection, true);
+    document.addEventListener('pointercancel', endMessageSelection, true);
     document.addEventListener('pointerdown', handleOutsidePointerDown, true);
+    global.addEventListener('blur', endMessageSelection);
 
     global.sketchup.domReady();
   });

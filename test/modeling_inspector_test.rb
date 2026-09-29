@@ -152,6 +152,33 @@ class ModelingInspectorTest < Minitest::Test
     assert_includes all_issue_codes(result), 'tag_conflict'
   end
 
+  def test_tag_rule_reports_every_valid_child_conflict_even_with_an_invalid_sibling
+    children = [
+      group('기타', entities: []),
+      group('기타', entities: [], layer: FakeLayer.new(true, 'F03F03_IP_RM_23')),
+      group('기타', entities: [], layer: FakeLayer.new(true, 'F04F04_RM_DR')),
+      group('기타', entities: [], layer: FakeLayer.new(true, 'F03F03_RM_WD')),
+      group('기타', entities: [], layer: FakeLayer.new(true, 'boundingbox')),
+      group('기타', entities: [], layer: FakeLayer.new(true, 'F03F03_IP_RM_23'))
+    ]
+    category = group(
+      '기타',
+      entities: children,
+      layer: FakeLayer.new(true, 'B01B01_ET_FC_01')
+    )
+    floor = group('지하1층', entities: [category])
+    root = group('MD', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    codes = all_issue_codes(result)
+
+    assert_equal 4, codes.count('tag_conflict')
+    assert_equal 1, codes.count('tag_invalid')
+    refute_includes codes, 'tag_merge_available'
+  end
+
   def test_tag_rule_shifts_recommended_depth_for_fire_poi
     fire_group = group('소화전', entities: [], layer: FakeLayer.new(true, 'F01F01_FF_HY_01'))
     poi_container = group('이름 변경 가능', entities: [fire_group])
@@ -263,6 +290,25 @@ class ModelingInspectorTest < Minitest::Test
       root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
     )
     assert_equal ['tag_catalog_error'], all_issue_codes(catalog_error)
+  end
+
+  def test_tag_rule_accepts_legacy_catalog_without_catalog_error_predicate
+    legacy_catalog_class = Class.new(SeoulSpaceVerify::RmModelingTagCatalog) do
+      undef_method :catalog_error?
+      undef_method :parse_tag
+      undef_method :valid_tag?
+    end
+    catalog = legacy_catalog_class.new([], source: :fallback)
+    category = group('계단', entities: [], layer: FakeLayer.new(true, 'F01F01_MV_FC_02'))
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+
+    assert result[:passed]
+    assert_equal 0, result[:issue_count]
   end
 
   def test_overlap_overlay_cache_is_kept_separately_for_modeling_and_rm

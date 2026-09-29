@@ -378,6 +378,14 @@ h2 {
   font-size: 11px;
 }
 
+.message:not(:empty),
+.group-picker-error:not(:empty),
+.issue-message {
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .message.success {
   color: var(--accent);
 }
@@ -390,7 +398,15 @@ h2 {
   background: var(--surface);
 }
 
-.inspection-options .section-heading {
+.inspection-label-row {
+  min-height: 16px;
+}
+
+.inspection-heading-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
   margin-bottom: 12px;
 }
 
@@ -678,7 +694,7 @@ h2 {
   column-gap: 8px;
 }
 
-.inspection-option > span > small:not(.option-duration):not(.option-guidance) {
+.inspection-option > span > small:not(.option-duration):not(.option-dependency-warning) {
   justify-self: end;
   margin-top: 0;
   text-align: right;
@@ -688,10 +704,11 @@ h2 {
   grid-column: 1 / -1;
 }
 
-.inspection-option > span > .option-guidance {
+.inspection-option > span > .option-dependency-warning {
   grid-column: 1 / -1;
   justify-self: start;
   margin-top: 5px;
+  color: #d6b96f;
   text-align: left;
 }
 
@@ -745,15 +762,15 @@ h2 {
 
 .building-type-select {
   flex: 0 0 auto;
-  max-width: 116px;
-  height: 22px;
-  padding: 0 20px 0 7px;
+  width: 148px;
+  height: 30px;
+  padding: 0 28px 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   color: var(--text);
   background: var(--surface-raised);
   font: inherit;
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -1061,6 +1078,10 @@ h2 {
   background: rgba(240, 195, 106, 0.14);
 }
 
+.rule-card.warning {
+  border-color: rgba(240, 195, 106, 0.46);
+}
+
 .rule-card.cancelled .rule-icon {
   color: var(--warning);
   background: rgba(240, 195, 106, 0.14);
@@ -1160,6 +1181,10 @@ h2 {
 .material-check.warning .material-check-icon {
   color: var(--warning);
   background: var(--warning-soft);
+}
+
+.material-check.warning {
+  border-color: rgba(240, 195, 106, 0.42);
 }
 
 .material-check-title strong,
@@ -1281,6 +1306,12 @@ h2 {
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.rule-card.warning .issue-type,
+.material-check.warning .issue-type {
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 
 .issue-message,

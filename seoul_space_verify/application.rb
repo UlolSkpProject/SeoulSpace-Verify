@@ -623,6 +623,28 @@ module SeoulSpaceVerify
       end
     end
 
+    def cleanup_tag_merges(inspection_type = nil, entity_ids = nil)
+      ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
+      return selection_error('정리할 태그 병합 가능 검사 결과가 없습니다.') if ids.empty?
+
+      perform_model_operation(
+        'Cleanup Mergeable Tags',
+        inspection_type,
+        '태그',
+        rerun_rule_ids: ['tag']
+      ) do |root, model|
+        result = ids.each_with_object({ merged_groups: 0, cleared_groups: 0 }) do |entity_id, totals|
+          cleaned = cleanup_tag_merge(root, model, entity_id)
+          totals[:merged_groups] += 1
+          totals[:cleared_groups] += cleaned
+        end
+        result.merge(
+          message: "태그 병합 가능 #{result[:merged_groups]}건을 정리하고 " \
+            "하위 Group 태그 #{result[:cleared_groups]}개를 해제했습니다."
+        )
+      end
+    end
+
 
     def focus_model_group(persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
       model = Sketchup.active_model
@@ -890,6 +912,85 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type.clear
       @inspection_overlap_scopes.clear
       @inspection_building_types.clear
+    end
+
+    def cleanup_tag_merge(root, model, entity_id)
+      parent = find_group_in_hierarchy(root, entity_id)
+      raise '태그를 정리할 Group을 찾을 수 없습니다.' unless parent
+      raise '잠긴 Group의 태그는 정리할 수 없습니다.' if locked_entity?(parent)
+      raise 'Group의 하위 항목에 접근할 수 없습니다.' unless parent.respond_to?(:entities)
+
+      children = parent.entities.to_a.select { |entity| group?(entity) }
+      raise '정리할 하위 Group이 없습니다.' if children.empty?
+
+      tagged_children = children.filter_map do |child|
+        name = direct_tag_name(child)
+        [child, name] unless name.empty?
+      end
+      parent_tag_name = direct_tag_name(parent)
+      merge_tag_name = if parent_tag_name.empty?
+                         names = tagged_children.map(&:last).uniq
+                         names.first if names.one?
+                       else
+                         parent_tag_name
+                       end
+      raise '병합할 공통 태그를 확인할 수 없습니다.' unless merge_tag_name
+
+      if parent_tag_name.empty?
+        unless tagged_children.length == children.length && tagged_children.all? { |_child, name| name == merge_tag_name }
+          raise '하위 Group의 태그 구성이 변경되어 정리할 수 없습니다.'
+        end
+      elsif tagged_children.any? { |_child, name| name != merge_tag_name }
+        raise '상위 Group과 하위 Group의 태그가 달라 정리할 수 없습니다.'
+      end
+
+      targets = tagged_children.select { |_child, name| name == merge_tag_name }.map(&:first)
+      raise '정리할 중복 태그가 없습니다.' if targets.empty?
+      raise '잠긴 하위 Group의 태그는 정리할 수 없습니다.' if targets.any? { |child| locked_entity?(child) }
+      raise 'Group 태그를 변경할 수 없습니다.' unless ([parent] + targets).all? { |group| group.respond_to?(:layer=) }
+
+      merge_tag = tagged_children.find { |_child, name| name == merge_tag_name }&.first&.layer
+      default_tag = default_model_tag(model)
+      raise '모델의 기본 태그를 찾을 수 없습니다.' unless default_tag
+      raise '병합할 태그를 찾을 수 없습니다.' unless merge_tag
+
+      parent.layer = merge_tag if parent_tag_name.empty?
+      targets.each { |child| child.layer = default_tag }
+      targets.length
+    end
+
+    def find_group_in_hierarchy(group, entity_id)
+      return group if entity_identifier(group).to_s == entity_id.to_s
+      return nil unless group.respond_to?(:entities)
+
+      group.entities.to_a.each do |entity|
+        next unless group?(entity)
+
+        found = find_group_in_hierarchy(entity, entity_id)
+        return found if found
+      end
+      nil
+    end
+
+    def direct_tag_name(entity)
+      layer = entity.layer if entity.respond_to?(:layer)
+      name = layer.name.to_s.strip if layer&.respond_to?(:name)
+      return '' if name.nil? || name.empty? || %w[Untagged Layer0].include?(name)
+
+      name
+    end
+
+    def default_model_tag(model)
+      return nil unless model&.respond_to?(:layers)
+
+      layers = model.layers
+      layers[0] || layers['Untagged'] || layers['Layer0']
+    rescue StandardError
+      nil
+    end
+
+    def locked_entity?(entity)
+      entity.respond_to?(:locked?) && entity.locked?
     end
 
     def top_level_group?(entity, model)

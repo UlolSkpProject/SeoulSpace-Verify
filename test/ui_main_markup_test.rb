@@ -42,18 +42,21 @@ class UIMainMarkupTest < Minitest::Test
     assert_equal 2, html.scan('<strong>Face 방향 검사</strong><small>Reversed Face 확인</small>').length
     assert_match(/for="check-solid-overlap"[^>]*><strong>Solid 겹침 검사<\/strong><\/label><select id="solid-overlap-scope"/, html)
     assert_match(/for="check-rm-solid-overlap"[^>]*><strong>Solid 겹침 검사<\/strong><\/label><select id="rm-solid-overlap-scope"/, html)
-    assert_includes html, 'data-default-description="RM과 모델링간의 검사"'
-    assert_includes html, 'id="rm-modeling-overlap-description" class="option-guidance"'
-    assert_match(/\.inspection-option > span > \.option-guidance\s*\{[^}]*grid-column:\s*1 \/ -1;/, style)
+    assert_includes html, 'id="rm-modeling-overlap-description">RM과 모델링간의 검사</small>'
+    assert_includes html, 'id="rm-modeling-overlap-warning" class="option-dependency-warning" hidden>'
+    assert_match(/\.inspection-option > span > \.option-dependency-warning\s*\{[^}]*grid-column:\s*1 \/ -1;/, style)
     assert_includes html, '<div class="inspection-heading-copy"><h2 id="inspection-options-title">점검 항목 선택</h2><small>검사할 카드를 체크하고 세부 항목을 선택하세요.</small></div>'
+    assert_match(/<div class="inspection-label-row">\s*<p class="section-label">INSPECTION<\/p>\s*<\/div>\s*<div class="inspection-heading-row">/m, html)
     assert_includes html, '<span class="building-type-controls"><label for="building-type">공간구분</label><select'
     assert_match(/\.building-type-controls\s*\{[^}]*display:\s*flex;/, style)
+    assert_match(/\.inspection-heading-row\s*\{[^}]*align-items:\s*flex-end;/, style)
+    assert_match(/\.building-type-select\s*\{[^}]*width:\s*148px;[^}]*height:\s*30px;/, style)
 
     assert_includes html, '<strong>SolidGroup AABB</strong>'
     assert_includes html, '<strong>중심 좌표 확인</strong><small>X, Y좌표가 (0,0)인지 확인</small>'
     assert_includes html, '<strong>불필요 재질 검사</strong>'
     assert_includes html, '<strong>Bounds 일치</strong>'
-    assert_includes html, 'data-default-description="모델링과의 크기 비교"'
+    assert_includes html, 'id="bounding-box-model-bounds-description">모델링과의 크기 비교</small>'
     assert_equal 3, html.scan('<strong>태그 확인</strong>').length
     assert_includes script, "row.querySelector('small:not(.option-duration)')"
 
@@ -115,6 +118,38 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes dialog, "dlg.add_action_callback('clearGroupTarget')"
   end
 
+  def test_error_messages_allow_drag_selection_for_copying
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_match(/id="selection-message"[^>]*title="드래그하여 텍스트 선택 후 복사"/, html)
+    assert_match(/id="results-action-message"[^>]*title="드래그하여 텍스트 선택 후 복사"/, html)
+    assert_match(/id="group-picker-error"[^>]*title="드래그하여 텍스트 선택 후 복사"/, html)
+    refute_match(/id="(?:selection-message|results-action-message|group-picker-error)"[^>]*draggable=/, html)
+    assert_includes script, '<span class="issue-message" draggable="false" title="드래그하여 텍스트 선택 후 복사">'
+    assert_includes script, 'function beginMessageSelection(event)'
+    assert_includes script, "row.setAttribute('draggable', 'false');"
+    assert_includes script, "messageSelectionRow.setAttribute('draggable', 'true');"
+    assert_includes style, '.issue-message {'
+    assert_includes style, 'cursor: text;'
+    assert_includes style, 'user-select: text;'
+  end
+
+  def test_results_modal_blocks_space_and_tab_but_keeps_arrow_keys
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    handler = script[/function preventResultsModalKeyboardNavigation\(event\) \{[\s\S]*?\n  \}/]
+
+    refute_nil handler
+    assert_includes handler, 'elements.resultsModal.hidden'
+    assert_includes handler, "event.key !== 'Tab'"
+    assert_includes handler, "event.key !== ' '"
+    assert_includes handler, "event.code !== 'Space'"
+    assert_includes handler, 'event.preventDefault();'
+    refute_includes handler, 'Arrow'
+    assert_includes script, "document.addEventListener('keydown', preventResultsModalKeyboardNavigation, true);"
+  end
+
   def test_inspection_run_does_not_open_results_modal_automatically
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     handler = script[/elements\.inspect\.addEventListener\('click',[\s\S]*?\n    \}\);/, 0]
@@ -134,6 +169,36 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "var warning = !passed && check.severity === 'warning';"
     assert_includes style, '.material-check.warning .material-check-icon'
     assert_includes style, '.material-check.warning .material-check-count'
+    assert_match(/\.rule-card\.warning\s*\{[^}]*border-color:\s*rgba\(240, 195, 106,/, style)
+    assert_match(/\.material-check\.warning\s*\{[^}]*border-color:\s*rgba\(240, 195, 106,/, style)
+    assert_match(/\.rule-card\.warning \.issue-type,[\s\S]*?\.material-check\.warning \.issue-type\s*\{[^}]*color:\s*var\(--warning\);[^}]*background:\s*var\(--warning-soft\);/, style)
+  end
+
+  def test_user_facing_tag_copy_uses_group_roles_instead_of_depth_numbers
+    inspector = File.read(File.expand_path('../seoul_space_verify/modeling_inspector.rb', __dir__), encoding: 'UTF-8')
+    readme = File.read(File.expand_path('../README.md', __dir__), encoding: 'UTF-8')
+
+    refute_includes inspector, 'Depth'
+    refute_includes readme, 'Depth'
+    assert_includes inspector, '권장 분류 Group 또는 바로 아래 세부 Group'
+    assert_includes inspector, '층 Group 아래에 태그를 적용할 분류 Group이 없습니다.'
+    assert_includes inspector, '시설 분류 Group 또는 바로 아래 세부 Group에 적용하세요.'
+    assert_includes inspector, '소방 POI Group에는 태그를 적용하지 마세요.'
+  end
+
+  def test_tag_merge_warning_has_bulk_and_individual_cleanup_actions
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "check.id === 'tag_merge_available'"
+    assert_includes script, 'id="cleanup-all-tag-merges-button"'
+    assert_includes script, '>일괄 정리</button>'
+    assert_includes script, "issue.code === 'tag_merge_available'"
+    assert_includes script, 'class="primary-button compact cleanup-tag-merge-button"'
+    assert_includes script, '>정리</button>'
+    assert_includes script, 'function tagMergeEntityIds()'
+    assert_includes script, 'global.sketchup.cleanupTagMerges('
+    assert_includes dialog, "dlg.add_action_callback('cleanupTagMerges')"
   end
 
   def test_group_focus_modes_are_wired_for_solid_raw_and_missing_material_rows
@@ -277,11 +342,15 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '!inspectionTypeSelected(type)'
     assert_includes script, '(requiresModeling && !targetSelections.modeling)'
     assert_includes script, "selected.indexOf('bounding_box_model_bounds')"
-    assert_includes html, 'id="rm-modeling-overlap-description" class="option-guidance" data-default-description='
-    assert_includes html, 'id="bounding-box-model-bounds-description" data-default-description='
-    assert_includes script, "var requiresModelingText = 'Modeling Group을 선택해야 검사할 수 있습니다.';"
-    assert_includes script, "description.getAttribute('data-default-description')"
-    assert_includes style, '.inspection-option > span > small:not(.option-duration)'
+    assert_includes html, 'id="rm-modeling-overlap-description">RM과 모델링간의 검사</small>'
+    assert_includes html, 'id="rm-modeling-overlap-warning" class="option-dependency-warning" hidden>'
+    assert_includes html, 'id="bounding-box-model-bounds-description">모델링과의 크기 비교</small>'
+    assert_includes html, 'id="bounding-box-model-bounds-warning" class="option-dependency-warning" hidden>'
+    assert_equal 2, html.scan('Modeling Group을 선택해야 검사할 수 있습니다.').length
+    assert_includes script, "document.getElementById('rm-modeling-overlap-warning')"
+    assert_includes script, "document.getElementById('bounding-box-model-bounds-warning')"
+    assert_includes script, 'warning.hidden = !!targetSelections.modeling;'
+    assert_includes style, '.inspection-option > span > small:not(.option-duration):not(.option-dependency-warning)'
     assert_includes style, 'text-align: right;'
   end
 

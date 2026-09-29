@@ -11,7 +11,7 @@ SketchUp 2026용 공간 모델 검증 확장 프로그램입니다.
 1. `Solid여부 확인`: 모든 말단 Group의 Solid 여부와 Group 계층 안의 Component, 치수, 텍스트 및 비정상 위치의 raw geometry 확인
 2. `재질 검사`: 앞면 Material 누락과 Group, Edge Material을 확인합니다. Modeling은 불투명 앞면의 불필요한 뒷면 Material을, RM은 뒷면 Material 누락을 확인합니다.
 3. `Edge 검사`: Edge Material과 Soften Coplanar 상태 확인
-4. `태그 확인`: 태그 형식·카탈로그 유효성·적용 Depth·상하위 충돌 확인
+4. `태그 확인`: 태그 형식·카탈로그 유효성·적용 위치·상하위 충돌 확인
 5. `Face 방향 검사`: 말단 Solid Group의 Reversed Face 확인
 6. `Solid 겹침 검사`: 말단 Solid Group 사이의 체적 Overlap 확인
 7. RM의 `Modeling과 겹침 검사`: 공간 구분에 따라 문·창문·계단·기타공간 RM이 구조 및 이동시설 Modeling Solid와 겹치는지 확인
@@ -26,7 +26,7 @@ Solid 겹침 검사 카드의 범위 선택은 기본값인 `전체`와 `표시�
 
 각 검사 유형의 상위 체크박스를 해제하면 해당 하위 점검 항목도 비활성화됩니다. RM의 `Modeling과 겹침 검사`와 Bounding Box의 `Bounds 일치`는 Modeling Group이 지정된 경우에만 활성화됩니다. Bounding Box의 나머지 항목은 Modeling Group 없이도 실행할 수 있습니다.
 
-태그 확인은 `%APPDATA%/SketchUp/SketchUp 2026/SketchUp/SeoulSpace/tag_catalog.json`만 공식 객체코드표로 사용합니다. 파일이 있으면 선택한 공간 구분의 전체 코드 유효성을 검사하고, 없으면 `층층_분류1_분류2` 형식만 검사합니다. 파일이 있지만 읽거나 해석할 수 없으면 카탈로그 오류로 판정합니다. 일반 태그의 권장 위치는 Depth 2이고 Depth 3은 병합 가능한 Warning이며, Modeling의 분류1 `FF` 소방 POI 태그는 Depth 3이 권장 위치이고 Depth 4는 병합 가능한 Warning입니다.
+태그 확인은 `%APPDATA%/SketchUp/SketchUp 2026/SketchUp/SeoulSpace/tag_catalog.json`만 공식 객체코드표로 사용합니다. 파일이 있으면 선택한 공간 구분의 전체 코드 유효성을 검사하고, 없으면 `층층_분류1_분류2` 형식만 검사합니다. 파일이 있지만 읽거나 해석할 수 없으면 카탈로그 오류로 판정합니다. 일반 태그는 층별 분류 Group에 적용하는 것을 권장하며 바로 아래 세부 Group에도 적용할 수 있습니다. Modeling의 분류1 `FF` 소방 POI 태그는 소방 POI Group 아래 시설 분류 Group에 적용하는 것을 권장하며, 그 바로 아래 세부 Group에도 적용할 수 있습니다.
 
 점검은 항목별 비동기 단계로 실행되어 완료된 검사 Card부터 표시합니다. Face 방향 검사는 먼저 말단 Solid Group 수를 계산하고 Solid 하나의 검사가 끝날 때마다 진행률을 갱신합니다. Solid 겹침 검사는 Group Bounding Box가 겹치는 후보를 찾은 뒤 각 Group을 연결된 Shell로 분리하고, Shell Bounding Box가 겹치는 조합만 임시 Boolean 교차 검사합니다. 후보 Group 쌍 하나가 끝날 때마다 진행률을 갱신하며 원본 Solid는 변경하지 않습니다.
 

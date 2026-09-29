@@ -90,9 +90,12 @@ class ApplicationTest < Minitest::Test
 
     def initialize
       @items = {}
+      @default = FakeTag.new('Untagged')
     end
 
     def [](name)
+      return @default if name == 0
+
       @items[name]
     end
 
@@ -338,6 +341,31 @@ class ApplicationTest < Minitest::Test
     assert result[:ok], result[:message]
     assert_equal 'RM', result.dig(:targets, :rm, :name)
     assert_empty model.selection
+  end
+
+  class FakeTaggedGroup
+    attr_accessor :layer, :parent, :transformation
+    attr_reader :name, :persistent_id, :entities
+
+    def initialize(name, persistent_id, entities: [], layer: nil)
+      @name = name
+      @persistent_id = persistent_id
+      @entities = entities
+      @layer = layer
+      @transformation = Geom::Transformation.new
+    end
+
+    def typename
+      'Group'
+    end
+
+    def locked?
+      false
+    end
+
+    def valid?
+      true
+    end
   end
 
   def test_clear_group_target_removes_only_the_requested_role
@@ -1153,6 +1181,49 @@ class ApplicationTest < Minitest::Test
     assert_equal [], inspector.reference_ancestor_path
     assert_equal 'public', inspector.building_type
     assert_equal 'public', result[:building_type]
+  end
+
+  def test_cleanup_tag_merges_moves_common_child_tags_to_parents_in_one_operation
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [{ id: 'tag', count: 0, checks: [] }] }
+    rerun_rule_ids = nil
+    inspector = Object.new
+    inspector.define_singleton_method(:inspect) do |*_arguments|
+      rerun_rule_ids = _arguments[2]
+      inspection
+    end
+    application = SeoulSpaceVerify::Application.new(inspector)
+    model = FakeModel.new([])
+    common_tag = model.layers.add('F01F01_IS_WL')
+    first_children = [
+      FakeTaggedGroup.new('그룹1', 4, layer: common_tag),
+      FakeTaggedGroup.new('그룹2', 5, layer: common_tag)
+    ]
+    second_children = [
+      FakeTaggedGroup.new('그룹1', 7, layer: common_tag),
+      FakeTaggedGroup.new('그룹2', 8, layer: common_tag)
+    ]
+    first = FakeTaggedGroup.new('벽 A', 3, entities: first_children)
+    second = FakeTaggedGroup.new('벽 B', 6, entities: second_children)
+    floor = FakeTaggedGroup.new('지상1층', 2, entities: [first, second])
+    root = FakeTaggedGroup.new('Modeling', 1, entities: [floor])
+    Sketchup.active_model = model
+    model.selection = [root]
+    assert application.capture_group_target('modeling')[:ok]
+    assert application.inspect_selected_group('modeling')[:ok]
+
+    result = application.cleanup_tag_merges('modeling', %w[3 6])
+
+    assert result[:ok], result[:message]
+    assert result[:partial_inspection]
+    assert_equal 2, result[:merged_groups]
+    assert_equal 4, result[:cleared_groups]
+    assert_same common_tag, first.layer
+    assert_same common_tag, second.layer
+    (first_children + second_children).each do |child|
+      assert_equal 'Untagged', child.layer.name
+    end
+    assert_equal ['tag'], rerun_rule_ids
+    assert_equal [[:start, 'Cleanup Mergeable Tags', true], [:commit]], model.operations
   end
 
   def test_modeling_tag_check_requires_and_passes_global_building_type

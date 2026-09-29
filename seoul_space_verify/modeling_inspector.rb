@@ -6,9 +6,21 @@ require_relative 'face_orientation_inspector'
 require_relative 'solid_overlap_inspector'
 require_relative 'rm_modeling_tag_catalog'
 
+tag_catalog_api = %i[catalog_error? parse_tag valid_tag?]
+unless tag_catalog_api.all? { |method_name| SeoulSpaceVerify::RmModelingTagCatalog.method_defined?(method_name) }
+  previous_verbose = $VERBOSE
+  begin
+    $VERBOSE = nil
+    load File.join(__dir__, 'rm_modeling_tag_catalog.rb')
+  ensure
+    $VERBOSE = previous_verbose
+  end
+end
+
 module SeoulSpaceVerify
   class ModelingInspector
     MAX_DETAILS_PER_RULE = 200
+    TAG_FORMAT_PATTERN = /\A(?<floor>[FB]\d{2}[FB]\d{2})_(?<major>[A-Z0-9]+)_(?<minor>[A-Z0-9]+(?:_[A-Z0-9]+)*)\z/i.freeze
 
     class InspectionSession
       RM_KIND_LABELS = {
@@ -347,7 +359,7 @@ module SeoulSpaceVerify
       },
       tag_location: {
         title: '태그 위치 오류',
-        description: '일반 태그는 Depth 2/3, 소방 POI 태그는 Depth 3/4에만 적용할 수 있습니다.'
+        description: '태그가 권장 분류 Group 또는 바로 아래 세부 Group에 적용되었는지 확인합니다.'
       },
       tag_conflict: {
         title: '태그 충돌',
@@ -974,8 +986,15 @@ module SeoulSpaceVerify
     def inspect_tag_contexts(contexts)
       catalog = @tag_catalog
       root_context = contexts.find { |context| context[:depth].zero? } || contexts.first
-      if !catalog || catalog.catalog_error?
-        message = catalog&.error.to_s.strip
+      catalog_error = if catalog&.respond_to?(:catalog_error?)
+                        catalog.catalog_error?
+                      elsif catalog&.respond_to?(:source)
+                        catalog.source.to_s == 'invalid'
+                      else
+                        false
+                      end
+      if !catalog || catalog_error
+        message = catalog.respond_to?(:error) ? catalog.error.to_s.strip : ''
         message = 'tag_catalog.json 파일을 읽을 수 없습니다.' if message.empty?
         add_tag_issue(
           'tag_catalog_error',
@@ -994,7 +1013,7 @@ module SeoulSpaceVerify
         add_tag_issue(
           'tag_missing',
           floor_context,
-          '태그를 적용할 Depth 2 Group이 없습니다.'
+          '층 Group 아래에 태그를 적용할 분류 Group이 없습니다.'
         )
       end
 
@@ -1014,7 +1033,7 @@ module SeoulSpaceVerify
         if fire_containers.include?(context)
           inspect_fire_poi_container(context, contexts)
         else
-          inspect_tag_family(context, children_of(context, contexts), 2)
+          inspect_tag_family(context, children_of(context, contexts), '분류 Group')
         end
       end
     end
@@ -1023,7 +1042,11 @@ module SeoulSpaceVerify
       tag_name = context[:direct_tag_name].to_s
       return if tag_name.empty?
 
-      parsed = catalog.parse_tag(tag_name)
+      parsed = if catalog.respond_to?(:parse_tag)
+                 catalog.parse_tag(tag_name)
+               else
+                 parse_tag_name(tag_name)
+               end
       context[:parsed_tag] = parsed
       unless parsed
         add_tag_issue(
@@ -1034,7 +1057,8 @@ module SeoulSpaceVerify
         return
       end
 
-      unless catalog.valid_tag?(tag_name, building_type: @building_type)
+      if catalog.respond_to?(:valid_tag?) &&
+         !catalog.valid_tag?(tag_name, building_type: @building_type)
         add_tag_issue(
           'tag_invalid',
           context,
@@ -1044,6 +1068,22 @@ module SeoulSpaceVerify
       end
 
       context[:validated_tag] = parsed
+    end
+
+    def parse_tag_name(tag_name)
+      match = TAG_FORMAT_PATTERN.match(tag_name.to_s.strip)
+      return nil unless match
+
+      floor = match[:floor].upcase
+      major = match[:major].upcase
+      minor = match[:minor].upcase
+      {
+        floor: floor,
+        classification1: major,
+        classification2: minor,
+        code: "#{major}_#{minor}",
+        normalized: "#{floor}_#{major}_#{minor}"
+      }
     end
 
     def inspect_tag_location(context)
@@ -1057,7 +1097,13 @@ module SeoulSpaceVerify
       add_tag_issue(
         'tag_location',
         context,
-        "태그 '#{parsed[:normalized]}'가 허용되지 않는 Depth #{context[:depth]}에 적용되어 있습니다."
+        if fire_poi
+          "소방 POI 태그 '#{parsed[:normalized]}'가 허용되지 않는 위치에 적용되어 있습니다. " \
+            '시설 분류 Group 또는 바로 아래 세부 Group에 적용하세요.'
+        else
+          "태그 '#{parsed[:normalized]}'가 허용되지 않는 위치에 적용되어 있습니다. " \
+            '분류 Group 또는 바로 아래 세부 Group에 적용하세요.'
+        end
       )
     end
 
@@ -1068,7 +1114,7 @@ module SeoulSpaceVerify
         add_tag_issue(
           'tag_location',
           container,
-          '소방 POI 컨테이너인 Depth 2 Group에는 태그를 적용할 수 없습니다.'
+          '소방 POI Group에는 태그를 적용하지 마세요. 태그는 그 아래 시설 분류 Group에 적용하세요.'
         )
       end
 
@@ -1087,31 +1133,32 @@ module SeoulSpaceVerify
           next
         end
 
-        inspect_tag_family(category, children_of(category, contexts), 3)
+        inspect_tag_family(category, children_of(category, contexts), '시설 분류 Group')
       end
     end
 
-    def inspect_tag_family(parent, children, recommended_depth)
-      family = [parent] + children
-      return if family.any? do |context|
-        !context[:direct_tag_name].to_s.empty? && context[:validated_tag].nil?
-      end
-
+    def inspect_tag_family(parent, children, recommended_group_label)
       parent_tag = normalized_validated_tag(parent)
       child_tags = children.filter_map { |child| normalized_validated_tag(child) }
 
+      # An invalid parent tag has already been reported by validate_context_tag.
+      # It cannot be used as the authoritative family tag, but invalid children
+      # must not suppress conflict checks for the remaining valid siblings.
+      return if !parent[:direct_tag_name].to_s.empty? && parent_tag.nil?
+
       if parent_tag
-        conflicting_child = children.find do |child|
+        conflicting_children = children.select do |child|
           child_tag = normalized_validated_tag(child)
           child_tag && child_tag != parent_tag
         end
-        if conflicting_child
+        conflicting_children.each do |conflicting_child|
           add_tag_issue(
             'tag_conflict',
             conflicting_child,
             "권장 위치 태그 '#{parent_tag}'와 하위 Group 태그 '#{normalized_validated_tag(conflicting_child)}'가 다릅니다."
           )
-        elsif child_tags.any?
+        end
+        if conflicting_children.empty? && child_tags.any?
           add_tag_issue(
             'tag_merge_available',
             parent,
@@ -1125,12 +1172,13 @@ module SeoulSpaceVerify
         add_tag_issue(
           'tag_missing',
           parent,
-          "권장 위치인 Depth #{recommended_depth} Group에 태그가 없습니다."
+          "권장 위치인 #{recommended_group_label}에 태그가 없습니다."
         )
         return
       end
 
-      if child_tags.length != children.length
+      untagged_children = children.select { |child| child[:direct_tag_name].to_s.empty? }
+      if untagged_children.any?
         add_tag_issue(
           'tag_missing',
           parent,
@@ -1141,18 +1189,26 @@ module SeoulSpaceVerify
 
       unique_tags = child_tags.uniq
       if unique_tags.length > 1
-        add_tag_issue(
-          'tag_conflict',
-          parent,
-          "하위 Group의 태그가 서로 다릅니다: #{unique_tags.join(', ')}"
-        )
+        children.each do |child|
+          next unless normalized_validated_tag(child)
+
+          add_tag_issue(
+            'tag_conflict',
+            child,
+            "하위 Group의 태그가 서로 다릅니다: #{unique_tags.join(', ')}"
+          )
+        end
         return
+      end
+
+      return if children.any? do |child|
+        !child[:direct_tag_name].to_s.empty? && child[:validated_tag].nil?
       end
 
       add_tag_issue(
         'tag_merge_available',
         parent,
-        "하위 Group의 공통 태그 '#{unique_tags.first}'를 Depth #{recommended_depth} Group으로 병합할 수 있습니다."
+        "하위 Group의 공통 태그 '#{unique_tags.first}'를 상위 #{recommended_group_label}으로 정리할 수 있습니다."
       )
     end
 

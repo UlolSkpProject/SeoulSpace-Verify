@@ -49,15 +49,15 @@
             <button class="secondary-button target-capture-button" data-capture-role="bounding_box" type="button" aria-label="Bounding Box Group 선택">그룹 선택</button>
           </div>
           </div>
-          <p id="selection-message" class="message" role="status"></p>
+          <p id="selection-message" class="message" role="status" title="드래그하여 텍스트 선택 후 복사"></p>
         </section>
 
         <section id="inspection-options" class="inspection-options" aria-labelledby="inspection-options-title">
-          <div class="section-heading">
-            <div>
-              <p class="section-label">INSPECTION</p>
-              <div class="inspection-heading-copy"><h2 id="inspection-options-title">점검 항목 선택</h2><small>검사할 카드를 체크하고 세부 항목을 선택하세요.</small></div>
-            </div>
+          <div class="inspection-label-row">
+            <p class="section-label">INSPECTION</p>
+          </div>
+          <div class="inspection-heading-row">
+            <div class="inspection-heading-copy"><h2 id="inspection-options-title">점검 항목 선택</h2><small>검사할 카드를 체크하고 세부 항목을 선택하세요.</small></div>
             <span class="building-type-controls"><label for="building-type">공간구분</label><select id="building-type" class="building-type-select" aria-label="검사 공간 구분" disabled><option value="">선택</option><option value="subway">지하철</option><option value="public">공공기관</option></select></span>
           </div>
           <div id="inspection-option-grid" class="inspection-option-grid" role="group" aria-label="점검 항목">
@@ -99,7 +99,7 @@
                 </div>
                 <div class="inspection-option rm-modeling-overlap-card">
                   <input id="check-rm-modeling-overlap" data-inspection-rule type="checkbox" value="rm_modeling_overlap">
-                  <span><label for="check-rm-modeling-overlap"><strong>Modeling과 겹침 검사</strong></label><small id="rm-modeling-overlap-description" class="option-guidance" data-default-description="RM과 모델링간의 검사">RM과 모델링간의 검사</small></span>
+                  <span><label for="check-rm-modeling-overlap"><strong>Modeling과 겹침 검사</strong></label><small id="rm-modeling-overlap-description">RM과 모델링간의 검사</small><small id="rm-modeling-overlap-warning" class="option-dependency-warning" hidden>Modeling Group을 선택해야 검사할 수 있습니다.</small></span>
                 </div>
               </div>
               <small class="card-rule-count" data-option-count="rm">4 / 7개 선택</small>
@@ -114,7 +114,7 @@
                 <label class="inspection-option" for="check-bounding-box-material"><input id="check-bounding-box-material" data-inspection-rule type="checkbox" value="bounding_box_material" checked><span><strong>불필요 재질 검사</strong></span></label>
                 <label class="inspection-option" for="check-bounding-box-center"><input id="check-bounding-box-center" data-inspection-rule type="checkbox" value="bounding_box_center" checked><span><strong>중심 좌표 확인</strong><small>X, Y좌표가 (0,0)인지 확인</small></span></label>
                 <label class="inspection-option" for="check-bounding-box-tag"><input id="check-bounding-box-tag" data-inspection-rule type="checkbox" value="bounding_box_tag" checked><span><strong>태그 확인</strong></span></label>
-                <label class="inspection-option" for="check-bounding-box-model-bounds"><input id="check-bounding-box-model-bounds" data-inspection-rule type="checkbox" value="bounding_box_model_bounds" checked><span><strong>Bounds 일치</strong><small id="bounding-box-model-bounds-description" data-default-description="모델링과의 크기 비교">모델링과의 크기 비교</small></span></label>
+                <label class="inspection-option" for="check-bounding-box-model-bounds"><input id="check-bounding-box-model-bounds" data-inspection-rule type="checkbox" value="bounding_box_model_bounds" checked><span><strong>Bounds 일치</strong><small id="bounding-box-model-bounds-description">모델링과의 크기 비교</small><small id="bounding-box-model-bounds-warning" class="option-dependency-warning" hidden>Modeling Group을 선택해야 검사할 수 있습니다.</small></span></label>
               </div>
               <small class="card-rule-count" data-option-count="bounding_box">5 / 5개 선택</small>
               <button id="nav-bounding-box" class="inspection-view-button" data-inspection-type="bounding_box" type="button" aria-pressed="false" disabled>결과 보기</button>
@@ -186,7 +186,7 @@
         <button id="results-modal-close" class="modal-close" type="button" aria-label="결과 창 닫기">×</button>
       </div>
       <div id="results-modal-content" class="results-modal-content">
-        <p id="results-action-message" class="message" role="status"></p>
+        <p id="results-action-message" class="message" role="status" title="드래그하여 텍스트 선택 후 복사"></p>
       </div>
     </section>
   </div>
@@ -201,7 +201,7 @@
         <button id="group-picker-close" class="modal-close" type="button" aria-label="Group 선택 창 닫기">×</button>
       </div>
       <div id="group-picker-options" class="group-picker-options"></div>
-      <p id="group-picker-error" class="group-picker-error" role="alert"></p>
+      <p id="group-picker-error" class="group-picker-error" role="alert" title="드래그하여 텍스트 선택 후 복사"></p>
       <div class="group-picker-actions">
         <button id="group-picker-clear" class="danger-button" type="button">선택 해제</button>
       </div>

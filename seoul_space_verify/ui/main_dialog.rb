@@ -111,6 +111,9 @@ module SeoulSpaceVerify
         dlg.add_action_callback('inheritAllGroupMaterials') do |_context, inspection_type|
           material_action(@application.inherit_all_group_materials(inspection_type))
         end
+        dlg.add_action_callback('cleanupTagMerges') do |_context, inspection_type, entity_ids|
+          material_action(@application.cleanup_tag_merges(inspection_type, entity_ids))
+        end
         dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|
           focus_model_group(persistent_id_path, focus_mode, focus_entity_ids)
         end
