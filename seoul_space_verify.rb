@@ -6,7 +6,7 @@ require 'extensions.rb'
 
 module SeoulSpaceVerify
   EXTENSION_NAME = 'SeoulSpace Verify'.freeze
-  EXTENSION_VERSION = '1.0.2'.freeze
+  EXTENSION_VERSION = '1.0.3'.freeze
   EXTENSION_CREATOR = 'ULOL'.freeze
   EXTENSION_DESCRIPTION = 'SeoulSpace model inspection extension.'.freeze
   EXTENSION_COPYRIGHT = 'Copyright 2026 ULOL. All rights reserved.'.freeze

@@ -1555,6 +1555,7 @@ h2 {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  height: 35px;
   padding: 8px 12px;
 }
 
@@ -1570,6 +1571,7 @@ h2 {
 }
 
 .tag-tree-modal > .modal-actions {
+  height: 35px;
   padding: 5px 12px;
 }
 
@@ -1584,7 +1586,7 @@ h2 {
 .tag-tree-modal-content {
   min-height: 120px;
   overflow: auto;
-  padding: 10px 12px 14px;
+  padding: 20px 12px 28px;
   background: #202223;
   color: #d4d4d4;
   font-family: "Segoe UI", sans-serif;
@@ -1617,6 +1619,10 @@ h2 {
   margin: 0;
   padding-left: 14px;
   list-style: none;
+}
+
+.tag-tree-root {
+  padding-left: 0;
 }
 
 .tag-tree-root ul.tag-tree-summary-members {
