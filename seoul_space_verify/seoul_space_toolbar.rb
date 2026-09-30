@@ -45,10 +45,6 @@ module SeoulSpaceToolbar
       end
     end
 
-    def toolbar
-      @toolbar
-    end
-
     private
 
     def ready?
