@@ -11,24 +11,11 @@ module SeoulSpaceVerify
         remove_edge_materials_from_component_definitions(root, seen_definitions)
     end
 
-    def remove_back_material(root, entity_id)
-      face = find_entity(root, entity_id)
-      remove_back_material_entity(face)
-    end
-
     def remove_back_material_entity(face)
       return 0 unless face && entity_type(face) == 'Face' && back_material?(face)
 
       face.back_material = nil
       1
-    end
-
-    def remove_unnecessary_back_materials(root)
-      remove_unnecessary_back_materials_from_group(
-        root,
-        nil,
-        MaterialTransparencyCache.new
-      )
     end
 
     def inherit_group_material(root, entity_id)
@@ -126,31 +113,6 @@ module SeoulSpaceVerify
       end
 
       result
-    end
-
-    def remove_unnecessary_back_materials_from_group(group, inherited_material, transparency)
-      effective_group_material = material?(group) ? group.material : inherited_material
-      removed_count = 0
-
-      group.entities.each do |entity|
-        case entity_type(entity)
-        when 'Face'
-          effective_material = entity.material || effective_group_material
-          next unless back_material?(entity)
-          next if transparency.transparent?(effective_material)
-
-          entity.back_material = nil
-          removed_count += 1
-        when 'Group'
-          removed_count += remove_unnecessary_back_materials_from_group(
-            entity,
-            effective_group_material,
-            transparency
-          )
-        end
-      end
-
-      removed_count
     end
 
     def find_entity(root, entity_id)
