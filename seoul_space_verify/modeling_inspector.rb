@@ -648,18 +648,22 @@ module SeoulSpaceVerify
 
     def disable_soft_edges_in_group(group, inherited_material)
       effective_material = material?(group) ? group.material : inherited_material
-      count = 0
-      group.entities.to_a.each do |entity|
-        case entity_type(entity)
-        when 'Edge'
-          next unless @modeling_edge_inspector.classification(entity, effective_material) == :soft_edge
-          raise 'Soft Edge 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
+      entities = group.entities.to_a
+      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
 
-          entity.soft = false
-          count += 1
-        when 'Group'
-          count += disable_soft_edges_in_group(entity, effective_material)
-        end
+      unless child_groups.empty?
+        return child_groups.sum { |child| disable_soft_edges_in_group(child, effective_material) }
+      end
+      return 0 unless solid?(group)
+
+      count = 0
+      entities.each do |entity|
+        next unless entity_type(entity) == 'Edge'
+        next unless @modeling_edge_inspector.classification(entity, effective_material) == :soft_edge
+        raise 'Soft Edge 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
+
+        entity.soft = false
+        count += 1
       end
       count
     end
@@ -669,6 +673,12 @@ module SeoulSpaceVerify
       entities = group.entities
       entity_snapshot = entities.to_a
       child_groups = entity_snapshot.select { |entity| entity_type(entity) == 'Group' }
+
+      unless child_groups.empty?
+        return child_groups.sum { |child| remove_unnecessary_edges_in_group(child, effective_material) }
+      end
+      return 0 unless solid?(group)
+
       unnecessary_edges = entity_snapshot.select do |entity|
         entity_type(entity) == 'Edge' &&
           @modeling_edge_inspector.classification(entity, effective_material) == :unnecessary_edge
@@ -680,9 +690,7 @@ module SeoulSpaceVerify
         entities.erase_entities(unnecessary_edges)
       end
 
-      unnecessary_edges.length + child_groups.sum do |child|
-        remove_unnecessary_edges_in_group(child, effective_material)
-      end
+      unnecessary_edges.length
     end
 
     def build_rules
@@ -1080,6 +1088,8 @@ module SeoulSpaceVerify
 
     def inspect_edge_contexts(contexts)
       contexts.each do |context|
+        next unless context[:leaf] && context[:solid]
+
         context[:entities].each do |entity|
           next unless entity_type(entity) == 'Edge'
 
