@@ -111,10 +111,6 @@ module SeoulSpaceVerify
       @rm_codes.fetch(normalize_building_type(building_type)).fetch(code, nil)
     end
 
-    def modeling_obstacle?(tag_name, building_type:)
-      !modeling_kind(tag_name, building_type: building_type).nil?
-    end
-
     def modeling_kind(tag_name, building_type:)
       code = tag_code(tag_name)
       return nil unless code
