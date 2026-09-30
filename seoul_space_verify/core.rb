@@ -20,8 +20,6 @@ module SeoulSpacePluginsMenu
                     else
                       {}
                     end
-  @group_registered = false unless instance_variable_defined?(:@group_registered)
-
   class << self
     def korean?
       return false unless defined?(::Sketchup) && ::Sketchup.respond_to?(:get_locale)
@@ -31,15 +29,6 @@ module SeoulSpacePluginsMenu
 
     def text(english, korean)
       korean? ? korean : english
-    end
-
-    # Compatibility for older extensions that still add a group directly.
-    def add_group
-      target_menu = menu
-      target_menu.add_separator if @group_registered
-      result = yield(target_menu)
-      @group_registered = true
-      result
     end
 
     def register(group, order:, &builder)
