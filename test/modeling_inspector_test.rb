@@ -918,7 +918,27 @@ class ModelingInspectorTest < Minitest::Test
     assert_empty checks.fetch('unnecessary_edge')[:items]
   end
 
-  def test_disable_all_soft_edges_preserves_smooth_and_ignores_unnecessary_and_non_coplanar_edges
+  def test_edge_rule_only_inspects_leaf_solid_groups
+    solid_edge = entity('Edge', material: :edge)
+    non_solid_edge = entity('Edge', material: :edge)
+    parent_raw_edge = entity('Edge', material: :edge)
+
+    solid_leaf = group('Solid Leaf', entities: [solid_edge], solid: true)
+    non_solid_leaf = group('Non Solid Leaf', entities: [non_solid_edge])
+    parent = group('Parent', entities: [parent_raw_edge, solid_leaf])
+    root = group('Modeling', entities: [parent, non_solid_leaf])
+
+    result = @inspector.inspect(root, [], ['edge'], 'modeling')
+    rule = result[:rules].fetch(0)
+    checks = rule[:checks].to_h { |check| [check[:id], check] }
+
+    assert_equal 1, rule[:count]
+    assert_equal 1, checks.fetch('edge_material')[:count]
+    assert_equal 0, checks.fetch('soft_edge')[:count]
+    assert_equal 0, checks.fetch('unnecessary_edge')[:count]
+  end
+
+  def test_disable_all_soft_edges_only_updates_leaf_solid_groups
     material_boundary_faces = [
       entity('Face', material: :first, normal: FakeNormal.new(1)),
       entity('Face', material: :second, normal: FakeNormal.new(-1))
@@ -931,41 +951,47 @@ class ModelingInspectorTest < Minitest::Test
       entity('Face', normal: FakeNormal.new(1)),
       entity('Face', normal: FakeNormal.new(2))
     ]
-    coplanar_soft = entity(
+
+    parent_raw_soft = entity(
       'Edge',
       softened: true,
       smoothed: true,
       faces: material_boundary_faces
     )
-    angled_soft = entity(
-      'Edge',
-      softened: true,
-      smoothed: true,
-      faces: angled_faces
-    )
-    unnecessary_soft = entity('Edge', softened: true, smoothed: true, faces: unnecessary_faces)
-    normal_edge = entity('Edge', softened: false, smoothed: false, faces: material_boundary_faces)
-    nested_coplanar_soft = entity(
+    solid_soft = entity(
       'Edge',
       softened: true,
       smoothed: false,
       faces: material_boundary_faces
     )
-    nested = group('Nested', entities: [nested_coplanar_soft], solid: true)
-    root = group('Modeling', entities: [coplanar_soft, unnecessary_soft, angled_soft, normal_edge, nested])
+    non_solid_soft = entity(
+      'Edge',
+      softened: true,
+      smoothed: true,
+      faces: material_boundary_faces
+    )
+    unnecessary_soft = entity('Edge', softened: true, smoothed: true, faces: unnecessary_faces)
+    angled_soft = entity('Edge', softened: true, smoothed: true, faces: angled_faces)
+
+    solid_leaf = group(
+      'Solid Leaf',
+      entities: [solid_soft, unnecessary_soft, angled_soft],
+      solid: true
+    )
+    non_solid_leaf = group('Non Solid Leaf', entities: [non_solid_soft])
+    root = group('Modeling', entities: [parent_raw_soft, solid_leaf, non_solid_leaf])
 
     count = @inspector.disable_all_soft_edges(root)
 
-    assert_equal 2, count
-    refute coplanar_soft.soft?
-    assert coplanar_soft.smooth?
-    refute nested_coplanar_soft.soft?
-    refute nested_coplanar_soft.smooth?
+    assert_equal 1, count
+    assert parent_raw_soft.soft?
+    refute solid_soft.soft?
+    refute solid_soft.smooth?
+    assert non_solid_soft.soft?
     assert unnecessary_soft.soft?
     assert unnecessary_soft.smooth?
     assert angled_soft.soft?
     assert angled_soft.smooth?
-    refute normal_edge.soft?
   end
 
   def test_rm_edge_rule_uses_the_same_three_edge_checks
@@ -1004,7 +1030,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal SeoulSpaceVerify::ModelingInspector::EDGE_CHECK_DEFINITIONS.keys.map(&:to_s), checks.keys
   end
 
-  def test_remove_all_unnecessary_edges_bulk_erases_candidates_per_nested_entities_collection
+  def test_remove_all_unnecessary_edges_only_erases_leaf_solid_candidates
     unnecessary_faces = [
       entity('Face', material: :same, normal: FakeNormal.new(1)),
       entity('Face', material: :same, normal: FakeNormal.new(-1))
@@ -1022,39 +1048,45 @@ class ModelingInspectorTest < Minitest::Test
       FakeUVFace.new(textured_material, FakeNormal.new(1)) { |point| [point.x, point.y] },
       FakeUVFace.new(textured_material, FakeNormal.new(-1)) { |point| [point.x + 0.25, point.y] }
     ]
-    unnecessary = entity('Edge', faces: unnecessary_faces)
-    adjacent_unnecessary = entity('Edge', faces: unnecessary_faces)
-    nested_unnecessary = entity('Edge', faces: unnecessary_faces)
+
+    parent_raw_unnecessary = entity('Edge', faces: unnecessary_faces)
+    solid_unnecessary = entity('Edge', faces: unnecessary_faces)
+    non_solid_unnecessary = entity('Edge', faces: unnecessary_faces)
     material_boundary = entity('Edge', faces: boundary_faces)
     uv_boundary = entity('Edge', faces: uv_boundary_faces)
     outer_edge = entity('Edge', faces: [unnecessary_faces.first])
     non_coplanar = entity('Edge', faces: angled_faces)
-    nested = group('Nested', entities: [nested_unnecessary], solid: true)
-    root = group(
-      'Modeling',
+
+    solid_leaf = group(
+      'Solid Leaf',
       entities: [
-        unnecessary,
-        adjacent_unnecessary,
+        solid_unnecessary,
         material_boundary,
         uv_boundary,
         outer_edge,
-        non_coplanar,
-        nested
-      ]
+        non_coplanar
+      ],
+      solid: true
+    )
+    non_solid_leaf = group('Non Solid Leaf', entities: [non_solid_unnecessary])
+    root = group(
+      'Modeling',
+      entities: [parent_raw_unnecessary, solid_leaf, non_solid_leaf]
     )
 
     count = @inspector.remove_all_unnecessary_edges(root)
 
-    assert_equal 3, count
-    refute unnecessary.valid?
-    refute adjacent_unnecessary.valid?
-    refute nested_unnecessary.valid?
+    assert_equal 1, count
+    assert parent_raw_unnecessary.valid?
+    refute solid_unnecessary.valid?
+    assert non_solid_unnecessary.valid?
     assert material_boundary.valid?
     assert uv_boundary.valid?
     assert outer_edge.valid?
     assert non_coplanar.valid?
-    assert_equal [[unnecessary, adjacent_unnecessary]], root.entities.erase_batches
-    assert_equal [[nested_unnecessary]], nested.entities.erase_batches
+    assert_empty root.entities.erase_batches
+    assert_equal [[solid_unnecessary]], solid_leaf.entities.erase_batches
+    assert_empty non_solid_leaf.entities.erase_batches
   end
 
   def test_incremental_inspection_advances_once_per_solid_for_reversed_faces
