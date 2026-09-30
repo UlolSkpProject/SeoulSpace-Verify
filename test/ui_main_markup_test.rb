@@ -38,7 +38,7 @@ class UIMainMarkupTest < Minitest::Test
 
     assert_equal 2, html.scan('<strong>Solid여부 확인</strong>').length
     assert_equal 2, html.scan('<small>Face와 Group에 적용된 재질 확인</small>').length
-    assert_equal 2, html.scan('<small>재질, Soften여부 확인</small>').length
+    assert_equal 2, html.scan('<small>Material, Soft Edge, 불필요 Edge 확인</small>').length
     assert_equal 2, html.scan('<strong>Face 방향 검사</strong><small>Reversed Face 확인</small>').length
     assert_match(/for="check-solid-overlap"[^>]*><strong>Solid 겹침 검사<\/strong><\/label><select id="solid-overlap-scope"/, html)
     assert_match(/for="check-rm-solid-overlap"[^>]*><strong>Solid 겹침 검사<\/strong><\/label><select id="rm-solid-overlap-scope"/, html)
@@ -383,7 +383,7 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes style, ':has(.inspection-view-button.active)'
   end
 
-  def test_modeling_edge_rule_and_soften_coplanar_bulk_fix_are_wired
+  def test_modeling_and_rm_edge_rules_and_bulk_fixes_are_wired
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
@@ -392,18 +392,24 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes html, 'id="check-rm-edge"'
     assert_equal 2, html.scan('value="edge" checked').length
     assert_equal 2, html.scan('<strong>Edge 검사</strong>').length
-    assert_equal 2, html.scan('<small>재질, Soften여부 확인</small>').length
+    assert_equal 2, html.scan('<small>Material, Soft Edge, 불필요 Edge 확인</small>').length
     assert_includes html, 'data-option-count="modeling">4 / 6개 선택'
     assert_includes html, 'data-option-count="rm">5 / 8개 선택'
     assert_includes html, 'value="door_contact" checked'
     assert_includes html, '<strong>Door 검사</strong><small>Door가 접하는 RM 개수 확인</small>'
     assert_includes script, "description: '선택한 RM 그룹의 Solid 여부, 재질, Edge, 태그와 Modeling 간 체적 겹침을 점검합니다.'"
 
-    assert_includes script, "check.id === 'soften_coplanar'"
-    assert_includes script, 'id="disable-soften-coplanar-button"'
+    assert_includes script, "check.id === 'soft_edge'"
+    assert_includes script, "check.id === 'unnecessary_edge'"
+    assert_includes script, 'id="disable-soft-edges-button"'
+    assert_includes script, 'id="remove-unnecessary-edges-button"'
     assert_includes script, '>일괄 해제</button>'
-    assert_includes script, 'global.sketchup.disableSoftenCoplanar(activeInspectionType);'
-    assert_includes dialog, "dlg.add_action_callback('disableSoftenCoplanar')"
+    assert_includes script, '>일괄 제거</button>'
+    assert_includes script, 'global.sketchup.disableSoftEdges(activeInspectionType);'
+    assert_includes script, 'global.sketchup.removeUnnecessaryEdges(activeInspectionType);'
+    assert_includes dialog, "dlg.add_action_callback('disableSoftEdges')"
+    assert_includes dialog, "dlg.add_action_callback('removeUnnecessaryEdges')"
+    refute_includes script, 'Soften Coplanar'
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
     assert_includes dialog, "dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|"
   end
@@ -517,7 +523,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'startActionProgress(button);'
     assert_includes script, 'stopActionProgress();'
     assert_includes script, "bindAction('remove-edge-materials-button'"
-    assert_includes script, "bindAction('disable-soften-coplanar-button'"
+    assert_includes script, "bindAction('disable-soft-edges-button'"
+    assert_includes script, "bindAction('remove-unnecessary-edges-button'"
     assert_includes script, "bindAction('remove-bounding-box-materials-button'"
     assert_includes script, "bindAction('assign-bounding-box-tag-button'"
     assert_includes script, "bindAction('move-bounding-box-to-origin-button'"

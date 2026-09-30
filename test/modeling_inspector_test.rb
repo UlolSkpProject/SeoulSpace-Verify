@@ -19,6 +19,7 @@ class ModelingInspectorTest < Minitest::Test
     :faces,
     :normal,
     :definition,
+    :erased,
     keyword_init: true
   ) do
     def manifold?
@@ -43,6 +44,14 @@ class ModelingInspectorTest < Minitest::Test
 
     def smooth=(value)
       self.smoothed = value == true
+    end
+
+    def valid?
+      erased != true
+    end
+
+    def erase!
+      self.erased = true
     end
   end
 
@@ -88,6 +97,58 @@ class ModelingInspectorTest < Minitest::Test
     @inspector = SeoulSpaceVerify::ModelingInspector.new
   end
 
+  FakeUVPoint = Struct.new(:x, :y, :z)
+  FakeUVVertex = Struct.new(:position)
+  FakeUVLoop = Struct.new(:vertices)
+
+  class FakeUVHelper
+    def initialize(mapping)
+      @mapping = mapping
+    end
+
+    def get_front_UVQ(point)
+      u, v = @mapping.call(point)
+      FakeUVPoint.new(u, v, 1.0)
+    end
+  end
+
+  class FakeEntities < Array
+    attr_reader :erase_batches
+
+    def initialize(values = [])
+      super()
+      concat(values)
+      @erase_batches = []
+    end
+
+    def erase_entities(entities)
+      batch = Array(entities).dup
+      @erase_batches << batch
+      batch.each(&:erase!)
+      delete_if { |entity| batch.include?(entity) }
+      nil
+    end
+  end
+
+  class FakeUVFace
+    attr_reader :material, :normal, :outer_loop
+
+    def initialize(material, normal, &mapping)
+      @material = material
+      @normal = normal
+      @mapping = mapping
+      @outer_loop = FakeUVLoop.new([
+        FakeUVVertex.new(FakeUVPoint.new(0.0, 0.0, 0.0)),
+        FakeUVVertex.new(FakeUVPoint.new(2.0, 0.0, 0.0)),
+        FakeUVVertex.new(FakeUVPoint.new(0.0, 3.0, 0.0))
+      ])
+    end
+
+    def get_UVHelper(_front, _back, *_writer)
+      FakeUVHelper.new(@mapping)
+    end
+  end
+
   FakeDefinition = Struct.new(:name, :persistent_id, :entities, keyword_init: true)
 
   def test_rule_titles_and_descriptions_match_inspection_card_copy
@@ -98,7 +159,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal ['Solid여부 확인', ''], definitions.fetch(:solid_leaf).values_at(:title, :description)
     assert_equal ['재질 검사', 'Face와 Group에 적용된 재질 확인'],
                  definitions.fetch(:material).values_at(:title, :description)
-    assert_equal ['Edge 검사', '재질, Soften여부 확인'],
+    assert_equal ['Edge 검사', 'Material, Soft Edge, 불필요 Edge 확인'],
                  definitions.fetch(:edge).values_at(:title, :description)
     assert_equal ['태그 확인', ''], definitions.fetch(:tag).values_at(:title, :description)
     assert_equal ['Face 방향 검사', 'Reversed Face 확인'],
@@ -818,14 +879,23 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, other_reverse_calls
   end
 
-  def test_modeling_edge_rule_reports_material_and_soften_coplanar_separately
+  def test_modeling_edge_rule_reports_all_three_edge_checks_without_duplicates
     material_edge = entity('Edge', material: :edge)
-    coplanar_faces = [
-      entity('Face', normal: FakeNormal.new(1)),
-      entity('Face', normal: FakeNormal.new(-1))
+    boundary_faces = [
+      entity('Face', material: :first, normal: FakeNormal.new(1)),
+      entity('Face', material: :second, normal: FakeNormal.new(-1))
     ]
-    soft_edge = entity('Edge', softened: true, smoothed: true, faces: coplanar_faces)
-    leaf = group('Leaf', entities: [entity('Face', material: :front), material_edge, soft_edge], solid: true)
+    same_material_faces = [
+      entity('Face', material: :same, normal: FakeNormal.new(1)),
+      entity('Face', material: :same, normal: FakeNormal.new(-1))
+    ]
+    soft_edge = entity('Edge', softened: true, smoothed: true, faces: boundary_faces)
+    unnecessary_edge = entity('Edge', softened: true, faces: same_material_faces)
+    leaf = group(
+      'Leaf',
+      entities: [entity('Face', material: :front), material_edge, soft_edge, unnecessary_edge],
+      solid: true
+    )
     root = group('Modeling', entities: [leaf])
 
     result = @inspector.inspect(root, [], ['edge'], 'modeling')
@@ -834,19 +904,28 @@ class ModelingInspectorTest < Minitest::Test
 
     refute result[:passed]
     assert_equal 'edge', rule[:id]
-    assert_equal 2, rule[:count]
+    assert_equal 3, rule[:count]
     assert_equal 1, checks.fetch('edge_material')[:count]
-    assert_equal 1, checks.fetch('soften_coplanar')[:count]
-    assert_includes checks.fetch('soften_coplanar')[:description], 'Blender 작업 시 오류'
-    assert_includes checks.fetch('soften_coplanar')[:description], '제거가 필요한'
+    assert_equal 1, checks.fetch('soft_edge')[:count]
+    assert_equal 1, checks.fetch('unnecessary_edge')[:count]
+    assert_equal 'Edge 단위에 적용된 Material을 확인합니다.', checks.fetch('edge_material')[:description]
+    assert_equal '재질 또는 Texture Mapping 경계 역할을 하는 coplanar Edge에 Soft가 적용되어 있는지 확인합니다.',
+                 checks.fetch('soft_edge')[:description]
+    assert_equal '동일한 재질과 동등한 Texture Mapping을 가진 coplanar Face 사이의 불필요한 Edge를 확인합니다.',
+                 checks.fetch('unnecessary_edge')[:description]
     assert_empty checks.fetch('edge_material')[:items]
-    assert_empty checks.fetch('soften_coplanar')[:items]
+    assert_empty checks.fetch('soft_edge')[:items]
+    assert_empty checks.fetch('unnecessary_edge')[:items]
   end
 
-  def test_disable_all_soften_coplanar_edges_preserves_smooth_normals_and_non_coplanar_soft_edges
-    coplanar_faces = [
-      entity('Face', normal: FakeNormal.new(1)),
-      entity('Face', normal: FakeNormal.new(-1))
+  def test_disable_all_soft_edges_preserves_smooth_and_ignores_unnecessary_and_non_coplanar_edges
+    material_boundary_faces = [
+      entity('Face', material: :first, normal: FakeNormal.new(1)),
+      entity('Face', material: :second, normal: FakeNormal.new(-1))
+    ]
+    unnecessary_faces = [
+      entity('Face', material: :same, normal: FakeNormal.new(1)),
+      entity('Face', material: :same, normal: FakeNormal.new(-1))
     ]
     angled_faces = [
       entity('Face', normal: FakeNormal.new(1)),
@@ -856,7 +935,7 @@ class ModelingInspectorTest < Minitest::Test
       'Edge',
       softened: true,
       smoothed: true,
-      faces: coplanar_faces
+      faces: material_boundary_faces
     )
     angled_soft = entity(
       'Edge',
@@ -864,41 +943,50 @@ class ModelingInspectorTest < Minitest::Test
       smoothed: true,
       faces: angled_faces
     )
-    normal_edge = entity('Edge', softened: false, smoothed: false, faces: coplanar_faces)
+    unnecessary_soft = entity('Edge', softened: true, smoothed: true, faces: unnecessary_faces)
+    normal_edge = entity('Edge', softened: false, smoothed: false, faces: material_boundary_faces)
     nested_coplanar_soft = entity(
       'Edge',
       softened: true,
       smoothed: false,
-      faces: coplanar_faces
+      faces: material_boundary_faces
     )
     nested = group('Nested', entities: [nested_coplanar_soft], solid: true)
-    root = group('Modeling', entities: [coplanar_soft, angled_soft, normal_edge, nested])
+    root = group('Modeling', entities: [coplanar_soft, unnecessary_soft, angled_soft, normal_edge, nested])
 
-    count = @inspector.disable_all_soften_coplanar_edges(root)
+    count = @inspector.disable_all_soft_edges(root)
 
     assert_equal 2, count
     refute coplanar_soft.soft?
     assert coplanar_soft.smooth?
     refute nested_coplanar_soft.soft?
     refute nested_coplanar_soft.smooth?
+    assert unnecessary_soft.soft?
+    assert unnecessary_soft.smooth?
     assert angled_soft.soft?
     assert angled_soft.smooth?
     refute normal_edge.soft?
   end
 
-  def test_rm_edge_rule_uses_the_same_material_and_soften_coplanar_checks
-    coplanar_faces = [
-      entity('Face', normal: FakeNormal.new(1)),
-      entity('Face', normal: FakeNormal.new(-1))
+  def test_rm_edge_rule_uses_the_same_three_edge_checks
+    material_boundary_faces = [
+      entity('Face', material: :first, normal: FakeNormal.new(1)),
+      entity('Face', material: :second, normal: FakeNormal.new(-1))
+    ]
+    unnecessary_faces = [
+      entity('Face', material: :same, normal: FakeNormal.new(1)),
+      entity('Face', material: :same, normal: FakeNormal.new(-1))
     ]
     material_edge = entity('Edge', material: :edge)
-    soft_edge = entity('Edge', softened: true, smoothed: true, faces: coplanar_faces)
+    soft_edge = entity('Edge', softened: true, smoothed: true, faces: material_boundary_faces)
+    unnecessary_edge = entity('Edge', faces: unnecessary_faces)
     leaf = group(
       'Leaf',
       entities: [
         entity('Face', material: :front, back_material: :back),
         material_edge,
-        soft_edge
+        soft_edge,
+        unnecessary_edge
       ],
       solid: true
     )
@@ -909,10 +997,64 @@ class ModelingInspectorTest < Minitest::Test
     checks = rule[:checks].to_h { |check| [check[:id], check] }
 
     assert_equal 'edge', rule[:id]
-    assert_equal 2, rule[:count]
+    assert_equal 3, rule[:count]
     assert_equal 1, checks.fetch('edge_material')[:count]
-    assert_equal 1, checks.fetch('soften_coplanar')[:count]
+    assert_equal 1, checks.fetch('soft_edge')[:count]
+    assert_equal 1, checks.fetch('unnecessary_edge')[:count]
     assert_equal SeoulSpaceVerify::ModelingInspector::EDGE_CHECK_DEFINITIONS.keys.map(&:to_s), checks.keys
+  end
+
+  def test_remove_all_unnecessary_edges_bulk_erases_candidates_per_nested_entities_collection
+    unnecessary_faces = [
+      entity('Face', material: :same, normal: FakeNormal.new(1)),
+      entity('Face', material: :same, normal: FakeNormal.new(-1))
+    ]
+    boundary_faces = [
+      entity('Face', material: :first, normal: FakeNormal.new(1)),
+      entity('Face', material: :second, normal: FakeNormal.new(-1))
+    ]
+    angled_faces = [
+      entity('Face', material: :same, normal: FakeNormal.new(1)),
+      entity('Face', material: :same, normal: FakeNormal.new(2))
+    ]
+    textured_material = FakeMaterial.new(texture: Object.new)
+    uv_boundary_faces = [
+      FakeUVFace.new(textured_material, FakeNormal.new(1)) { |point| [point.x, point.y] },
+      FakeUVFace.new(textured_material, FakeNormal.new(-1)) { |point| [point.x + 0.25, point.y] }
+    ]
+    unnecessary = entity('Edge', faces: unnecessary_faces)
+    adjacent_unnecessary = entity('Edge', faces: unnecessary_faces)
+    nested_unnecessary = entity('Edge', faces: unnecessary_faces)
+    material_boundary = entity('Edge', faces: boundary_faces)
+    uv_boundary = entity('Edge', faces: uv_boundary_faces)
+    outer_edge = entity('Edge', faces: [unnecessary_faces.first])
+    non_coplanar = entity('Edge', faces: angled_faces)
+    nested = group('Nested', entities: [nested_unnecessary], solid: true)
+    root = group(
+      'Modeling',
+      entities: [
+        unnecessary,
+        adjacent_unnecessary,
+        material_boundary,
+        uv_boundary,
+        outer_edge,
+        non_coplanar,
+        nested
+      ]
+    )
+
+    count = @inspector.remove_all_unnecessary_edges(root)
+
+    assert_equal 3, count
+    refute unnecessary.valid?
+    refute adjacent_unnecessary.valid?
+    refute nested_unnecessary.valid?
+    assert material_boundary.valid?
+    assert uv_boundary.valid?
+    assert outer_edge.valid?
+    assert non_coplanar.valid?
+    assert_equal [[unnecessary, adjacent_unnecessary]], root.entities.erase_batches
+    assert_equal [[nested_unnecessary]], nested.entities.erase_batches
   end
 
   def test_incremental_inspection_advances_once_per_solid_for_reversed_faces
@@ -1524,7 +1666,7 @@ class ModelingInspectorTest < Minitest::Test
       persistent_id: @next_id,
       material: material,
       back_material: back_material,
-      entities: entities,
+      entities: type == 'Group' && !entities.nil? ? FakeEntities.new(entities) : entities,
       manifold: manifold,
       hidden: hidden,
       layer: layer,

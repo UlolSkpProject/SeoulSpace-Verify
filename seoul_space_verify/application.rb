@@ -422,20 +422,38 @@ module SeoulSpaceVerify
       end
     end
 
-    def disable_soften_coplanar(inspection_type = nil)
+    def disable_soft_edges(inspection_type = nil)
       type = normalize_inspection_type(inspection_type || @inspection_type)
-      return selection_error('Soften Coplanar 수정은 Modeling 또는 RM 검사에서만 사용할 수 있습니다.') if type == 'bounding_box'
+      return selection_error('Soft Edge 수정은 Modeling 또는 RM 검사에서만 사용할 수 있습니다.') if type == 'bounding_box'
 
       perform_model_operation(
-        'Disable Soften Coplanar',
+        'Disable Soft Edges',
         type,
         'Edge',
         rerun_rule_ids: ['edge']
       ) do |root|
-        changed_count = @inspector.disable_all_soften_coplanar_edges(root)
+        changed_count = @inspector.disable_all_soft_edges(root)
         {
           changed_count: changed_count,
-          message: "Soften Coplanar가 활성화된 Edge #{changed_count}개를 false로 변경했습니다."
+          message: "Soft Edge #{changed_count}개를 false로 변경했습니다."
+        }
+      end
+    end
+
+    def remove_unnecessary_edges(inspection_type = nil)
+      type = normalize_inspection_type(inspection_type || @inspection_type)
+      return selection_error('불필요 Edge 수정은 Modeling 또는 RM 검사에서만 사용할 수 있습니다.') if type == 'bounding_box'
+
+      perform_model_operation(
+        'Remove Unnecessary Edges',
+        type,
+        'Edge',
+        rerun_rule_ids: ['edge']
+      ) do |root|
+        removed_count = @inspector.remove_all_unnecessary_edges(root)
+        {
+          removed_count: removed_count,
+          message: "불필요 Edge #{removed_count}개를 제거했습니다."
         }
       end
     end

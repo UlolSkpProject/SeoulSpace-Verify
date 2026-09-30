@@ -6,6 +6,7 @@ require_relative 'face_orientation_inspector'
 require_relative 'solid_overlap_inspector'
 require_relative 'rm_modeling_tag_catalog'
 require_relative 'rm_door_adjacency_inspector'
+require_relative 'modeling_edge_inspector'
 
 tag_catalog_api = %i[catalog_error? parse_tag valid_tag?]
 unless tag_catalog_api.all? { |method_name| SeoulSpaceVerify::RmModelingTagCatalog.method_defined?(method_name) }
@@ -293,7 +294,7 @@ module SeoulSpaceVerify
       },
       edge: {
         title: 'Edge 검사',
-        description: '재질, Soften여부 확인'
+        description: 'Material, Soft Edge, 불필요 Edge 확인'
       },
       tag: {
         title: '태그 확인',
@@ -365,9 +366,14 @@ module SeoulSpaceVerify
         description: 'Edge 단위에 적용된 Material을 확인합니다.',
         show_details: false
       },
-      soften_coplanar: {
-        title: 'Soften Coplanar',
-        description: 'Blender 작업 시 오류를 유발할 수 있어 제거가 필요한, 서로 coplanar한 두 Face 사이의 Soften Coplanar 상태를 확인합니다.',
+      soft_edge: {
+        title: 'Soft Edge',
+        description: '재질 또는 Texture Mapping 경계 역할을 하는 coplanar Edge에 Soft가 적용되어 있는지 확인합니다.',
+        show_details: false
+      },
+      unnecessary_edge: {
+        title: '불필요 Edge',
+        description: '동일한 재질과 동등한 Texture Mapping을 가진 coplanar Face 사이의 불필요한 Edge를 확인합니다.',
         show_details: false
       }
     }.freeze
@@ -404,12 +410,14 @@ module SeoulSpaceVerify
       face_orientation_inspector = FaceOrientationInspector.new,
       solid_overlap_inspector = SolidOverlapInspector.new,
       tag_catalog_provider = nil,
-      rm_door_adjacency_inspector = RmDoorAdjacencyInspector.new
+      rm_door_adjacency_inspector = RmDoorAdjacencyInspector.new,
+      modeling_edge_inspector = ModelingEdgeInspector.new
     )
       @face_orientation_inspector = face_orientation_inspector
       @solid_overlap_inspector = solid_overlap_inspector
       @tag_catalog_provider = tag_catalog_provider || -> { RmModelingTagCatalog.load }
       @rm_door_adjacency_inspector = rm_door_adjacency_inspector
+      @modeling_edge_inspector = modeling_edge_inspector
     end
 
     def inspect(
@@ -451,6 +459,7 @@ module SeoulSpaceVerify
       @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
+      @modeling_edge_inspector.reset if @modeling_edge_inspector.respond_to?(:reset)
       @overlap_geometry_cache = {}
       @grouped_issue_items = {}
       @component_definition_issue_items = {}
@@ -586,8 +595,12 @@ module SeoulSpaceVerify
       reverse_faces_by_ids_in_group(root, ids.each_with_object({}) { |id, memo| memo[id] = true })
     end
 
-    def disable_all_soften_coplanar_edges(root)
-      disable_soften_coplanar_edges_in_group(root)
+    def disable_all_soft_edges(root)
+      disable_soft_edges_in_group(root, nil)
+    end
+
+    def remove_all_unnecessary_edges(root)
+      remove_unnecessary_edges_in_group(root, nil)
     end
 
     private
@@ -633,21 +646,43 @@ module SeoulSpaceVerify
       child_groups.sum { |child| reverse_reversed_faces_in_group(child) }
     end
 
-    def disable_soften_coplanar_edges_in_group(group)
+    def disable_soft_edges_in_group(group, inherited_material)
+      effective_material = material?(group) ? group.material : inherited_material
       count = 0
       group.entities.to_a.each do |entity|
         case entity_type(entity)
         when 'Edge'
-          next unless soften_coplanar_edge?(entity)
-          raise 'Edge의 Soften Coplanar 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
+          next unless @modeling_edge_inspector.classification(entity, effective_material) == :soft_edge
+          raise 'Soft Edge 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
 
           entity.soft = false
           count += 1
         when 'Group'
-          count += disable_soften_coplanar_edges_in_group(entity)
+          count += disable_soft_edges_in_group(entity, effective_material)
         end
       end
       count
+    end
+
+    def remove_unnecessary_edges_in_group(group, inherited_material)
+      effective_material = material?(group) ? group.material : inherited_material
+      entities = group.entities
+      entity_snapshot = entities.to_a
+      child_groups = entity_snapshot.select { |entity| entity_type(entity) == 'Group' }
+      unnecessary_edges = entity_snapshot.select do |entity|
+        entity_type(entity) == 'Edge' &&
+          @modeling_edge_inspector.classification(entity, effective_material) == :unnecessary_edge
+      end
+
+      unless unnecessary_edges.empty?
+        raise '불필요 Edge를 일괄 제거할 수 없습니다.' unless entities.respond_to?(:erase_entities)
+
+        entities.erase_entities(unnecessary_edges)
+      end
+
+      unnecessary_edges.length + child_groups.sum do |child|
+        remove_unnecessary_edges_in_group(child, effective_material)
+      end
     end
 
     def build_rules
@@ -1056,13 +1091,28 @@ module SeoulSpaceVerify
             'Edge 단위에 Material이 적용되어 있습니다.'
           ) if material?(entity)
 
-          add_issue(
-            :edge,
-            'soften_coplanar',
+          classification = @modeling_edge_inspector.classification(
             entity,
-            context[:path],
-            'Coplanar Face 사이 Edge의 soft 상태가 활성화되어 있습니다.'
-          ) if soften_coplanar_edge?(entity)
+            context[:effective_material]
+          )
+          case classification
+          when :soft_edge
+            add_issue(
+              :edge,
+              'soft_edge',
+              entity,
+              context[:path],
+              '재질 또는 Texture Mapping 경계 Edge에 Soft가 적용되어 있습니다.'
+            )
+          when :unnecessary_edge
+            add_issue(
+              :edge,
+              'unnecessary_edge',
+              entity,
+              context[:path],
+              '동일한 재질과 동등한 Texture Mapping 사이에 불필요한 Edge가 있습니다.'
+            )
+          end
         end
       end
     end
@@ -1955,28 +2005,6 @@ module SeoulSpaceVerify
 
     def back_material?(entity)
       entity.respond_to?(:back_material) && !entity.back_material.nil?
-    end
-
-    def soft_edge?(entity)
-      entity.respond_to?(:soft?) && entity.soft?
-    end
-
-    def soften_coplanar_edge?(entity)
-      return false unless soft_edge?(entity)
-      return false unless entity.respond_to?(:faces)
-
-      faces = entity.faces.to_a
-      return false unless faces.length == 2
-      return false unless faces.all? { |face| face.respond_to?(:normal) }
-
-      first_normal = faces[0].normal
-      second_normal = faces[1].normal
-      return false unless first_normal && second_normal
-      return false unless first_normal.respond_to?(:parallel?)
-
-      first_normal.parallel?(second_normal)
-    rescue StandardError
-      false
     end
 
     def unnecessary_back_material?(face, inherited_material)

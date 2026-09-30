@@ -10,7 +10,7 @@ SketchUp 2026용 공간 모델 검증 확장 프로그램입니다.
 
 1. `Solid여부 확인`: 모든 말단 Group의 Solid 여부와 Group 계층 안의 Component, 치수, 텍스트 및 비정상 위치의 raw geometry 확인
 2. `재질 검사`: 앞면 Material 누락과 Group, Edge Material을 확인합니다. Modeling은 불투명 앞면의 불필요한 뒷면 Material을, RM은 뒷면 Material 누락을 확인합니다.
-3. `Edge 검사`: Edge Material과 Soften Coplanar 상태 확인
+3. `Edge 검사`: Edge Material, 재질·Texture Mapping 경계의 Soft Edge, coplanar Face 사이의 불필요 Edge 확인
 4. `태그 확인`: 태그 형식·카탈로그 유효성·적용 위치·상하위 충돌 확인
 5. `Face 방향 검사`: 말단 Solid Group의 Reversed Face 확인
 6. `Solid 겹침 검사`: 말단 Solid Group 사이의 체적 Overlap 확인

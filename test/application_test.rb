@@ -873,13 +873,18 @@ class ApplicationTest < Minitest::Test
     ], model.operations
   end
 
-  def test_soften_coplanar_bulk_fix_is_undoable_and_reruns_modeling_inspection
+  def test_soft_edge_bulk_fix_is_undoable_and_reruns_only_edge_inspection
     inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
     inspector = FakeInspector.new(inspection)
     fixed_root = nil
-    inspector.define_singleton_method(:disable_all_soften_coplanar_edges) do |root|
+    rerun_rule_ids = nil
+    inspector.define_singleton_method(:disable_all_soft_edges) do |root|
       fixed_root = root
       5
+    end
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
     end
     application = SeoulSpaceVerify::Application.new(inspector)
     modeling = entity('Group', 'Modeling')
@@ -888,23 +893,25 @@ class ApplicationTest < Minitest::Test
     capture_target(application, 'modeling', modeling)
     application.inspect_selected_group('modeling')
 
-    result = application.disable_soften_coplanar('modeling')
+    result = application.disable_soft_edges('modeling')
 
     assert result[:ok]
     assert_equal 5, result[:changed_count]
     assert_same modeling, fixed_root
+    assert_equal ['edge'], rerun_rule_ids
+    assert result[:partial_inspection]
     assert_equal inspection, result[:inspection]
     assert_equal [
-      [:start, 'Disable Soften Coplanar', true],
+      [:start, 'Disable Soft Edges', true],
       [:commit]
     ], model.operations
   end
 
-  def test_soften_coplanar_bulk_fix_uses_the_same_operation_for_rm
+  def test_soft_edge_bulk_fix_uses_the_same_operation_for_rm
     inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
     inspector = FakeInspector.new(inspection)
     fixed_root = nil
-    inspector.define_singleton_method(:disable_all_soften_coplanar_edges) do |root|
+    inspector.define_singleton_method(:disable_all_soft_edges) do |root|
       fixed_root = root
       3
     end
@@ -915,7 +922,7 @@ class ApplicationTest < Minitest::Test
     capture_target(application, 'rm', rm)
     application.inspect_selected_group('rm')
 
-    result = application.disable_soften_coplanar('rm')
+    result = application.disable_soft_edges('rm')
 
     assert result[:ok]
     assert_equal 3, result[:changed_count]
@@ -923,7 +930,41 @@ class ApplicationTest < Minitest::Test
     assert result[:partial_inspection]
     assert_equal inspection, result[:inspection]
     assert_equal [
-      [:start, 'Disable Soften Coplanar', true],
+      [:start, 'Disable Soft Edges', true],
+      [:commit]
+    ], model.operations
+  end
+
+  def test_unnecessary_edge_bulk_fix_is_undoable_and_reruns_only_edge_inspection
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    inspector = FakeInspector.new(inspection)
+    fixed_root = nil
+    rerun_rule_ids = nil
+    inspector.define_singleton_method(:remove_all_unnecessary_edges) do |root|
+      fixed_root = root
+      4
+    end
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
+    end
+    application = SeoulSpaceVerify::Application.new(inspector)
+    modeling = entity('Group', 'Modeling')
+    model = FakeModel.new([modeling])
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    application.inspect_selected_group('modeling')
+
+    result = application.remove_unnecessary_edges('modeling')
+
+    assert result[:ok]
+    assert_equal 4, result[:removed_count]
+    assert_same modeling, fixed_root
+    assert_equal ['edge'], rerun_rule_ids
+    assert result[:partial_inspection]
+    assert_equal inspection, result[:inspection]
+    assert_equal [
+      [:start, 'Remove Unnecessary Edges', true],
       [:commit]
     ], model.operations
   end
