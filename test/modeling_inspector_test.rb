@@ -938,6 +938,77 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, checks.fetch('unnecessary_edge')[:count]
   end
 
+  def test_edge_rule_inspects_each_solid_component_definition_only_once
+    shared_edge = entity('Edge', material: :edge)
+    shared_definition = FakeDefinition.new(
+      name: 'Shared Solid Component',
+      persistent_id: 950,
+      entities: FakeEntities.new([shared_edge])
+    )
+    first = entity('ComponentInstance', definition: shared_definition, manifold: true)
+    second = entity('ComponentInstance', definition: shared_definition, manifold: true)
+
+    ignored_edge = entity('Edge', material: :edge)
+    non_solid_definition = FakeDefinition.new(
+      name: 'Non Solid Component',
+      persistent_id: 951,
+      entities: FakeEntities.new([ignored_edge])
+    )
+    non_solid = entity('ComponentInstance', definition: non_solid_definition, manifold: false)
+
+    first_owner = group('First owner', entities: [first])
+    second_owner = group('Second owner', entities: [second])
+    ignored_owner = group('Ignored owner', entities: [non_solid])
+    root = group('Modeling', entities: [first_owner, second_owner, ignored_owner])
+
+    result = @inspector.inspect(root, [], ['edge'], 'modeling')
+    rule = result[:rules].fetch(0)
+    checks = rule[:checks].to_h { |check| [check[:id], check] }
+
+    assert_equal 1, rule[:count]
+    assert_equal 1, checks.fetch('edge_material')[:count]
+    assert_equal 0, checks.fetch('soft_edge')[:count]
+    assert_equal 0, checks.fetch('unnecessary_edge')[:count]
+  end
+
+  def test_component_definition_edge_fixes_run_once_for_shared_solid_definition
+    material_boundary_faces = [
+      entity('Face', material: :first, normal: FakeNormal.new(1)),
+      entity('Face', material: :second, normal: FakeNormal.new(-1))
+    ]
+    unnecessary_faces = [
+      entity('Face', material: :same, normal: FakeNormal.new(1)),
+      entity('Face', material: :same, normal: FakeNormal.new(-1))
+    ]
+
+    soft_edge = entity(
+      'Edge',
+      softened: true,
+      smoothed: true,
+      faces: material_boundary_faces
+    )
+    unnecessary_edge = entity('Edge', faces: unnecessary_faces)
+    definition_entities = FakeEntities.new([soft_edge, unnecessary_edge])
+    definition = FakeDefinition.new(
+      name: 'Shared Solid Component',
+      persistent_id: 952,
+      entities: definition_entities
+    )
+    first = entity('ComponentInstance', definition: definition, manifold: true)
+    second = entity('ComponentInstance', definition: definition, manifold: true)
+    root = group('Modeling', entities: [first, second])
+
+    changed_count = @inspector.disable_all_soft_edges(root)
+    removed_count = @inspector.remove_all_unnecessary_edges(root)
+
+    assert_equal 1, changed_count
+    refute soft_edge.soft?
+    assert soft_edge.smooth?
+    assert_equal 1, removed_count
+    refute unnecessary_edge.valid?
+    assert_equal [[unnecessary_edge]], definition_entities.erase_batches
+  end
+
   def test_disable_all_soft_edges_only_updates_leaf_solid_groups
     material_boundary_faces = [
       entity('Face', material: :first, normal: FakeNormal.new(1)),
