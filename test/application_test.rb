@@ -413,6 +413,7 @@ class ApplicationTest < Minitest::Test
     parent = FakeMoveGroup.new('Parent', 303)
     nested.parent = parent
     model = FakeModel.new([])
+    model.register_entity(nested)
     model.define_singleton_method(:entities) { [top_level] }
     Sketchup.active_model = model
 
@@ -1317,8 +1318,7 @@ class ApplicationTest < Minitest::Test
 
   def test_cleanup_tag_merge_applies_to_component_hierarchy
     inspection = { ok: true, passed: true, issue_count: 0, rules: [{ id: 'tag', count: 0, checks: [] }] }
-    inspector = Object.new
-    inspector.define_singleton_method(:inspect) { |*_arguments| inspection }
+    inspector = FakeInspector.new(inspection)
     application = SeoulSpaceVerify::Application.new(inspector)
     model = FakeModel.new([])
     common_tag = model.layers.add('F01F01_IS_WL')
