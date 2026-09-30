@@ -2163,8 +2163,11 @@ module SeoulSpaceVerify
       Array(contexts)
     end
 
-    def solid?(group)
-      group.respond_to?(:manifold?) && group.manifold?
+    def solid?(entity)
+      definition = entity.definition if entity.respond_to?(:definition)
+      return definition.manifold? if definition&.respond_to?(:manifold?)
+
+      entity.respond_to?(:manifold?) && entity.manifold?
     rescue StandardError
       false
     end
