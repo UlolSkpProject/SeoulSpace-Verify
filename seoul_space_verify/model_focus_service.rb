@@ -39,6 +39,17 @@ module SeoulSpaceVerify
 
       model.active_path = instance_path
       case focus_mode.to_s
+      when 'rm_floor'
+        entities = instance_path.to_a
+        if entities.length < 2
+          restore
+          return error('Door가 속한 층 Group을 찾을 수 없습니다.')
+        end
+
+        isolate_paths(model, [entities.first(2)], xray: false)
+        show_subtree(entities[1])
+        select_path_target(model, entities)
+        frame_top_view(model, entities.last, instance_path)
       when 'solid_group'
         model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
         set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
@@ -173,11 +184,11 @@ module SeoulSpaceVerify
       model.rendering_options[HIDE_REST_OF_MODEL_KEY] = @original_inactive_hidden
     end
 
-    def isolate_paths(model, entity_paths)
+    def isolate_paths(model, entity_paths, xray: true)
       model.active_path = duplicate_path(@original_active_path)
       model.rendering_options[HIDE_REST_OF_MODEL_KEY] = false
       set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
-      set_focus_rendering_option(model, XRAY_KEY, true)
+      set_focus_rendering_option(model, XRAY_KEY, true) if xray
 
       keep_children = Hash.new { |hash, parent| hash[parent] = [] }
       entity_paths.each do |path|
@@ -233,6 +244,27 @@ module SeoulSpaceVerify
 
       @pair_layer_states << [layer, layer.visible?]
       layer.visible = true
+    end
+
+    def show_subtree(entity, visited = {})
+      return unless entity
+      return if visited[entity.object_id]
+
+      visited[entity.object_id] = true
+      show_entity(entity)
+      Array(contained_entities(entity)&.to_a).each do |child|
+        show_entity(child)
+        show_subtree(child, visited) if contained_entities(child)
+      end
+    end
+
+    def select_path_target(model, entities)
+      parent_path = entities[0...-1]
+      model.active_path = parent_path.empty? ? nil : parent_path
+      return unless model.respond_to?(:selection)
+
+      model.selection.clear
+      model.selection.add([entities.last])
     end
 
     def set_hidden(entity, hidden)
@@ -291,6 +323,64 @@ module SeoulSpaceVerify
       model.active_view.invalidate if model.active_view.respond_to?(:invalidate)
     rescue StandardError
       nil
+    end
+
+    def frame_top_view(model, entity, instance_path)
+      return unless model.respond_to?(:active_view)
+
+      view = model.active_view
+      points = entity_world_bounds_points(entity, instance_path)
+      spec = top_camera_spec(points, aspect: viewport_aspect(view))
+      camera = Sketchup::Camera.new(
+        Geom::Point3d.new(*spec[:eye]),
+        Geom::Point3d.new(*spec[:target]),
+        Geom::Vector3d.new(*spec[:up]),
+        false
+      )
+      camera.height = spec[:height]
+      view.camera = camera
+      view.invalidate if view.respond_to?(:invalidate)
+    end
+
+    def entity_world_bounds_points(entity, instance_path)
+      definition = entity.definition if entity.respond_to?(:definition)
+      bounds = definition.bounds if definition&.respond_to?(:bounds)
+      raise ArgumentError, 'Door Bounds를 확인할 수 없습니다.' unless bounds&.respond_to?(:corner)
+      raise ArgumentError, 'Door 변환 정보를 확인할 수 없습니다.' unless instance_path.respond_to?(:transformation)
+
+      transformation = instance_path.transformation
+      8.times.map do |index|
+        point = bounds.corner(index).transform(transformation)
+        coordinates(point)
+      end
+    end
+
+    def top_camera_spec(points, aspect:)
+      raise ArgumentError, 'Door Bounds 좌표가 부족합니다.' if points.length < 2
+
+      x_min, x_max = points.map { |point| point[0] }.minmax
+      y_min, y_max = points.map { |point| point[1] }.minmax
+      z_min, z_max = points.map { |point| point[2] }.minmax
+      target = [
+        (x_min + x_max) * 0.5,
+        (y_min + y_max) * 0.5,
+        (z_min + z_max) * 0.5
+      ]
+      safe_aspect = aspect.to_f.positive? ? aspect.to_f : 1.0
+      height = [
+        y_max - y_min,
+        (x_max - x_min) / safe_aspect,
+        MIN_CAMERA_DISTANCE
+      ].max * CAMERA_FRAME_MARGIN
+      depth = z_max - z_min
+      distance = [height * 2.0, depth * 2.0, MIN_CAMERA_DISTANCE].max
+
+      {
+        eye: [target[0], target[1], target[2] + distance],
+        target: target,
+        up: [0.0, 1.0, 0.0],
+        height: height
+      }
     end
 
     def frame_face(model, face, instance_path)

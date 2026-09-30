@@ -394,7 +394,9 @@ class UIMainMarkupTest < Minitest::Test
     assert_equal 2, html.scan('<strong>Edge 검사</strong>').length
     assert_equal 2, html.scan('<small>재질, Soften여부 확인</small>').length
     assert_includes html, 'data-option-count="modeling">4 / 6개 선택'
-    assert_includes html, 'data-option-count="rm">4 / 7개 선택'
+    assert_includes html, 'data-option-count="rm">5 / 8개 선택'
+    assert_includes html, 'value="door_contact" checked'
+    assert_includes html, '<strong>Door 검사</strong><small>Door가 접하는 RM 개수 확인</small>'
     assert_includes script, "description: '선택한 RM 그룹의 Solid 여부, 재질, Edge, 태그와 Modeling 간 체적 겹침을 점검합니다.'"
 
     assert_includes script, "check.id === 'soften_coplanar'"
@@ -467,6 +469,21 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'elements.buildingType.showPicker();'
     assert_includes style, '.primary-button.selection-required'
     assert_includes style, '.building-type-select.selection-required'
+  end
+
+  def test_building_type_defaults_from_selection_payload_without_overwriting_manual_choice
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'if (elements.buildingType && !elements.buildingType.value && payload.building_type) {'
+    assert_includes script, 'elements.buildingType.value = payload.building_type;'
+  end
+
+  def test_door_warning_row_focuses_its_rm_floor
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "if (issue.code === 'door_contact_count') {"
+    assert_includes script, "focusAttribute += ' data-focus-mode=\"rm_floor\"';"
+    assert_includes script, "focusTitle = '클릭하여 해당 Door가 속한 층만 표시';"
   end
 
   def test_group_material_description_explains_face_inheritance

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 # encoding: UTF-8
 
+require_relative 'model_building_type'
 require_relative 'modeling_inspector'
 require_relative 'modeling_material_service'
 require_relative 'model_focus_service'
@@ -226,6 +227,7 @@ module SeoulSpaceVerify
         ok: !root.nil?,
         inspection_type: type,
         model_filename: model_filename(model),
+        building_type: ModelBuildingType.from_model(model),
         selection: root && entity_summary(root),
         targets: target_summaries(model),
         message: root ? nil : "#{label} Group을 지정하세요."
@@ -287,20 +289,24 @@ module SeoulSpaceVerify
       return selection_state unless selection_state[:ok]
 
       selected_rule_ids = if rule_ids.nil?
-                            inspection_rule_definitions.keys.map(&:to_s) - %w[rm_modeling_overlap tag]
+                            inspection_rule_definitions.keys.map(&:to_s) - %w[rm_modeling_overlap door_contact tag]
                           else
                             Array(rule_ids).map(&:to_s).reject(&:empty?)
                           end
       return selection_error('점검할 항목을 하나 이상 선택하세요.') if selected_rule_ids.empty?
       rm_modeling_overlap = selected_rule_ids.include?('rm_modeling_overlap')
+      door_contact = selected_rule_ids.include?('door_contact')
       if rm_modeling_overlap
         return selection_error('Modeling과 겹침 검사는 RM 검사에서만 사용할 수 있습니다.') unless @inspection_type == 'rm'
         unless valid_bounding_box_target?(@modeling_target, Sketchup.active_model)
           return selection_error('Modeling과 겹침 검사에는 Modeling Group을 지정하세요.')
         end
       end
+      if door_contact && @inspection_type != 'rm'
+        return selection_error('Door 검사는 RM 검사에서만 사용할 수 있습니다.')
+      end
       tag_check = @inspection_type != 'bounding_box' && selected_rule_ids.include?('tag')
-      building_type = normalize_building_type(building_type) if rm_modeling_overlap || tag_check
+      building_type = normalize_building_type(building_type) if rm_modeling_overlap || door_contact || tag_check
       bounding_box_model_bounds = selected_rule_ids.include?('bounding_box_model_bounds')
       if @inspection_type == 'bounding_box' && bounding_box_model_bounds &&
          !valid_bounding_box_target?(@modeling_target, Sketchup.active_model)
@@ -914,6 +920,7 @@ module SeoulSpaceVerify
         ok: message.nil?,
         inspection_type: 'bounding_box',
         model_filename: model_filename(model),
+        building_type: ModelBuildingType.from_model(model),
         selection: bounding_box && entity_summary(bounding_box),
         targets: target_summaries(model),
         selections: {
@@ -1301,7 +1308,13 @@ module SeoulSpaceVerify
     end
 
     def selection_error(message)
-      { ok: false, message: message, model_filename: model_filename(Sketchup.active_model) }
+      model = Sketchup.active_model
+      {
+        ok: false,
+        message: message,
+        model_filename: model_filename(model),
+        building_type: ModelBuildingType.from_model(model)
+      }
     end
 
     def model_filename(model)

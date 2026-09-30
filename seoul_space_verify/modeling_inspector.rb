@@ -5,6 +5,7 @@ require_relative 'material_transparency_cache'
 require_relative 'face_orientation_inspector'
 require_relative 'solid_overlap_inspector'
 require_relative 'rm_modeling_tag_catalog'
+require_relative 'rm_door_adjacency_inspector'
 
 tag_catalog_api = %i[catalog_error? parse_tag valid_tag?]
 unless tag_catalog_api.all? { |method_name| SeoulSpaceVerify::RmModelingTagCatalog.method_defined?(method_name) }
@@ -41,6 +42,7 @@ module SeoulSpaceVerify
         tag_contexts,
         overlap_pairs,
         rm_modeling_pairs_by_kind,
+        door_adjacency_entries,
         enabled_rule_ids,
         on_finish = nil
       )
@@ -103,6 +105,7 @@ module SeoulSpaceVerify
           publish: true,
           action: -> { inspector.send(:inspect_tag_contexts, tag_contexts) }
         } if enabled_rule_ids.include?(:tag)
+        @steps.concat(door_adjacency_steps(door_adjacency_entries)) if enabled_rule_ids.include?(:door_contact)
         @steps.concat(reversed_steps) if enabled_rule_ids.include?(:reversed_face)
         @steps.concat(overlap_steps) if enabled_rule_ids.include?(:solid_overlap)
         if enabled_rule_ids.include?(:rm_modeling_overlap)
@@ -228,6 +231,21 @@ module SeoulSpaceVerify
         steps
       end
 
+      def door_adjacency_steps(entries)
+        entries = Array(entries)
+        source = entries.empty? ? [nil] : entries
+        source.each_with_index.map do |entry, index|
+          {
+            rule_id: :door_contact,
+            rule_current: index + 1,
+            rule_total: source.length,
+            label: "Door 검사 #{entries.empty? ? 0 : index + 1} / #{entries.length}",
+            publish: index == source.length - 1,
+            action: -> { @inspector.send(:inspect_door_contact, entry) if entry }
+          }
+        end
+      end
+
       def completed_payload
         finish
         {
@@ -280,6 +298,10 @@ module SeoulSpaceVerify
       tag: {
         title: '태그 확인',
         description: ''
+      },
+      door_contact: {
+        title: 'Door 검사',
+        description: 'Door가 접하는 RM 개수 확인'
       },
       reversed_face: {
         title: 'Face 방향 검사',
@@ -381,11 +403,13 @@ module SeoulSpaceVerify
     def initialize(
       face_orientation_inspector = FaceOrientationInspector.new,
       solid_overlap_inspector = SolidOverlapInspector.new,
-      tag_catalog_provider = nil
+      tag_catalog_provider = nil,
+      rm_door_adjacency_inspector = RmDoorAdjacencyInspector.new
     )
       @face_orientation_inspector = face_orientation_inspector
       @solid_overlap_inspector = solid_overlap_inspector
       @tag_catalog_provider = tag_catalog_provider || -> { RmModelingTagCatalog.load }
+      @rm_door_adjacency_inspector = rm_door_adjacency_inspector
     end
 
     def inspect(
@@ -461,11 +485,22 @@ module SeoulSpaceVerify
         )
       end
       catalog = nil
-      if (@active_rule_ids & %i[tag rm_modeling_overlap]).any?
+      if (@active_rule_ids & %i[tag rm_modeling_overlap door_contact]).any?
         catalog = @tag_catalog_provider.call
         @tag_catalog = catalog
         @building_type = catalog.normalize_building_type(building_type)
       end
+      door_adjacency_entries = if @active_rule_ids.include?(:door_contact)
+                                 raise ArgumentError, 'Door 검사에는 RM 검사가 필요합니다.' unless rm_inspection?
+
+                                 @rm_door_adjacency_inspector.prepare(
+                                   contexts,
+                                   catalog: catalog,
+                                   building_type: @building_type
+                                 )
+                               else
+                                 []
+                               end
       overlap_contexts = []
       overlap_pairs = if @active_rule_ids.include?(:solid_overlap)
                         overlap_contexts = if @overlap_scope == 'visible'
@@ -529,6 +564,7 @@ module SeoulSpaceVerify
         tag_contexts,
         overlap_pairs,
         @rm_modeling_pairs_by_kind,
+        door_adjacency_entries,
         @active_rule_ids,
         -> { finish_overlap_session }
       )
@@ -709,12 +745,27 @@ module SeoulSpaceVerify
         }
       ]
 
+      rules[:door_contact][:checks] = [
+        {
+          id: 'door_contact_count',
+          title: 'Door 접촉 RM 개수',
+          description: '',
+          severity: 'warning',
+          count: 0,
+          truncated: false,
+          show_details: true,
+          entity_ids: [],
+          items: []
+        }
+      ]
+
       rules
     end
 
     def normalize_rule_ids(rule_ids)
       available_rule_ids = RULE_DEFINITIONS.keys
-      available_rule_ids -= [:rm_modeling_overlap] unless rm_inspection?
+      rm_only_rule_ids = %i[rm_modeling_overlap door_contact]
+      available_rule_ids -= rm_only_rule_ids unless rm_inspection?
       return available_rule_ids - [:rm_modeling_overlap] if rule_ids.nil?
 
       requested = Array(rule_ids).map(&:to_s)
@@ -838,6 +889,23 @@ module SeoulSpaceVerify
       elsif !result[:ok]
         add_rm_modeling_overlap_failure(rm_context, modeling_context, kind, result[:message])
       end
+    end
+
+    def inspect_door_contact(entry)
+      contact_count = @rm_door_adjacency_inspector.adjacent_count(entry)
+      return if contact_count == 2
+
+      context = entry[:context]
+      group = context[:group]
+      add_issue(
+        :door_contact,
+        'door_contact_count',
+        group,
+        context[:path],
+        "Door(#{entity_name(group)})가 RM #{contact_count}개와 접하고 있습니다.",
+        focus_path: context[:instance_path],
+        display_path: context[:path].join(' / ')
+      )
     end
 
     def finish_rm_modeling_category(kind)

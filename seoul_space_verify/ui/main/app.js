@@ -365,6 +365,9 @@
       elements.modelFilename.textContent = payload.model_filename;
       elements.modelFilename.title = payload.model_filename;
     }
+    if (elements.buildingType && !elements.buildingType.value && payload.building_type) {
+      elements.buildingType.value = payload.building_type;
+    }
     if (payload.inspection_type && inspectionTypes[payload.inspection_type]) {
       applyInspectionType(payload.inspection_type);
     }
@@ -807,7 +810,10 @@
     var ruleIds = selected || selectedRuleIds(type);
     if (type !== 'modeling' && type !== 'rm') return false;
     return ruleIds.indexOf('tag') !== -1 ||
-      (type === 'rm' && ruleIds.indexOf('rm_modeling_overlap') !== -1);
+      (type === 'rm' && (
+        ruleIds.indexOf('rm_modeling_overlap') !== -1 ||
+        ruleIds.indexOf('door_contact') !== -1
+      ));
   }
 
   function updateInspectionOptions() {
@@ -1014,7 +1020,10 @@
       focusTitle = '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시';
     } else if (focusable) {
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
-      if (issue.code === 'reversed_face') {
+      if (issue.code === 'door_contact_count') {
+        focusAttribute += ' data-focus-mode="rm_floor"';
+        focusTitle = '클릭하여 해당 Door가 속한 층만 표시';
+      } else if (issue.code === 'reversed_face') {
         focusAttribute += ' data-focus-mode="group_face_selection"';
         focusAttribute += ' data-focus-entity-ids="' +
           escapeHtml(Array(issue.entity_ids).map(String).join('|')) + '"';
@@ -1224,6 +1233,7 @@
       'tag_conflict',
       'tag_missing',
       'tag_merge_available',
+      'door_contact_count',
       'solid_overlap',
       'rm_modeling_overlap_error',
       'rm_modeling_overlap_warning'
@@ -1287,6 +1297,7 @@
     var labels = {
       non_solid_leaf: 'NON-SOLID',
       reversed_face: 'REVERSED FACE',
+      door_contact_count: 'DOOR WARNING',
       solid_overlap: 'SOLID OVERLAP',
       solid_overlap_check_failed: 'OVERLAP ERROR',
       rm_modeling_overlap_error: 'RM–MODELING ERROR',

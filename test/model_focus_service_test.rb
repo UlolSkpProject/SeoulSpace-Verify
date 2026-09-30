@@ -222,6 +222,86 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal [selected], model.selection
   end
 
+  def test_rm_floor_focus_shows_only_the_doors_floor_and_restores
+    selected = FakeEntity.new(true)
+    door = TreeEntity.new([], hidden: true)
+    room = TreeEntity.new([], layer: FakeLayer.new(false))
+    category = TreeEntity.new([door, room], hidden: true)
+    focused_floor = TreeEntity.new([category])
+    other_floor_child = TreeEntity.new
+    other_floor = TreeEntity.new([other_floor_child])
+    rm_root = TreeEntity.new([focused_floor, other_floor])
+    outside = TreeEntity.new
+    original_path = [:existing_context]
+    model = PairModel.new(
+      entities: [rm_root, outside],
+      paths: {
+        '1.2.3.4' => [rm_root, focused_floor, category, door]
+      },
+      active_path: original_path,
+      selection: [selected],
+      inactive_hidden: true
+    )
+    service = SeoulSpaceVerify::ModelFocusService.new
+    framed = []
+    service.define_singleton_method(:frame_top_view) do |focused_model, focused_entity, instance_path|
+      framed << [focused_model, focused_entity, instance_path]
+    end
+
+    result = service.focus(model, '1.2.3.4', 'rm_floor')
+
+    assert result[:ok]
+    assert_equal [rm_root, focused_floor, category], model.active_path
+    assert_equal [door], model.selection
+    refute rm_root.hidden?
+    refute focused_floor.hidden?
+    refute category.hidden?
+    refute door.hidden?
+    refute room.hidden?
+    assert room.layer.visible?
+    assert other_floor.hidden?
+    refute other_floor_child.hidden?
+    assert outside.hidden?
+    assert_equal false, model.rendering_options['DrawHiddenObjects']
+    assert_equal false, model.rendering_options['ROPDrawHiddenObjects']
+    assert_equal false, model.rendering_options['ModelTransparency']
+    assert_equal [[model, door, [rm_root, focused_floor, category, door]]], framed
+    assert_nil model.active_view.zoomed
+
+    restored = service.restore
+
+    assert restored[:ok]
+    assert restored[:restored]
+    assert_equal original_path, model.active_path
+    assert_equal [selected], model.selection
+    assert category.hidden?
+    assert door.hidden?
+    refute room.layer.visible?
+    refute other_floor.hidden?
+    refute outside.hidden?
+    assert_equal true, model.rendering_options['DrawHiddenObjects']
+    assert_equal true, model.rendering_options['ROPDrawHiddenObjects']
+    assert_equal false, model.rendering_options['ModelTransparency']
+  end
+
+  def test_top_camera_spec_uses_door_bounds_center_and_world_top_direction
+    service = SeoulSpaceVerify::ModelFocusService.new
+
+    spec = service.send(
+      :top_camera_spec,
+      [
+        [10.0, 20.0, 2.0],
+        [14.0, 26.0, 8.0]
+      ],
+      aspect: 2.0
+    )
+
+    assert_equal [12.0, 23.0, 5.0], spec[:target]
+    assert_equal [0.0, 1.0, 0.0], spec[:up]
+    assert_equal 7.5, spec[:height]
+    assert_equal [12.0, 23.0, 20.0], spec[:eye]
+  end
+
   def test_group_entity_focus_shows_only_requested_entities_and_restores
     target_a = Struct.new(:persistent_id, :hidden, :layer) do
       def hidden?

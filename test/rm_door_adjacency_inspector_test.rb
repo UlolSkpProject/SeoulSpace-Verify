@@ -1,0 +1,229 @@
+# frozen_string_literal: true
+
+require 'minitest/autorun'
+require_relative '../seoul_space_verify/rm_door_adjacency_inspector'
+
+class RmDoorAdjacencyInspectorTest < Minitest::Test
+  def setup
+    @inspector = SeoulSpaceVerify::RmDoorAdjacencyInspector.new
+  end
+
+  def test_aabb_contact_is_only_a_candidate_filter
+    first = snapshot(
+      bounds_min: [0.0, 0.0, 0.0],
+      bounds_max: [1.0, 1.0, 1.0],
+      face: vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0])
+    )
+    same_facing_normal = snapshot(
+      bounds_min: [1.0, 0.0, 0.0],
+      bounds_max: [2.0, 1.0, 1.0],
+      face: vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0])
+    )
+
+    refute @inspector.adjacent_snapshots?(first, same_facing_normal)
+  end
+
+  def test_opposite_coplanar_faces_with_area_overlap_are_adjacent
+    first = snapshot(
+      bounds_min: [0.0, 0.0, 0.0],
+      bounds_max: [1.0, 1.0, 1.0],
+      face: vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0])
+    )
+    second = snapshot(
+      bounds_min: [1.0, 0.25, 0.0],
+      bounds_max: [2.0, 1.25, 1.0],
+      face: vertical_face(1.0, 0.25, 1.25, [-1.0, 0.0, 0.0])
+    )
+
+    assert @inspector.adjacent_snapshots?(first, second)
+  end
+
+  def test_point_or_line_contact_is_not_adjacency
+    first = snapshot(
+      bounds_min: [0.0, 0.0, 0.0],
+      bounds_max: [1.0, 1.0, 1.0],
+      face: vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0])
+    )
+    edge_only = snapshot(
+      bounds_min: [1.0, 1.0, 0.0],
+      bounds_max: [2.0, 2.0, 1.0],
+      face: vertical_face(1.0, 1.0, 2.0, [-1.0, 0.0, 0.0])
+    )
+
+    refute @inspector.adjacent_snapshots?(first, edge_only)
+  end
+
+  def test_plane_distance_uses_indoor_gml_point_zero_zero_one_inch_tolerance
+    first = snapshot(
+      bounds_min: [0.0, 0.0, 0.0],
+      bounds_max: [1.0, 1.0, 1.0],
+      face: vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0])
+    )
+    within_tolerance = snapshot(
+      bounds_min: [1.0005, 0.0, 0.0],
+      bounds_max: [2.0005, 1.0, 1.0],
+      face: vertical_face(1.0005, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    )
+
+    assert @inspector.adjacent_snapshots?(first, within_tolerance)
+  end
+
+  def test_sweep_and_prune_only_returns_aabb_candidates
+    door = entry('door', [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
+    touching = entry('touching', [1.0, 0.0, 0.0], [2.0, 1.0, 1.0])
+    distant = entry('distant', [3.0, 0.0, 0.0], [4.0, 1.0, 1.0])
+    outside_y = entry('outside y', [1.0, 2.0, 0.0], [2.0, 3.0, 1.0])
+
+    assert_equal [[door, touching]], @inspector.candidate_pairs(
+      [door],
+      [touching, distant, outside_y]
+    )
+  end
+
+  def test_prepare_excludes_door_and_window_from_contact_targets
+    inspector = Class.new(SeoulSpaceVerify::RmDoorAdjacencyInspector) do
+      private
+
+      def bounds_snapshot(context)
+        context[:snapshot].merge(faces: [])
+      end
+
+      def snapshot(context, _bounds = nil)
+        context[:snapshot]
+      end
+    end.new
+    catalog = Object.new
+    catalog.define_singleton_method(:parse_tag) do |tag_name|
+      {
+        'F01F01_RM_DR' => { classification1: 'RM', classification2: 'DR', code: 'RM_DR' },
+        'F01F01_RM_WD' => { classification1: 'RM', classification2: 'WD', code: 'RM_WD' },
+        'F01F01_IP_RM_06' => { classification1: 'IP', classification2: 'RM_06', code: 'IP_RM_06' },
+        'F01F01_IP_RM_05' => { classification1: 'IP', classification2: 'RM_05', code: 'IP_RM_05' }
+      }[tag_name]
+    end
+    catalog.define_singleton_method(:rm_kind) do |tag_name, building_type:|
+      raise 'wrong building type' unless building_type == 'public'
+
+      {
+        'F01F01_RM_DR' => :door,
+        'F01F01_RM_WD' => :window,
+        'F01F01_IP_RM_05' => :stair
+      }[tag_name]
+    end
+    contexts = %w[F01F01_RM_DR F01F01_RM_WD F01F01_IP_RM_06 F01F01_IP_RM_05].map do |tag_name|
+      {
+        leaf: true,
+        solid: true,
+        effective_tag_name: tag_name,
+        snapshot: snapshot(
+          bounds_min: [0.0, 0.0, 0.0],
+          bounds_max: [1.0, 1.0, 1.0],
+          face: vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0])
+        )
+      }
+    end
+
+    doors = inspector.prepare(contexts, catalog: catalog, building_type: 'public')
+
+    assert_equal 1, doors.length
+    assert_equal %i[other stair], doors.first[:candidates].map { |candidate| candidate[:kind] }
+  end
+
+  def test_prepare_builds_face_snapshots_only_for_doors_and_aabb_candidates
+    inspector_class = Class.new(SeoulSpaceVerify::RmDoorAdjacencyInspector) do
+      attr_reader :face_snapshot_tags
+
+      def initialize
+        super
+        @face_snapshot_tags = []
+      end
+
+      private
+
+      def bounds_snapshot(context)
+        { bounds: context[:bounds], faces: [] }
+      end
+
+      def snapshot(context, bounds = nil)
+        @face_snapshot_tags << context[:effective_tag_name]
+        { bounds: bounds || context[:bounds], faces: [] }
+      end
+    end
+    inspector = inspector_class.new
+    catalog = Object.new
+    catalog.define_singleton_method(:parse_tag) do |tag_name|
+      case tag_name
+      when 'DR'
+        { classification1: 'RM', classification2: 'DR', code: 'RM_DR' }
+      when 'WD'
+        { classification1: 'RM', classification2: 'WD', code: 'RM_WD' }
+      else
+        { classification1: 'IP', classification2: 'RM_06', code: "IP_#{tag_name}" }
+      end
+    end
+    catalog.define_singleton_method(:rm_kind) do |tag_name, building_type:|
+      raise 'wrong building type' unless building_type == 'subway'
+
+      return :door if tag_name == 'DR'
+      return :window if tag_name == 'WD'
+
+      :other
+    end
+    contexts = [
+      context('DR', [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
+      context('RM_NEAR', [1.0, 0.0, 0.0], [2.0, 1.0, 1.0]),
+      context('RM_FAR', [10.0, 0.0, 0.0], [11.0, 1.0, 1.0]),
+      context('WD', [1.0, 0.0, 0.0], [2.0, 1.0, 1.0])
+    ]
+
+    doors = inspector.prepare(contexts, catalog: catalog, building_type: 'subway')
+
+    assert_equal %w[DR RM_NEAR], inspector.face_snapshot_tags
+    assert_equal ['RM_NEAR'], doors.first[:candidates].map { |entry| entry.dig(:context, :effective_tag_name) }
+  end
+
+  private
+
+  def entry(name, minimum, maximum)
+    {
+      name: name,
+      snapshot: {
+        bounds: { min: minimum, max: maximum },
+        faces: []
+      }
+    }
+  end
+
+  def context(tag_name, minimum, maximum)
+    {
+      leaf: true,
+      solid: true,
+      effective_tag_name: tag_name,
+      bounds: { min: minimum, max: maximum }
+    }
+  end
+
+  def snapshot(bounds_min:, bounds_max:, face:)
+    {
+      bounds: { min: bounds_min, max: bounds_max },
+      faces: [face]
+    }
+  end
+
+  def vertical_face(x, minimum_y, maximum_y, normal)
+    points = [
+      [x, minimum_y, 0.0],
+      [x, maximum_y, 0.0],
+      [x, maximum_y, 1.0],
+      [x, minimum_y, 1.0]
+    ]
+    {
+      points: points,
+      normal: normal,
+      triangles: [
+        [points[0], points[1], points[2]],
+        [points[0], points[2], points[3]]
+      ]
+    }
+  end
+end

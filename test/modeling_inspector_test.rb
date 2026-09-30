@@ -93,7 +93,7 @@ class ModelingInspectorTest < Minitest::Test
   def test_rule_titles_and_descriptions_match_inspection_card_copy
     definitions = SeoulSpaceVerify::ModelingInspector::RULE_DEFINITIONS
 
-    assert_equal %i[solid_leaf material edge tag reversed_face solid_overlap rm_modeling_overlap],
+    assert_equal %i[solid_leaf material edge tag door_contact reversed_face solid_overlap rm_modeling_overlap],
                  definitions.keys
     assert_equal ['Solid여부 확인', ''], definitions.fetch(:solid_leaf).values_at(:title, :description)
     assert_equal ['재질 검사', 'Face와 Group에 적용된 재질 확인'],
@@ -107,6 +107,8 @@ class ModelingInspectorTest < Minitest::Test
                  definitions.fetch(:solid_overlap).values_at(:title, :description)
     assert_equal ['Modeling과 겹침 검사', 'RM과 모델링간의 검사'],
                  definitions.fetch(:rm_modeling_overlap).values_at(:title, :description)
+    assert_equal ['Door 검사', 'Door가 접하는 RM 개수 확인'],
+                 definitions.fetch(:door_contact).values_at(:title, :description)
   end
 
   def test_tag_rule_accepts_recommended_depth_two_tag_without_catalog
@@ -951,6 +953,29 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 4, events.last[:inspection][:issue_count]
   end
 
+  def test_rm_inspection_steps_follow_the_rm_card_order
+    orientation_inspector = Object.new
+    orientation_inspector.define_singleton_method(:reversed_faces) { |_group| [] }
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_pairs) { |_contexts| [] }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      orientation_inspector,
+      overlap_inspector,
+      -> { format_only_tag_catalog }
+    )
+    leaf = group('RM Solid', entities: [entity('Face')], solid: true)
+    root = group('RM', entities: [leaf])
+    rule_ids = %w[solid_leaf material edge tag door_contact reversed_face solid_overlap]
+
+    session = inspector.begin_inspection(root, [], rule_ids, 'rm')
+    events = []
+    events << session.advance until session.complete?
+
+    assert_equal %w[solid_leaf material edge tag door_contact reversed_face solid_overlap],
+                 events.map { |event| event[:rule_id] }
+    assert_equal rule_ids, events.last[:inspection][:rules].map { |rule| rule[:id] }
+  end
+
   def test_solid_overlap_pair_is_reported
     orientation_inspector = Object.new
     orientation_inspector.define_singleton_method(:reversed_faces) { |_group| [] }
@@ -1373,6 +1398,54 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 1, session.total_steps
     assert_equal 'solid_leaf', event[:rule][:id]
     assert_equal ['solid_leaf'], event[:inspection][:rules].map { |rule| rule[:id] }
+  end
+
+  def test_door_contact_warns_unless_door_touches_exactly_two_non_door_window_rooms
+    counts = { 'Door 정상' => 2, 'Door 확인' => 1 }
+    door_inspector = Object.new
+    door_inspector.define_singleton_method(:prepare) do |contexts, catalog:, building_type:|
+      raise 'catalog missing' unless catalog
+      raise 'wrong building type' unless building_type == 'public'
+
+      contexts.filter_map do |context|
+        name = context[:group].name
+        { context: context, contact_count: counts.fetch(name) } if counts.key?(name)
+      end
+    end
+    door_inspector.define_singleton_method(:adjacent_count) { |entry| entry[:contact_count] }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      SeoulSpaceVerify::FaceOrientationInspector.new,
+      SeoulSpaceVerify::SolidOverlapInspector.new,
+      -> { format_only_tag_catalog },
+      door_inspector
+    )
+    valid_door = group(
+      'Door 정상',
+      entities: [entity('Face')],
+      solid: true,
+      layer: FakeLayer.new(true, 'F01F01_RM_DR')
+    )
+    invalid_door = group(
+      'Door 확인',
+      entities: [entity('Face')],
+      solid: true,
+      layer: FakeLayer.new(true, 'F01F01_RM_DR')
+    )
+    root = group('RM', entities: [valid_door, invalid_door])
+
+    result = inspector.inspect(root, [], ['door_contact'], 'rm', 'all', nil, [], 'public')
+    rule = result[:rules].fetch(0)
+    check = rule[:checks].fetch(0)
+
+    assert result[:passed]
+    assert_equal 1, result[:issue_count]
+    assert_equal 1, result[:warning_count]
+    assert_equal 0, result[:error_count]
+    assert_equal 'door_contact', rule[:id]
+    assert_equal 'warning', check[:severity]
+    assert_equal 'door_contact_count', check[:items].first[:code]
+    assert_equal 'Door(Door 확인)가 RM 1개와 접하고 있습니다.', check[:items].first[:message]
+    assert_equal invalid_door.persistent_id, check[:items].first[:entity_id]
   end
 
   private

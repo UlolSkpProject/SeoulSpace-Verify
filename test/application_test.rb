@@ -516,6 +516,23 @@ class ApplicationTest < Minitest::Test
     assert_equal '저장되지 않은 모델', @application.selection_payload[:model_filename]
   end
 
+  def test_selection_payload_defaults_building_type_from_model_filename
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+
+    model.path = 'C:\\Projects\\U_SB_260930_station.skp'
+    assert_equal 'subway', @application.selection_payload[:building_type]
+
+    model.path = 'C:\\Projects\\U_SB_26093_station.skp'
+    assert_nil @application.selection_payload[:building_type]
+
+    model.path = 'C:\\Projects\\P_AB_260930_library.skp'
+    assert_equal 'public', @application.selection_payload[:building_type]
+
+    model.path = ''
+    assert_nil @application.selection_payload[:building_type]
+  end
+
   def test_captured_group_can_be_reassigned
     first_group = entity('Group', 'First')
     model = FakeModel.new([first_group])
