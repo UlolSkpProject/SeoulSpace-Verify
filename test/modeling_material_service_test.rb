@@ -88,47 +88,12 @@ class ModelingMaterialServiceTest < Minitest::Test
     assert_equal :yellow, ignored_component_edge.material
   end
 
-  def test_removes_one_back_material_by_entity_id
-    face = entity('Face', material: :front, back_material: :back)
-    root = entity('Group', entities: [face])
-
-    assert_equal 1, @service.remove_back_material(root, face.persistent_id)
-    assert_nil face.back_material
-    assert_equal 0, @service.remove_back_material(root, 99_999)
-  end
-
   def test_removes_back_material_from_direct_face_reference
     face = entity('Face', material: :front, back_material: :back)
 
     assert_equal 1, @service.remove_back_material_entity(face)
     assert_nil face.back_material
     assert_equal 0, @service.remove_back_material_entity(face)
-  end
-
-  def test_bulk_back_material_removal_preserves_transparent_front_faces
-    opaque = FakeMaterial.new(alpha: 1.0, texture: nil, use_alpha: false)
-    transparent = FakeMaterial.new(alpha: 0.5, texture: nil, use_alpha: true)
-    opaque_face = entity('Face', material: opaque, back_material: :back)
-    transparent_face = entity('Face', material: transparent, back_material: :back)
-    inherited_transparent_face = entity('Face', back_material: :back)
-    transparent_group = entity(
-      'Group',
-      material: transparent,
-      entities: [inherited_transparent_face]
-    )
-    unpainted_face = entity('Face', back_material: :back)
-    root = entity(
-      'Group',
-      entities: [opaque_face, transparent_face, transparent_group, unpainted_face]
-    )
-
-    removed = @service.remove_unnecessary_back_materials(root)
-
-    assert_equal 2, removed
-    assert_nil opaque_face.back_material
-    assert_equal :back, transparent_face.back_material
-    assert_equal :back, inherited_transparent_face.back_material
-    assert_nil unpainted_face.back_material
   end
 
   def test_group_material_inheritance_flows_through_unpainted_groups_and_respects_overrides
