@@ -24,15 +24,14 @@ class RmModelingTagCatalogTest < Minitest::Test
     assert_equal :door, catalog.rm_kind('F01F01_RM_DR', building_type: '지하철')
     assert_equal :window, catalog.rm_kind('F01F01_RM_WD', building_type: '공공기관')
     assert_equal :stair, catalog.rm_kind('B01F01_IP_RM_05', building_type: 'subway')
-    refute catalog.modeling_obstacle?('B01F01_IP_RM_05', building_type: 'subway')
+    assert_nil catalog.modeling_kind('B01F01_IP_RM_05', building_type: 'subway')
     assert_equal :other, catalog.rm_kind('F01F01_ET_RM_01', building_type: '공공시설건물')
-    assert catalog.modeling_obstacle?('F01F01_IS_WL', building_type: 'public')
     assert_equal :structure, catalog.modeling_kind('F01F01_IS_WL', building_type: 'public')
     assert_equal :door, catalog.modeling_kind('F01F01_IS_DR', building_type: 'subway')
     assert_equal :window, catalog.modeling_kind('F01F01_IS_WD', building_type: 'public')
-    assert catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'subway')
-    refute catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'public')
-    assert catalog.modeling_obstacle?('F01F01_MV_FC_01', building_type: '공공기관')
+    assert_equal :movement, catalog.modeling_kind('F01F01_MV_FC_02', building_type: 'subway')
+    assert_nil catalog.modeling_kind('F01F01_MV_FC_02', building_type: 'public')
+    assert_equal :movement, catalog.modeling_kind('F01F01_MV_FC_01', building_type: '공공기관')
   end
 
   def test_only_exact_other_space_category_is_included
@@ -50,14 +49,14 @@ class RmModelingTagCatalogTest < Minitest::Test
       catalog = Catalog.load(path: File.join(directory, 'tag_catalog.json'))
 
       assert_equal :door, catalog.rm_kind('F01F01_RM_DR', building_type: 'subway')
-      assert catalog.modeling_obstacle?('F01F01_IS_PL', building_type: 'public')
+      assert_equal :structure, catalog.modeling_kind('F01F01_IS_PL', building_type: 'public')
       assert_equal :door, catalog.modeling_kind('F01F01_IS_DR', building_type: 'public')
       assert_equal :window, catalog.modeling_kind('F01F01_IS_WD', building_type: 'public')
       assert_equal :structure, catalog.modeling_kind('F01F01_IS_WL', building_type: 'public')
-      assert catalog.modeling_obstacle?('F01F01_MV_FC_01', building_type: 'public')
-      assert catalog.modeling_obstacle?('F01F01_MV_FC_03', building_type: 'public')
-      refute catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'public')
-      assert catalog.modeling_obstacle?('F01F01_MV_FC_02', building_type: 'subway')
+      assert_equal :movement, catalog.modeling_kind('F01F01_MV_FC_01', building_type: 'public')
+      assert_equal :movement, catalog.modeling_kind('F01F01_MV_FC_03', building_type: 'public')
+      assert_nil catalog.modeling_kind('F01F01_MV_FC_02', building_type: 'public')
+      assert_equal :movement, catalog.modeling_kind('F01F01_MV_FC_02', building_type: 'subway')
       assert_nil catalog.error
       assert_equal :fallback, catalog.source
       refute catalog.catalog_available?
@@ -118,8 +117,8 @@ class RmModelingTagCatalogTest < Minitest::Test
 
       catalog = Catalog.load(path: path)
 
-      assert catalog.modeling_obstacle?('F01F01_MV_FC_09', building_type: '공공기관')
-      refute catalog.modeling_obstacle?('F01F01_MV_FC_01', building_type: 'public')
+      assert_equal :movement, catalog.modeling_kind('F01F01_MV_FC_09', building_type: '공공기관')
+      assert_nil catalog.modeling_kind('F01F01_MV_FC_01', building_type: 'public')
       assert_equal path, catalog.source
     end
   end
