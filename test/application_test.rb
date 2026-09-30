@@ -44,18 +44,20 @@ end
 class ApplicationTest < Minitest::Test
   class FakeModel
     attr_accessor :selection, :active_path, :path
-    attr_reader :operations, :layers
+    attr_reader :operations, :layers, :entities
 
     def initialize(selection)
       @selection = selection
       @active_path = nil
       @operations = []
       @layers = FakeTags.new
+      @entities = []
       @entities_by_pid = {}
       Array(selection).each { |entity| register_entity(entity) }
     end
 
     def register_entity(entity)
+      @entities << entity unless @entities.include?(entity)
       if entity.respond_to?(:persistent_id) && entity.persistent_id
         @entities_by_pid[entity.persistent_id.to_i] = entity
       end
@@ -128,9 +130,27 @@ class ApplicationTest < Minitest::Test
       _ancestor_path = [],
       _rule_ids = nil,
       _inspection_type = 'modeling',
-      _overlap_scope = 'all'
+      _overlap_scope = 'all',
+      *_rest
     )
       result
+    end
+
+    def begin_inspection(
+      root,
+      ancestor_path = [],
+      rule_ids = nil,
+      inspection_type = 'modeling',
+      overlap_scope = 'all',
+      *_rest
+    )
+      inspection = inspect(root, ancestor_path, rule_ids, inspection_type, overlap_scope)
+      FakeInspectionSession.new(
+        [{ ok: true, completed: true, inspection: inspection }],
+        0,
+        0,
+        1
+      )
     end
   end
   FakeInspectionSession = Struct.new(:events, :solid_count, :overlap_pair_count, :total_steps) do
@@ -202,7 +222,12 @@ class ApplicationTest < Minitest::Test
 
     def begin_inspection(bounding_box, modeling, ancestor_path, rule_ids)
       record(bounding_box, modeling, ancestor_path, rule_ids)
-      @session
+      @session || FakeInspectionSession.new(
+        [{ ok: true, completed: true, inspection: @result }],
+        0,
+        0,
+        1
+      )
     end
 
     def inspect(bounding_box, modeling, ancestor_path = [], rule_ids = nil)
@@ -291,27 +316,6 @@ class ApplicationTest < Minitest::Test
     Sketchup.active_model = nil
   end
 
-  def test_target_capture_requires_exactly_one_group
-    model = FakeModel.new([])
-    Sketchup.active_model = model
-
-    %w[modeling rm bounding_box].each do |role|
-      assert_includes @application.capture_group_target(role)[:message], '하나를 선택'
-
-      model.selection = [entity('Group'), entity('Group')]
-      assert_includes @application.capture_group_target(role)[:message], '하나만 선택'
-
-      model.selection = [entity('ComponentInstance')]
-      assert_includes @application.capture_group_target(role)[:message], 'Component'
-
-      nested = entity('Group', 'Nested')
-      nested.parent = Object.new
-      model.selection = [nested]
-      assert_includes @application.capture_group_target(role)[:message], '최상위'
-      model.selection = []
-    end
-  end
-
   def test_group_target_options_list_only_top_level_groups_and_mark_current_role
     modeling = FakeMoveGroup.new('Modeling', 101)
     room_data = FakeMoveGroup.new('Room Data', 102)
@@ -390,9 +394,9 @@ class ApplicationTest < Minitest::Test
     rm = entity('Group', 'RM')
     model = FakeModel.new([modeling])
     Sketchup.active_model = model
-    assert @application.capture_group_target('modeling')[:ok]
+    assert capture_target(@application, 'modeling', Sketchup.active_model.selection.first)[:ok]
     model.selection = [rm]
-    assert @application.capture_group_target('rm')[:ok]
+    assert capture_target(@application, 'rm', Sketchup.active_model.selection.first)[:ok]
 
     result = @application.clear_group_target('rm', 'rm')
 
@@ -422,7 +426,7 @@ class ApplicationTest < Minitest::Test
     target = entity('Group', 'RM')
     model = FakeModel.new([target])
     Sketchup.active_model = model
-    assert @application.capture_group_target('rm')[:ok]
+    assert capture_target(@application, 'rm', Sketchup.active_model.selection.first)[:ok]
 
     target.deleted = true
     refute @application.selection_payload('rm')[:ok]
@@ -454,8 +458,8 @@ class ApplicationTest < Minitest::Test
       material_service
     )
     Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
-    assert application.capture_group_target('modeling')[:ok]
-    assert application.inspect_selected_group('modeling')[:ok]
+    assert capture_target(application, 'modeling', Sketchup.active_model.selection.first)[:ok]
+    assert complete_inspection(application, 'modeling')[:ok]
 
     next_model = FakeModel.new([])
     Sketchup.active_model = next_model
@@ -466,36 +470,20 @@ class ApplicationTest < Minitest::Test
     assert_nil material_service.last_root
   end
 
-  def test_only_groups_in_model_top_level_entities_can_be_assigned
-    top_level = entity('Group', 'Top')
-    nested = entity('Group', 'Nested')
-    model = FakeModel.new([top_level])
-    model.define_singleton_method(:entities) { [top_level] }
-    Sketchup.active_model = model
-
-    assert @application.capture_group_target('modeling')[:ok]
-    model.selection = [nested]
-    result = @application.capture_group_target('rm')
-
-    refute result[:ok]
-    assert_includes result[:message], '최상위'
-    assert_equal 'Top', result.dig(:targets, :modeling, :name)
-  end
-
-  def test_capture_does_not_change_group_geometry_or_start_an_operation
+  def test_group_picker_does_not_change_group_geometry_or_start_an_operation
     target = FakeMoveGroup.new('Modeling', 1)
     model = FakeModel.new([target])
     Sketchup.active_model = model
 
-    assert @application.capture_group_target('modeling')[:ok]
+    assert capture_target(@application, 'modeling', Sketchup.active_model.selection.first)[:ok]
     assert_equal [target], model.selection
     assert_equal [0.0, 0.0, 0.0], target.transformation.offset
     assert_empty model.operations
   end
 
-  def test_capture_keeps_modeling_group_after_sketchup_selection_changes
+  def test_group_picker_keeps_modeling_group_after_sketchup_selection_changes
     Sketchup.active_model = FakeModel.new([entity('Group', 'Modeling')])
-    @application.capture_group_target('modeling')
+    capture_target(@application, 'modeling', Sketchup.active_model.selection.first)
     Sketchup.active_model.selection = []
 
     payload = @application.selection_payload
@@ -533,31 +521,30 @@ class ApplicationTest < Minitest::Test
     assert_nil @application.selection_payload[:building_type]
   end
 
-  def test_captured_group_can_be_reassigned
+  def test_group_picker_target_can_be_reassigned
     first_group = entity('Group', 'First')
     model = FakeModel.new([first_group])
     Sketchup.active_model = model
 
-    first = @application.capture_group_target('modeling')
+    first = capture_target(@application, 'modeling', Sketchup.active_model.selection.first)
     assert first[:ok]
     assert_equal [first_group], model.selection
 
     second_group = entity('Group', 'Second')
     model.selection = [second_group]
-    second = @application.capture_group_target('modeling')
+    second = capture_target(@application, 'modeling', Sketchup.active_model.selection.first)
 
     assert second[:ok]
     assert_equal 'Second', second.dig(:targets, :modeling, :name)
     assert_equal [second_group], model.selection
   end
 
-  def test_failed_capture_does_not_clear_existing_targets
+  def test_failed_group_picker_choice_does_not_clear_existing_targets
     modeling = entity('Group', 'Modeling')
     Sketchup.active_model = FakeModel.new([modeling])
-    @application.capture_group_target('modeling')
-    Sketchup.active_model.selection = []
+    assert capture_target(@application, 'modeling', modeling)[:ok]
 
-    failure = @application.capture_group_target('rm')
+    failure = @application.choose_group_target('rm', '999999')
 
     refute failure[:ok]
     assert_equal 'Modeling', failure[:targets][:modeling][:name]
@@ -566,7 +553,7 @@ class ApplicationTest < Minitest::Test
 
   def test_rm_target_is_captured_independently
     Sketchup.active_model = FakeModel.new([entity('Group', 'Room Data')])
-    @application.capture_group_target('rm')
+    capture_target(@application, 'rm', Sketchup.active_model.selection.first)
     Sketchup.active_model.selection = []
 
     payload = @application.selection_payload('rm')
@@ -673,7 +660,7 @@ class ApplicationTest < Minitest::Test
     Sketchup.active_model = model
     capture_target(application, 'bounding_box', bounding_box)
     capture_target(application, 'modeling', modeling)
-    application.inspect_selected_group('bounding_box')
+    complete_inspection(application, 'bounding_box')
 
     result = application.remove_bounding_box_materials
 
@@ -701,7 +688,7 @@ class ApplicationTest < Minitest::Test
     modeling = FakeMoveGroup.new('Modeling', 2)
     capture_target(application, 'bounding_box', bounding_box)
     capture_target(application, 'modeling', modeling)
-    application.inspect_selected_group('bounding_box')
+    complete_inspection(application, 'bounding_box')
 
     created = application.assign_bounding_box_tag
 
@@ -811,7 +798,7 @@ class ApplicationTest < Minitest::Test
     model.active_path = [modeling]
     model.selection = [nested]
 
-    result = application.capture_group_target('bounding_box')
+    result = capture_target(application, 'bounding_box', Sketchup.active_model.selection.first)
 
     refute result[:ok]
     assert_includes result[:message], '최상위'
@@ -840,7 +827,7 @@ class ApplicationTest < Minitest::Test
     model.active_path = [parent]
     model.selection = [modeling]
 
-    result = application.capture_group_target('modeling')
+    result = capture_target(application, 'modeling', Sketchup.active_model.selection.first)
 
     refute result[:ok]
     assert_includes result[:message], '최상위'
@@ -860,7 +847,7 @@ class ApplicationTest < Minitest::Test
     model = FakeModel.new([entity('Group', 'Modeling')])
     Sketchup.active_model = model
     capture_target(application, 'modeling', model.selection.first)
-    application.inspect_selected_group
+    complete_inspection(application)
 
     result = application.remove_edge_materials
 
@@ -891,7 +878,7 @@ class ApplicationTest < Minitest::Test
     model = FakeModel.new([modeling])
     Sketchup.active_model = model
     capture_target(application, 'modeling', modeling)
-    application.inspect_selected_group('modeling')
+    complete_inspection(application, 'modeling')
 
     result = application.disable_soft_edges('modeling')
 
@@ -920,7 +907,7 @@ class ApplicationTest < Minitest::Test
     model = FakeModel.new([rm])
     Sketchup.active_model = model
     capture_target(application, 'rm', rm)
-    application.inspect_selected_group('rm')
+    complete_inspection(application, 'rm')
 
     result = application.disable_soft_edges('rm')
 
@@ -953,7 +940,7 @@ class ApplicationTest < Minitest::Test
     model = FakeModel.new([modeling])
     Sketchup.active_model = model
     capture_target(application, 'modeling', modeling)
-    application.inspect_selected_group('modeling')
+    complete_inspection(application, 'modeling')
 
     result = application.remove_unnecessary_edges('modeling')
 
@@ -1001,7 +988,7 @@ class ApplicationTest < Minitest::Test
     model.register_entity(second)
     Sketchup.active_model = model
     capture_target(application, 'modeling', modeling)
-    application.inspect_selected_group
+    complete_inspection(application)
 
     result = application.reverse_all_reversed_faces('modeling', %w[101 202])
 
@@ -1041,7 +1028,7 @@ class ApplicationTest < Minitest::Test
     model.register_entity(face)
     Sketchup.active_model = model
     capture_target(application, 'modeling', modeling)
-    application.inspect_selected_group
+    complete_inspection(application)
 
     result = application.remove_back_face_material('777', 'modeling')
 
@@ -1079,7 +1066,7 @@ class ApplicationTest < Minitest::Test
     model.register_entity(second)
     Sketchup.active_model = model
     capture_target(application, 'modeling', modeling)
-    application.inspect_selected_group
+    complete_inspection(application)
 
     result = application.remove_all_back_face_materials('modeling', %w[701 702])
 
@@ -1112,8 +1099,8 @@ class ApplicationTest < Minitest::Test
     Sketchup.active_model = model
     capture_target(application, 'modeling', modeling)
     capture_target(application, 'rm', rm)
-    application.inspect_selected_group('modeling')
-    application.inspect_selected_group('rm')
+    complete_inspection(application, 'modeling')
+    complete_inspection(application, 'rm')
 
     result = application.remove_edge_materials('modeling')
 
@@ -1261,7 +1248,7 @@ class ApplicationTest < Minitest::Test
   def test_cleanup_tag_merges_moves_common_child_tags_to_parents_in_one_operation
     inspection = { ok: true, passed: true, issue_count: 0, rules: [{ id: 'tag', count: 0, checks: [] }] }
     rerun_rule_ids = nil
-    inspector = Object.new
+    inspector = FakeInspector.new(inspection)
     inspector.define_singleton_method(:inspect) do |*_arguments|
       rerun_rule_ids = _arguments[2]
       inspection
@@ -1283,8 +1270,8 @@ class ApplicationTest < Minitest::Test
     root = FakeTaggedGroup.new('Modeling', 1, entities: [floor])
     Sketchup.active_model = model
     model.selection = [root]
-    assert application.capture_group_target('modeling')[:ok]
-    assert application.inspect_selected_group('modeling')[:ok]
+    assert capture_target(application, 'modeling', Sketchup.active_model.selection.first)[:ok]
+    assert complete_inspection(application, 'modeling')[:ok]
 
     result = application.cleanup_tag_merges('modeling', %w[3 6])
 
@@ -1303,8 +1290,7 @@ class ApplicationTest < Minitest::Test
 
   def test_cleanup_tag_merge_recursively_clears_same_tag_chain
     inspection = { ok: true, passed: true, issue_count: 0, rules: [{ id: 'tag', count: 0, checks: [] }] }
-    inspector = Object.new
-    inspector.define_singleton_method(:inspect) { |*_arguments| inspection }
+    inspector = FakeInspector.new(inspection)
     application = SeoulSpaceVerify::Application.new(inspector)
     model = FakeModel.new([])
     common_tag = model.layers.add('F01F01_IS_WL')
@@ -1316,8 +1302,8 @@ class ApplicationTest < Minitest::Test
     root = FakeTaggedGroup.new('Modeling', 1, entities: [floor])
     Sketchup.active_model = model
     model.selection = [root]
-    assert application.capture_group_target('modeling')[:ok]
-    assert application.inspect_selected_group('modeling')[:ok]
+    assert capture_target(application, 'modeling', Sketchup.active_model.selection.first)[:ok]
+    assert complete_inspection(application, 'modeling')[:ok]
 
     result = application.cleanup_tag_merges('modeling', ['3'])
 
@@ -1345,8 +1331,8 @@ class ApplicationTest < Minitest::Test
     root = FakeTaggedGroup.new('Modeling', 1, entities: [floor])
     Sketchup.active_model = model
     model.selection = [root]
-    assert application.capture_group_target('modeling')[:ok]
-    assert application.inspect_selected_group('modeling')[:ok]
+    assert capture_target(application, 'modeling', Sketchup.active_model.selection.first)[:ok]
+    assert complete_inspection(application, 'modeling')[:ok]
 
     result = application.cleanup_tag_merges('modeling', ['3'])
 
@@ -1601,8 +1587,21 @@ class ApplicationTest < Minitest::Test
   private
 
   def capture_target(application, role, target)
-    Sketchup.active_model.selection = [target]
-    application.capture_group_target(role)
+    model = Sketchup.active_model
+    return { ok: false, message: 'target missing' } unless model && target
+
+    model.register_entity(target) if model.respond_to?(:register_entity)
+    application.choose_group_target(role, target.persistent_id)
+  end
+
+  def complete_inspection(application, inspection_type = 'modeling', rule_ids = nil)
+    started = application.start_selected_group_inspection(rule_ids, inspection_type)
+    return started unless started[:ok]
+
+    loop do
+      event = application.advance_modeling_inspection
+      return event[:inspection] || event if event[:completed]
+    end
   end
 
   def entity(type, name = '')
