@@ -6,12 +6,9 @@ require_relative 'material_transparency_cache'
 module SeoulSpaceVerify
   class ModelingMaterialService
     def remove_edge_materials(root)
-      mutate_entities(root) do |entity|
-        next false unless entity_type(entity) == 'Edge' && material?(entity)
-
-        entity.material = nil
-        true
-      end
+      seen_definitions = {}
+      remove_edge_materials_from_group(root) +
+        remove_edge_materials_from_component_definitions(root, seen_definitions)
     end
 
     def remove_back_material(root, entity_id)
@@ -48,15 +45,55 @@ module SeoulSpaceVerify
 
     private
 
-    def mutate_entities(group, &block)
-      count = 0
+    def remove_edge_materials_from_group(group)
+      entities = group.entities.to_a
+      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
 
-      group.entities.each do |entity|
-        count += 1 if block.call(entity)
-        count += mutate_entities(entity, &block) if entity_type(entity) == 'Group'
+      unless child_groups.empty?
+        return child_groups.sum { |child| remove_edge_materials_from_group(child) }
       end
+      return 0 unless solid?(group)
 
+      remove_edge_materials_from_entities(entities)
+    end
+
+    def remove_edge_materials_from_component_definitions(root, seen_definitions)
+      count = 0
+      traverse_component_definitions(root.entities.to_a, seen_definitions) do |entities|
+        count += remove_edge_materials_from_entities(entities)
+      end
       count
+    end
+
+    def traverse_component_definitions(entities, seen_definitions, &block)
+      Array(entities).each do |entity|
+        case entity_type(entity)
+        when 'Group'
+          next unless entity.respond_to?(:entities)
+
+          traverse_component_definitions(entity.entities.to_a, seen_definitions, &block)
+        when 'ComponentInstance'
+          definition = entity.definition if entity.respond_to?(:definition)
+          next unless definition&.respond_to?(:entities)
+
+          key = component_definition_key(definition, entity)
+          next if seen_definitions[key]
+
+          seen_definitions[key] = true
+          definition_entities = definition.entities.to_a
+          yield(definition_entities) if solid?(entity)
+          traverse_component_definitions(definition_entities, seen_definitions, &block)
+        end
+      end
+    end
+
+    def remove_edge_materials_from_entities(entities)
+      Array(entities).count do |entity|
+        next false unless entity_type(entity) == 'Edge' && material?(entity)
+
+        entity.material = nil
+        true
+      end
     end
 
     def inherit_from_group(group, inherited_material, transparency)
@@ -139,6 +176,30 @@ module SeoulSpaceVerify
 
     def empty_inheritance_result
       { painted_faces: 0, painted_back_faces: 0, cleared_groups: 0 }
+    end
+
+    def component_definition_key(definition, instance)
+      if definition.respond_to?(:persistent_id)
+        persistent_id = definition.persistent_id
+        return [:definition_persistent_id, persistent_id.to_s] if persistent_id && persistent_id.to_i != 0
+      end
+      if definition.respond_to?(:guid)
+        guid = definition.guid.to_s
+        return [:definition_guid, guid] unless guid.empty?
+      end
+
+      [:definition_object, definition.object_id]
+    rescue StandardError
+      [:instance, entity_identifier(instance)]
+    end
+
+    def solid?(entity)
+      definition = entity.definition if entity.respond_to?(:definition)
+      return definition.manifold? if definition&.respond_to?(:manifold?)
+
+      entity.respond_to?(:manifold?) && entity.manifold?
+    rescue StandardError
+      false
     end
 
     def material?(entity)
