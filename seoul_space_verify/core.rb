@@ -145,12 +145,6 @@ module SeoulSpaceVerify
       main_dialog.show
     end
 
-    def close_dialog
-      @main_dialog&.close
-      @main_dialog = nil
-      @application = nil
-    end
-
     def register_ui
       return if @ui_registered
 
