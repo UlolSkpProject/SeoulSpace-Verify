@@ -596,11 +596,15 @@ module SeoulSpaceVerify
     end
 
     def disable_all_soft_edges(root)
-      disable_soft_edges_in_group(root, nil)
+      seen_definitions = {}
+      disable_soft_edges_in_group(root, nil) +
+        disable_soft_edges_in_component_definitions(root, nil, seen_definitions)
     end
 
     def remove_all_unnecessary_edges(root)
-      remove_unnecessary_edges_in_group(root, nil)
+      seen_definitions = {}
+      remove_unnecessary_edges_in_group(root, nil) +
+        remove_unnecessary_edges_in_component_definitions(root, nil, seen_definitions)
     end
 
     private
@@ -691,6 +695,106 @@ module SeoulSpaceVerify
       end
 
       unnecessary_edges.length
+    end
+
+    def disable_soft_edges_in_component_definitions(root, inherited_material, seen_definitions)
+      count = 0
+      each_unique_solid_component_definition(
+        root,
+        inherited_material,
+        seen_definitions
+      ) do |_instance, _definition, entities, effective_material, _path|
+        entities.each do |entity|
+          next unless entity_type(entity) == 'Edge'
+          next unless @modeling_edge_inspector.classification(entity, effective_material) == :soft_edge
+          raise 'Soft Edge 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
+
+          entity.soft = false
+          count += 1
+        end
+      end
+      count
+    end
+
+    def remove_unnecessary_edges_in_component_definitions(root, inherited_material, seen_definitions)
+      count = 0
+      each_unique_solid_component_definition(
+        root,
+        inherited_material,
+        seen_definitions
+      ) do |_instance, _definition, entities, effective_material, _path|
+        unnecessary_edges = entities.select do |entity|
+          entity_type(entity) == 'Edge' &&
+            @modeling_edge_inspector.classification(entity, effective_material) == :unnecessary_edge
+        end
+        next if unnecessary_edges.empty?
+
+        raise '불필요 Edge를 일괄 제거할 수 없습니다.' unless entities.respond_to?(:erase_entities)
+
+        entities.erase_entities(unnecessary_edges)
+        count += unnecessary_edges.length
+      end
+      count
+    end
+
+    def each_unique_solid_component_definition(root, inherited_material = nil, seen_definitions = {}, &block)
+      return unless root&.respond_to?(:entities)
+
+      effective_material = material?(root) ? root.material : inherited_material
+      traverse_component_definitions(
+        root.entities.to_a,
+        effective_material,
+        [entity_name(root)],
+        seen_definitions,
+        &block
+      )
+    end
+
+    def traverse_component_definitions(entities, inherited_material, path, seen_definitions, &block)
+      Array(entities).each do |entity|
+        case entity_type(entity)
+        when 'Group'
+          next unless entity.respond_to?(:entities)
+
+          effective_material = material?(entity) ? entity.material : inherited_material
+          traverse_component_definitions(
+            entity.entities.to_a,
+            effective_material,
+            path + [entity_name(entity)],
+            seen_definitions,
+            &block
+          )
+        when 'ComponentInstance'
+          definition = component_definition(entity)
+          next unless definition&.respond_to?(:entities)
+
+          definition_key = component_definition_key(definition, entity)
+          next if seen_definitions[definition_key]
+
+          seen_definitions[definition_key] = true
+          effective_material = material?(entity) ? entity.material : inherited_material
+          definition_entities = definition.entities.to_a
+          component_path = path + [component_definition_name(definition, entity)]
+
+          if solid?(entity)
+            yield(
+              entity,
+              definition,
+              definition_entities,
+              effective_material,
+              component_path
+            )
+          end
+
+          traverse_component_definitions(
+            definition_entities,
+            effective_material,
+            component_path,
+            seen_definitions,
+            &block
+          )
+        end
+      end
     end
 
     def build_rules
@@ -1090,39 +1194,57 @@ module SeoulSpaceVerify
       contexts.each do |context|
         next unless context[:leaf] && context[:solid]
 
-        context[:entities].each do |entity|
-          next unless entity_type(entity) == 'Edge'
+        inspect_edge_entities(
+          context[:entities],
+          context[:effective_material],
+          context[:path]
+        )
+      end
 
+      root_context = contexts.find { |context| context[:depth].zero? } || contexts.first
+      return unless root_context
+
+      each_unique_solid_component_definition(
+        root_context[:group],
+        root_context[:inherited_material]
+      ) do |_instance, _definition, entities, effective_material, path|
+        inspect_edge_entities(entities, effective_material, path)
+      end
+    end
+
+    def inspect_edge_entities(entities, effective_material, path)
+      Array(entities).each do |entity|
+        next unless entity_type(entity) == 'Edge'
+
+        add_issue(
+          :edge,
+          'edge_material',
+          entity,
+          path,
+          'Edge 단위에 Material이 적용되어 있습니다.'
+        ) if material?(entity)
+
+        classification = @modeling_edge_inspector.classification(
+          entity,
+          effective_material
+        )
+        case classification
+        when :soft_edge
           add_issue(
             :edge,
-            'edge_material',
+            'soft_edge',
             entity,
-            context[:path],
-            'Edge 단위에 Material이 적용되어 있습니다.'
-          ) if material?(entity)
-
-          classification = @modeling_edge_inspector.classification(
-            entity,
-            context[:effective_material]
+            path,
+            '재질 또는 Texture Mapping 경계 Edge에 Soft가 적용되어 있습니다.'
           )
-          case classification
-          when :soft_edge
-            add_issue(
-              :edge,
-              'soft_edge',
-              entity,
-              context[:path],
-              '재질 또는 Texture Mapping 경계 Edge에 Soft가 적용되어 있습니다.'
-            )
-          when :unnecessary_edge
-            add_issue(
-              :edge,
-              'unnecessary_edge',
-              entity,
-              context[:path],
-              '동일한 재질과 동등한 Texture Mapping 사이에 불필요한 Edge가 있습니다.'
-            )
-          end
+        when :unnecessary_edge
+          add_issue(
+            :edge,
+            'unnecessary_edge',
+            entity,
+            path,
+            '동일한 재질과 동등한 Texture Mapping 사이에 불필요한 Edge가 있습니다.'
+          )
         end
       end
     end
