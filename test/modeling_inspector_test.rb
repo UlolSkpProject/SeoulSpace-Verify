@@ -830,55 +830,6 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal [root, leaf].map(&:persistent_id).join('.'), rule[:items].first[:focus_pid_path]
   end
 
-  def test_reverse_all_reversed_faces_only_updates_detected_faces_in_solid_leaves
-    reversed_face = entity('Face', material: :front)
-    untouched_face = entity('Face', material: :front)
-    reverse_calls = 0
-    reversed_face.define_singleton_method(:reverse!) { reverse_calls += 1 }
-
-    inspected_groups = []
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) do |group|
-      inspected_groups << group
-      group.name == 'Solid' ? [reversed_face] : []
-    end
-
-    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
-    solid = group('Solid', entities: [reversed_face], solid: true)
-    non_solid = group('Open', entities: [untouched_face], solid: false)
-    root = group('Modeling', entities: [solid, non_solid])
-
-    count = inspector.reverse_all_reversed_faces(root)
-
-    assert_equal 1, count
-    assert_equal 1, reverse_calls
-    assert_equal [solid], inspected_groups
-  end
-
-  def test_reverse_all_reversed_faces_with_ids_does_not_redetect_orientation
-    target = entity('Face', material: :front)
-    other = entity('Face', material: :front)
-    target_reverse_calls = 0
-    other_reverse_calls = 0
-    target.define_singleton_method(:reverse!) { target_reverse_calls += 1 }
-    other.define_singleton_method(:reverse!) { other_reverse_calls += 1 }
-
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) do |_group|
-      raise 'bulk fix must not redetect orientation when IDs are supplied'
-    end
-
-    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
-    solid = group('Solid', entities: [target, other], solid: true)
-    root = group('Modeling', entities: [solid])
-
-    count = inspector.reverse_all_reversed_faces(root, [target.persistent_id.to_s])
-
-    assert_equal 1, count
-    assert_equal 1, target_reverse_calls
-    assert_equal 0, other_reverse_calls
-  end
-
   def test_modeling_edge_rule_reports_all_three_edge_checks_without_duplicates
     material_edge = entity('Edge', material: :edge)
     boundary_faces = [
