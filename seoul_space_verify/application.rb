@@ -42,31 +42,6 @@ module SeoulSpaceVerify
       @inspection_building_types = {}
     end
 
-    def capture_group_target(role, inspection_type = nil)
-      @inspection_type = normalize_inspection_type(inspection_type) if inspection_type
-      unless %w[bounding_box modeling rm].include?(role.to_s)
-        return bounding_box_target_error('지정할 Group 역할을 확인할 수 없습니다.')
-      end
-
-      model = Sketchup.active_model
-      return bounding_box_target_error('SketchUp 모델이 열려 있지 않습니다.') unless model
-
-      selection = model.selection
-      return bounding_box_target_error('SketchUp에서 Group 하나를 선택하세요.') if selection.nil? || selection.empty?
-      return bounding_box_target_error('Group을 하나만 선택하세요.') unless selection.length == 1
-      if selection.first.respond_to?(:typename) && selection.first.typename.to_s == 'ComponentInstance'
-        return bounding_box_target_error('Component는 지정할 수 없습니다. Group을 선택하세요.')
-      end
-      return bounding_box_target_error('선택한 항목이 Group이 아닙니다.') unless group?(selection.first)
-      return bounding_box_target_error('Outliner의 최상위 Group을 선택하세요.') unless top_level_group?(selection.first, model)
-
-      assign_group_target(role, selection.first)
-    rescue StandardError => e
-      bounding_box_target_error("Group을 지정할 수 없습니다: #{e.message}")
-    end
-
-    alias capture_bounding_box_target capture_group_target
-
     def group_target_options(role, inspection_type = nil)
       @inspection_type = normalize_inspection_type(inspection_type) if inspection_type
       role = role.to_s
@@ -234,44 +209,6 @@ module SeoulSpaceVerify
       }
     rescue StandardError => e
       selection_error("선택 항목을 확인할 수 없습니다: #{e.message}")
-    end
-
-    def inspect_selected_group(inspection_type = nil)
-      @inspection_type = normalize_inspection_type(inspection_type)
-      @overlap_scope = 'all'
-      selection_state = selection_payload(@inspection_type)
-      return selection_state unless selection_state[:ok]
-
-      if @inspection_type == 'bounding_box'
-        root = @bounding_box_target[:entity]
-        unless valid_bounding_box_target?(@modeling_target, Sketchup.active_model)
-          return selection_error('전체 Bounding Box 점검에는 Modeling Group을 지정하세요.')
-        end
-        modeling_root = @modeling_target[:entity]
-        paths = bounding_box_target_paths
-        result = bounding_box_inspector.inspect(root, modeling_root, paths)
-        @inspected_modeling_root = modeling_root
-        @inspected_bounding_box_paths = paths
-      else
-        root = target_for(@inspection_type)[:entity]
-        result = @inspector.inspect(
-          root,
-          target_ancestor_path(@inspection_type),
-          nil,
-          @inspection_type,
-          @overlap_scope
-        )
-        @inspected_modeling_root = nil
-      end
-      @inspected_root = root
-      @inspection_rule_ids = nil
-      @inspection_rule_ids_by_type[@inspection_type] = nil
-      result
-    rescue StandardError => e
-      {
-        ok: false,
-        message: "#{inspection_label} 점검 중 오류가 발생했습니다: #{e.message}"
-      }
     end
 
     def start_selected_group_inspection(
@@ -913,11 +850,6 @@ module SeoulSpaceVerify
       @overlay_service ||= OverlapOverlayService.new
     end
 
-    def active_instance_path
-      model = Sketchup.active_model
-      @inspected_ancestor_path = model&.active_path&.to_a || []
-    end
-
     def inspected_ancestor_path
       @inspected_ancestor_path || []
     end
@@ -1305,11 +1237,6 @@ module SeoulSpaceVerify
 
     def inspection_label(inspection_type = @inspection_type)
       INSPECTION_TYPES.fetch(normalize_inspection_type(inspection_type))
-    end
-
-    def active_selection
-      model = Sketchup.active_model
-      model&.selection
     end
 
     def group?(entity)
