@@ -71,10 +71,6 @@ module SeoulSpaceVerify
             @application.clear_group_target(role, inspection_type)
           )
         end
-        dlg.add_action_callback('captureGroupTarget') do |_context, role, inspection_type|
-          cancel_inspection
-          execute('renderSelection', @application.capture_group_target(role, inspection_type))
-        end
         dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope, building_type|
           push_inspection(rule_ids, inspection_type, overlap_scope, building_type)
         end
