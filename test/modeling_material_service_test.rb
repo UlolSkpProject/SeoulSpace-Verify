@@ -10,8 +10,25 @@ class ModelingMaterialServiceTest < Minitest::Test
     :back_material,
     :entities,
     :persistent_id,
+    :manifold,
+    :definition,
     keyword_init: true
-  )
+  ) do
+    def manifold?
+      manifold == true
+    end
+  end
+
+  FakeDefinition = Struct.new(
+    :entities,
+    :persistent_id,
+    :manifold,
+    keyword_init: true
+  ) do
+    def manifold?
+      manifold == true
+    end
+  end
   FakeMaterial = Struct.new(:alpha, :texture, :use_alpha, keyword_init: true) do
     def use_alpha?
       use_alpha == true
@@ -23,22 +40,52 @@ class ModelingMaterialServiceTest < Minitest::Test
     @service = SeoulSpaceVerify::ModelingMaterialService.new
   end
 
-  def test_removes_edge_materials_recursively_without_entering_components
-    nested_edge = entity('Edge', material: :red)
-    nested_group = entity('Group', entities: [nested_edge])
-    root_edge = entity('Edge', material: :blue)
-    default_edge = entity('Edge')
+  def test_removes_edge_materials_only_from_leaf_solids_and_unique_solid_component_definitions
+    solid_edge = entity('Edge', material: :red)
+    solid_leaf = entity('Group', entities: [solid_edge], manifold: true)
+
+    non_solid_edge = entity('Edge', material: :orange)
+    non_solid_leaf = entity('Group', entities: [non_solid_edge])
+
+    parent_raw_edge = entity('Edge', material: :blue)
+
     component_edge = entity('Edge', material: :green)
-    component = entity('ComponentInstance', entities: [component_edge])
-    root = entity('Group', entities: [nested_group, root_edge, default_edge, component])
+    component_definition = FakeDefinition.new(
+      entities: [component_edge],
+      persistent_id: 900,
+      manifold: true
+    )
+    first_component = entity('ComponentInstance', definition: component_definition)
+    second_component = entity('ComponentInstance', definition: component_definition)
+
+    ignored_component_edge = entity('Edge', material: :yellow)
+    ignored_definition = FakeDefinition.new(
+      entities: [ignored_component_edge],
+      persistent_id: 901,
+      manifold: false
+    )
+    non_solid_component = entity('ComponentInstance', definition: ignored_definition)
+
+    root = entity(
+      'Group',
+      entities: [
+        parent_raw_edge,
+        solid_leaf,
+        non_solid_leaf,
+        first_component,
+        second_component,
+        non_solid_component
+      ]
+    )
 
     removed = @service.remove_edge_materials(root)
 
     assert_equal 2, removed
-    assert_nil root_edge.material
-    assert_nil nested_edge.material
-    assert_nil default_edge.material
-    assert_equal :green, component_edge.material
+    assert_nil solid_edge.material
+    assert_nil component_edge.material
+    assert_equal :blue, parent_raw_edge.material
+    assert_equal :orange, non_solid_edge.material
+    assert_equal :yellow, ignored_component_edge.material
   end
 
   def test_removes_one_back_material_by_entity_id
@@ -158,14 +205,23 @@ class ModelingMaterialServiceTest < Minitest::Test
 
   private
 
-  def entity(type, material: nil, back_material: nil, entities: [])
+  def entity(
+    type,
+    material: nil,
+    back_material: nil,
+    entities: [],
+    manifold: false,
+    definition: nil
+  )
     @next_id += 1
     FakeEntity.new(
       typename: type,
       material: material,
       back_material: back_material,
       entities: entities,
-      persistent_id: @next_id
+      persistent_id: @next_id,
+      manifold: manifold,
+      definition: definition
     )
   end
 end
