@@ -197,7 +197,7 @@ class ApplicationTest < Minitest::Test
     end
   end
   FakeMaterialService = Struct.new(:removed_count) do
-    attr_reader :last_root, :last_entity
+    attr_reader :last_root, :last_entity, :last_entity_id
 
     def remove_edge_materials(root)
       @last_root = root
@@ -207,6 +207,23 @@ class ApplicationTest < Minitest::Test
     def remove_back_material_entity(entity)
       @last_entity = entity
       removed_count
+    end
+
+    def inherit_group_material(root, entity_id)
+      @last_root = root
+      @last_entity_id = entity_id
+      inheritance_result
+    end
+
+    def inherit_all_group_materials(root)
+      @last_root = root
+      inheritance_result
+    end
+
+    private
+
+    def inheritance_result
+      { painted_faces: removed_count, painted_back_faces: 0, cleared_groups: 1 }
     end
   end
 
@@ -1175,6 +1192,40 @@ class ApplicationTest < Minitest::Test
     assert_equal second, material_service.last_entity
     assert_equal ['material'], rerun_rule_ids
     assert_equal inspection, result[:inspection]
+  end
+
+  def test_group_material_inheritance_only_reruns_material_rule
+    rerun_rule_ids = []
+    inspection = {
+      ok: true,
+      passed: true,
+      issue_count: 0,
+      rules: [{ id: 'material', count: 0, items: [] }]
+    }
+    inspector = FakeInspector.new(inspection)
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids << rule_ids
+      inspection
+    end
+    material_service = FakeMaterialService.new(2)
+    application = SeoulSpaceVerify::Application.new(inspector, material_service)
+    modeling = entity('Group', 'Modeling')
+    model = FakeModel.new([modeling])
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    complete_inspection(application)
+    rerun_rule_ids.clear
+
+    single = application.inherit_group_material('123', 'modeling')
+    all = application.inherit_all_group_materials('modeling')
+
+    assert single[:ok]
+    assert single[:partial_inspection]
+    assert all[:ok]
+    assert all[:partial_inspection]
+    assert_equal [%w[material], %w[material]], rerun_rule_ids
+    assert_equal '123', material_service.last_entity_id
+    assert_same modeling, material_service.last_root
   end
 
   def test_reversed_face_bulk_fix_requires_current_result_ids

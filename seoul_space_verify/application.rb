@@ -645,7 +645,12 @@ module SeoulSpaceVerify
     end
 
     def inherit_group_material(entity_id, inspection_type = nil)
-      perform_model_operation('Inherit Group Material', inspection_type) do |root|
+      perform_model_operation(
+        'Inherit Group Material',
+        inspection_type,
+        'Material',
+        rerun_rule_ids: ['material']
+      ) do |root|
         result = material_service.inherit_group_material(root, entity_id)
         result.merge(
           message: inheritance_message(result)
@@ -654,7 +659,12 @@ module SeoulSpaceVerify
     end
 
     def inherit_all_group_materials(inspection_type = nil)
-      perform_model_operation('Inherit All Group Materials', inspection_type) do |root|
+      perform_model_operation(
+        'Inherit All Group Materials',
+        inspection_type,
+        'Material',
+        rerun_rule_ids: ['material']
+      ) do |root|
         result = material_service.inherit_all_group_materials(root)
         result.merge(
           message: inheritance_message(result)
