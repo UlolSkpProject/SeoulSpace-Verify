@@ -17,16 +17,23 @@ class UIMainMarkupTest < Minitest::Test
     refute_match(/<svg\b/i, html)
   end
 
-  def test_reversed_face_and_solid_overlap_guidance_are_visible_for_modeling_and_rm
+  def test_reversed_face_and_solid_overlap_guidance_use_transparent_single_line_tooltips
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
-    assert_equal 2, html.scan('형상이 복잡할수록 처리 시간이 길어질 수 있습니다.').length
-    assert_equal 2, html.scan('Solid가 많을 경우 처리 시간이 상당히 길어질 수 있습니다.').length
-    assert_equal 2, html.scan('class="option-duration"').length
-    assert_equal 2, html.scan('class="option-duration severe"').length
-    assert_includes style, '.inspection-option .option-duration'
-    assert_includes style, '.inspection-option .option-duration.severe'
+    assert_equal 4, html.scan('형상이 복잡할수록 처리 시간이 길어질 수 있습니다.').length
+    assert_equal 4, html.scan('Solid가 많을 경우 처리 시간이 상당히 길어질 수 있습니다.').length
+    assert_equal 2, html.scan('class="duration-tooltip"').length
+    assert_equal 2, html.scan('class="duration-tooltip severe"').length
+    assert_equal 4, html.scan('>⌚</span>').length
+    assert_includes style, '--duration-color: #d6b96f;'
+    assert_includes style, '--duration-color: #e39a6d;'
+    assert_match(/\.duration-tooltip\s*\{[^}]*color:\s*var\(--duration-color\);/m, style)
+    assert_match(/\.duration-tooltip\s*\{[^}]*background:\s*transparent;/m, style)
+    assert_match(/\.duration-tooltip::after\s*\{[^}]*color:\s*var\(--duration-color\);/m, style)
+    assert_match(/\.duration-tooltip::after\s*\{[^}]*white-space:\s*nowrap;/m, style)
+    assert_includes style, '.duration-tooltip:hover::after,'
+    assert_includes style, '.duration-tooltip:focus-visible::after'
     assert_includes style, '.inspection-option > span > .inspection-scope-select'
     assert_match(/\.inspection-option > span > \.inspection-scope-select\s*\{[^}]*justify-self:\s*end;/, style)
   end
@@ -39,9 +46,9 @@ class UIMainMarkupTest < Minitest::Test
     assert_equal 2, html.scan('<strong>Solid여부 확인</strong>').length
     assert_equal 2, html.scan('<small>Face와 Group에 적용된 재질 확인</small>').length
     assert_equal 2, html.scan('<small>Material, Soft Edge, 불필요 Edge 확인</small>').length
-    assert_equal 2, html.scan('<strong>Face 방향 검사</strong><small>Reversed Face 확인</small>').length
-    assert_match(/for="check-solid-overlap"[^>]*><strong>Solid 겹침 검사<\/strong><\/label><select id="solid-overlap-scope"/, html)
-    assert_match(/for="check-rm-solid-overlap"[^>]*><strong>Solid 겹침 검사<\/strong><\/label><select id="rm-solid-overlap-scope"/, html)
+    assert_equal 2, html.scan('<span class="inspection-option-name"><strong>Face 방향 검사</strong><span class="duration-tooltip"').length
+    assert_match(/for="check-solid-overlap"[^>]*><span class="inspection-option-name"><strong>Solid 겹침 검사<\/strong><span class="duration-tooltip severe".*?<\/span><\/label><select id="solid-overlap-scope"/, html)
+    assert_match(/for="check-rm-solid-overlap"[^>]*><span class="inspection-option-name"><strong>Solid 겹침 검사<\/strong><span class="duration-tooltip severe".*?<\/span><\/label><select id="rm-solid-overlap-scope"/, html)
     assert_includes html, 'id="rm-modeling-overlap-description">RM과 모델링간의 검사</small>'
     assert_includes html, 'id="rm-modeling-overlap-warning" class="option-dependency-warning" hidden>'
     assert_match(/\.inspection-option > span > \.option-dependency-warning\s*\{[^}]*grid-column:\s*1 \/ -1;/, style)
@@ -498,7 +505,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "document.getElementById('rm-modeling-overlap-warning')"
     assert_includes script, "document.getElementById('bounding-box-model-bounds-warning')"
     assert_includes script, 'warning.hidden = !!targetSelections.modeling;'
-    assert_includes style, '.inspection-option > span > small:not(.option-duration):not(.option-dependency-warning)'
+    assert_includes style, '.inspection-option > span > small:not(.option-dependency-warning)'
     assert_includes style, 'text-align: right;'
   end
 
