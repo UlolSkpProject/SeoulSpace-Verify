@@ -16,6 +16,7 @@
           <span>Modeling, RM, Bounding Box와 미사용 모델 항목을 점검합니다.</span>
         </div>
       </div>
+      <p id="selection-message" class="message header-message" role="status" title="드래그하여 텍스트 선택 후 복사"></p>
       <div class="model-file" aria-live="polite">
         <span>현재 모델</span>
         <strong id="model-filename" title="현재 모델 파일명">확인 중...</strong>
@@ -28,9 +29,9 @@
           <div class="section-heading">
             <div>
               <p class="section-label">TARGET GROUP</p>
-              <h2 id="selection-title">Group 선택</h2>
-              <p id="selection-guide" class="selection-guide">버튼을 눌러 Outliner의 최상위 Group 중 하나를 역할별로 지정하세요.</p>
+              <div class="selection-heading-copy"><h2 id="selection-title">Group 선택</h2><p id="selection-guide" class="selection-guide">버튼을 눌러 Outliner의 최상위 Group 중 하나를 역할별로 지정하세요.</p></div>
             </div>
+            <span class="building-type-controls"><label for="building-type">공간구분</label><select id="building-type" class="building-type-select" aria-label="검사 공간 구분" disabled><option value="">선택</option><option value="subway">지하철</option><option value="public">공공기관</option></select></span>
           </div>
           <div class="target-controls">
           <div class="target-row" data-target-role="modeling">
@@ -49,21 +50,22 @@
             <button class="secondary-button target-capture-button" data-capture-role="bounding_box" type="button" aria-label="Bounding Box Group 선택">그룹 선택</button>
           </div>
           </div>
-          <p id="selection-message" class="message" role="status" title="드래그하여 텍스트 선택 후 복사"></p>
         </section>
 
         <section id="inspection-options" class="inspection-options" aria-labelledby="inspection-options-title">
-          <div class="inspection-label-row">
-            <p class="section-label">INSPECTION</p>
-          </div>
           <div class="inspection-heading-row">
-            <div class="inspection-heading-copy"><h2 id="inspection-options-title">점검 항목 선택</h2><small>검사할 카드를 체크하고 세부 항목을 선택하세요.</small></div>
-            <span class="building-type-controls"><label for="building-type">공간구분</label><select id="building-type" class="building-type-select" aria-label="검사 공간 구분" disabled><option value="">선택</option><option value="subway">지하철</option><option value="public">공공기관</option></select></span>
+            <div><p class="section-label">INSPECTION</p><div class="inspection-heading-copy"><h2 id="inspection-options-title">점검 항목 선택</h2><small>검사할 카드를 체크하고 세부 항목을 선택하세요.</small></div></div>
+            <div class="inspection-run">
+              <span id="overall-status" class="status"><i aria-hidden="true"></i> 선택 필요</span>
+              <button id="cancel-inspection-button" class="secondary-button" type="button" hidden>검사 취소</button>
+              <button id="inspect-button" class="primary-button" type="button" disabled>점검 실행</button>
+            </div>
           </div>
           <div id="inspection-option-grid" class="inspection-option-grid" role="group" aria-label="점검 항목">
             <article class="inspection-type-card" data-card-type="modeling">
               <div class="inspection-type-heading">
                 <label><input id="target-check-modeling" data-target-check type="checkbox" value="modeling" disabled><span>Modeling 검사</span></label>
+                <small class="card-rule-count" data-option-count="modeling">4 / 6개 선택</small>
               </div>
               <div class="inspection-type-rules">
                 <label class="inspection-option" for="check-solid-leaf"><input id="check-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>Solid여부 확인</strong></span></label>
@@ -78,12 +80,12 @@
                   </span>
                 </div>
               </div>
-              <small class="card-rule-count" data-option-count="modeling">4 / 6개 선택</small>
               <button id="nav-modeling" class="inspection-view-button" data-inspection-type="modeling" type="button" aria-pressed="false" disabled>결과 보기</button>
             </article>
             <article class="inspection-type-card" data-card-type="rm">
               <div class="inspection-type-heading">
                 <label><input id="target-check-rm" data-target-check type="checkbox" value="rm" disabled><span>RM 검사</span></label>
+                <small class="card-rule-count" data-option-count="rm">5 / 8개 선택</small>
               </div>
               <div class="inspection-type-rules">
                 <label class="inspection-option" for="check-rm-solid-leaf"><input id="check-rm-solid-leaf" data-inspection-rule type="checkbox" value="solid_leaf" checked><span><strong>Solid여부 확인</strong></span></label>
@@ -103,12 +105,12 @@
                   <span><label for="check-rm-modeling-overlap"><strong>Modeling과 겹침 검사</strong></label><small id="rm-modeling-overlap-description">RM과 모델링간의 검사</small><small id="rm-modeling-overlap-warning" class="option-dependency-warning" hidden>Modeling Group을 선택해야 검사할 수 있습니다.</small></span>
                 </div>
               </div>
-              <small class="card-rule-count" data-option-count="rm">5 / 8개 선택</small>
               <button id="nav-rm" class="inspection-view-button" data-inspection-type="rm" type="button" aria-pressed="false" disabled>결과 보기</button>
             </article>
             <article class="inspection-type-card" data-card-type="bounding_box">
               <div class="inspection-type-heading">
                 <label><input id="target-check-bounding-box" data-target-check type="checkbox" value="bounding_box" disabled><span>Bounding Box 검사</span></label>
+                <small class="card-rule-count" data-option-count="bounding_box">5 / 5개 선택</small>
               </div>
               <div class="inspection-type-rules">
                 <label class="inspection-option" for="check-bounding-box-solid-aabb"><input id="check-bounding-box-solid-aabb" data-inspection-rule type="checkbox" value="bounding_box_solid_aabb" checked><span><strong>SolidGroup AABB</strong></span></label>
@@ -117,7 +119,6 @@
                 <label class="inspection-option" for="check-bounding-box-tag"><input id="check-bounding-box-tag" data-inspection-rule type="checkbox" value="bounding_box_tag" checked><span><strong>태그 확인</strong></span></label>
                 <label class="inspection-option" for="check-bounding-box-model-bounds"><input id="check-bounding-box-model-bounds" data-inspection-rule type="checkbox" value="bounding_box_model_bounds" checked><span><strong>Bounds 일치</strong><small id="bounding-box-model-bounds-description">모델링과의 크기 비교</small><small id="bounding-box-model-bounds-warning" class="option-dependency-warning" hidden>Modeling Group을 선택해야 검사할 수 있습니다.</small></span></label>
               </div>
-              <small class="card-rule-count" data-option-count="bounding_box">5 / 5개 선택</small>
               <button id="nav-bounding-box" class="inspection-view-button" data-inspection-type="bounding_box" type="button" aria-pressed="false" disabled>결과 보기</button>
             </article>
             <article class="inspection-type-card inspection-type-card-wide" data-card-type="unused">
@@ -129,11 +130,6 @@
                 <button id="nav-unused" class="inspection-view-button" data-inspection-type="unused" type="button" aria-pressed="false" disabled>결과 보기</button>
               </div>
             </article>
-          </div>
-          <div class="inspection-run">
-            <span id="overall-status" class="status"><i aria-hidden="true"></i> 선택 필요</span>
-            <button id="cancel-inspection-button" class="secondary-button" type="button" hidden>검사 취소</button>
-            <button id="inspect-button" class="primary-button" type="button" disabled>점검 실행</button>
           </div>
         </section>
 

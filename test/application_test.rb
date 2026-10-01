@@ -594,6 +594,15 @@ class ApplicationTest < Minitest::Test
     assert_equal '저장되지 않은 모델', @application.selection_payload[:model_filename]
   end
 
+  def test_selection_payload_hides_missing_modeling_target_warning
+    Sketchup.active_model = FakeModel.new([])
+
+    payload = @application.selection_payload('modeling')
+
+    refute payload[:ok]
+    assert_nil payload[:message]
+  end
+
   def test_selection_payload_defaults_building_type_from_model_filename
     model = FakeModel.new([])
     Sketchup.active_model = model

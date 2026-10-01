@@ -46,8 +46,11 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes html, 'id="rm-modeling-overlap-warning" class="option-dependency-warning" hidden>'
     assert_match(/\.inspection-option > span > \.option-dependency-warning\s*\{[^}]*grid-column:\s*1 \/ -1;/, style)
     assert_includes html, '<div class="inspection-heading-copy"><h2 id="inspection-options-title">점검 항목 선택</h2><small>검사할 카드를 체크하고 세부 항목을 선택하세요.</small></div>'
-    assert_match(/<div class="inspection-label-row">\s*<p class="section-label">INSPECTION<\/p>\s*<\/div>\s*<div class="inspection-heading-row">/m, html)
-    assert_includes html, '<span class="building-type-controls"><label for="building-type">공간구분</label><select'
+    assert_includes html, '<div class="selection-heading-copy"><h2 id="selection-title">Group 선택</h2><p id="selection-guide" class="selection-guide">'
+    assert_match(/<div class="inspection-heading-row">\s*<div><p class="section-label">INSPECTION<\/p><div class="inspection-heading-copy">/m, html)
+    assert_match(/<section class="selection-card".*?<div class="section-heading">.*?<span class="building-type-controls"><label for="building-type">공간구분<\/label><select/m, html)
+    assert_match(/<div class="inspection-heading-row">.*?<div class="inspection-run">.*?id="overall-status".*?id="inspect-button"/m, html)
+    assert_match(/\.selection-heading-copy,\s*\.inspection-heading-copy\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*baseline;[^}]*gap:\s*10px;/m, style)
     assert_match(/\.building-type-controls\s*\{[^}]*display:\s*flex;/, style)
     assert_match(/\.inspection-heading-row\s*\{[^}]*align-items:\s*flex-end;/, style)
     assert_match(/\.building-type-select\s*\{[^}]*width:\s*148px;[^}]*height:\s*30px;/, style)
@@ -89,6 +92,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes html, 'Orphan Definition, 미사용 재질, 태그, Environment, Style'
     assert_includes html, 'id="nav-unused"'
     assert_match(/\.inspection-type-card-wide\s*\{[^}]*grid-column:\s*1 \/ -1;/m, style)
+    assert_match(/\.unused-inspection-option > span\s*\{[^}]*display:\s*flex;[^}]*align-items:\s*baseline;[^}]*gap:\s*10px;/m, style)
     assert_includes script, "return inspectionTypeSelected('unused') ? ['unused_items'] : [];"
     assert_includes script, "'orphan_definitions'"
     assert_includes script, "'unused_materials'"
@@ -149,6 +153,12 @@ class UIMainMarkupTest < Minitest::Test
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     assert_match(/id="selection-message"[^>]*title="드래그하여 텍스트 선택 후 복사"/, html)
+    assert_match(/<header class="app-header">.*?id="selection-message" class="message header-message".*?<div class="model-file"/m, html)
+    assert_match(/\.app-header\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:/m, style)
+    assert_match(/\.app-header\s*\{[^}]*padding:\s*7px 20px;/m, style)
+    assert_match(/\.app-header \.header-message\s*\{[^}]*grid-column:\s*2;[^}]*text-align:\s*center;/m, style)
+    assert_match(/\.workspace-footer\s*\{[^}]*padding:\s*6px 20px 6px 28px;/m, style)
+    refute_match(/\.inspection-run\s*\{[^}]*border-top:/m, style)
     assert_match(/id="results-action-message"[^>]*title="드래그하여 텍스트 선택 후 복사"/, html)
     assert_match(/id="group-picker-error"[^>]*title="드래그하여 텍스트 선택 후 복사"/, html)
     refute_match(/id="(?:selection-message|results-action-message|group-picker-error)"[^>]*draggable=/, html)
@@ -422,6 +432,9 @@ class UIMainMarkupTest < Minitest::Test
     assert_equal 2, html.scan('<small>Material, Soft Edge, 불필요 Edge 확인</small>').length
     assert_includes html, 'data-option-count="modeling">4 / 6개 선택'
     assert_includes html, 'data-option-count="rm">5 / 8개 선택'
+    assert_match(/data-card-type="modeling".*?<div class="inspection-type-heading">.*?data-option-count="modeling".*?<div class="inspection-type-rules">/m, html)
+    assert_match(/data-card-type="rm".*?<div class="inspection-type-heading">.*?data-option-count="rm".*?<div class="inspection-type-rules">/m, html)
+    assert_match(/data-card-type="bounding_box".*?<div class="inspection-type-heading">.*?data-option-count="bounding_box".*?<div class="inspection-type-rules">/m, html)
     assert_includes html, 'value="door_contact" checked'
     assert_includes html, '<strong>Door 검사</strong><small>Door가 접하는 RM 개수 확인</small>'
     assert_includes script, "description: '선택한 RM 그룹의 Solid 여부, 재질, Edge, 태그와 Modeling 간 체적 겹침을 점검합니다.'"

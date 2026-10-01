@@ -223,7 +223,7 @@ module SeoulSpaceVerify
         building_type: ModelBuildingType.from_model(model),
         selection: root && entity_summary(root),
         targets: target_summaries(model),
-        message: root ? nil : "#{label} Group을 지정하세요."
+        message: (root || type == 'modeling') ? nil : "#{label} Group을 지정하세요."
       }
     rescue StandardError => e
       selection_error("선택 항목을 확인할 수 없습니다: #{e.message}")
