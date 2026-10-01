@@ -520,6 +520,54 @@ h2 {
   background: var(--background);
 }
 
+.inspection-type-card-wide {
+  grid-column: 1 / -1;
+}
+
+.unused-inspection-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.unused-inspection-option {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.unused-inspection-option input {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.unused-inspection-option span,
+.unused-inspection-option strong,
+.unused-inspection-option small {
+  display: block;
+}
+
+.unused-inspection-option strong {
+  font-size: 12px;
+}
+
+.unused-inspection-option small {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+.inspection-type-card-wide .inspection-view-button {
+  flex: 0 0 auto;
+  margin-top: 0;
+}
+
 .inspection-type-card.result-pass {
   border-color: rgba(62, 188, 113, 0.48);
   box-shadow: inset 0 0 0 1px rgba(62, 188, 113, 0.08);
@@ -1251,6 +1299,57 @@ h2 {
 
 .material-check .issue-list {
   background: rgba(23, 25, 24, 0.45);
+}
+
+.unused-item-list {
+  display: grid;
+  border-top: 1px solid var(--border);
+  background: rgba(23, 25, 24, 0.45);
+}
+
+.unused-item-row {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 38px;
+  padding: 8px 12px;
+  border-bottom: 1px solid rgba(55, 60, 56, 0.65);
+  cursor: pointer;
+}
+
+.unused-item-row:last-child {
+  border-bottom: 0;
+}
+
+.unused-item-row:hover {
+  background: var(--surface-raised);
+}
+
+.unused-item-row input,
+.unused-select-all input {
+  accent-color: var(--accent);
+}
+
+.unused-item-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.unused-item-detail {
+  color: var(--muted);
+  font-family: var(--mono-font);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.unused-select-all {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 10px;
+  cursor: pointer;
 }
 
 .issue-row {

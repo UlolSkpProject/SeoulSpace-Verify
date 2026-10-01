@@ -122,6 +122,7 @@ module SeoulSpaceVerify
   require_relative 'face_orientation_inspector'
   require_relative 'solid_overlap_inspector'
   require_relative 'bounding_box_inspector'
+  require_relative 'unused_items_inspector'
   require_relative 'modeling_inspector'
   require_relative 'modeling_material_service'
   require_relative 'model_focus_service'
@@ -141,8 +142,8 @@ module SeoulSpaceVerify
         SeoulSpacePluginsMenu.text('SeoulSpace Verify', '모델 점검')
       ) { show_dialog }
       description = SeoulSpacePluginsMenu.text(
-        'Check the validity of Modeling, RM, and Bounding Box structures.',
-        'Modeling, RM, Bounding Box의 유효성을 점검합니다.'
+        'Check Modeling, RM, Bounding Box, and unused model assets.',
+        'Modeling, RM, Bounding Box와 미사용 모델 항목을 점검합니다.'
       )
       @command.tooltip = SeoulSpacePluginsMenu.text('Model Check', '모델 점검')
       @command.status_bar_text = description

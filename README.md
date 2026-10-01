@@ -2,7 +2,7 @@
 
 SketchUp 2026용 공간 모델 검증 확장 프로그램입니다.
 
-현재는 단일 실행 명령과 Modeling, RM, Bounding Box 점검 기능을 포함합니다.
+현재는 단일 실행 명령과 Modeling, RM, Bounding Box, 모델 전체 미사용 항목 점검 기능을 포함합니다.
 
 ## Modeling / RM 점검
 
@@ -18,7 +18,7 @@ SketchUp 2026용 공간 모델 검증 확장 프로그램입니다.
 
 모델링 계층의 말단 Entity는 Solid Group 또는 Solid ComponentInstance를 허용하며, Face와 Edge는 말단 Entity 내부에서만 허용합니다. Non-Solid ComponentInstance는 Definition 내부 계층을 계속 검사합니다. Component Definition이 여러 번 배치된 경우 Solid·Raw Geometry·Face 방향·Edge 오류는 고유 Definition geometry 기준으로 한 번만 집계하고 결과에 전체 배치 경로를 표시합니다. Transform, 표시 상태, Tag, Solid 겹침은 Instance별로 검사합니다.
 
-Group 선택 아래의 `점검 항목 선택` 카드에서 Modeling, RM, BB의 규칙을 각각 선택할 수 있습니다. Modeling과 RM은 Solid여부, 재질, Edge, 태그 검사가 기본 선택되고, Face 방향 검사와 Solid 겹침 검사는 기본 해제됩니다. 검사할 카드마다 하나 이상의 항목을 선택해야 `점검 실행`을 누를 수 있으며, 선택하지 않은 규칙은 검사 단계, Progress, 결과 Card에서 제외됩니다.
+Group 선택 아래의 `점검 항목 선택` 카드에서 Modeling, RM, BB의 규칙을 각각 선택할 수 있습니다. 세 카드 아래에는 모델 전체를 대상으로 하는 한 줄짜리 `미사용 항목 확인` 카드가 있습니다. Modeling과 RM은 Solid여부, 재질, Edge, 태그 검사가 기본 선택되고, Face 방향 검사와 Solid 겹침 검사 및 미사용 항목 확인은 기본 해제됩니다. 검사할 카드마다 하나 이상의 항목을 선택해야 `점검 실행`을 누를 수 있으며, 선택하지 않은 규칙은 검사 단계, Progress, 결과 Card에서 제외됩니다.
 
 Solid 겹침 검사 카드의 범위 선택은 기본값인 `전체`와 `표시된 Solid만`을 제공합니다. `표시된 Solid만`은 숨긴 Group, 숨긴 상위 Group, 꺼진 Tag 또는 Tag Folder에 속한 말단 Solid를 후보에서 제외합니다.
 
@@ -50,6 +50,12 @@ Material 결과는 앞면, Group, Edge, 뒷면 항목으로 구분합니다. Com
 
 Raw Geometry 오류를 클릭하면 해당 Group을 편집 경로로 엽니다. 다른 UI 영역을 클릭하거나 점검 창을 닫으면 기존 편집 경로와 선택 상태를 복원합니다.
 
+## 미사용 항목 확인
+
+특정 Group과 무관하게 모델 전체의 Orphan Component Definition, 미사용 재질, 미사용 태그, 미사용 Environment, 미사용 Style을 확인합니다. Environment는 현재 모델 또는 Environment 저장을 활성화한 Scene에서 참조하는 항목을 사용 중으로 판정하고, Style은 현재 선택 Style 또는 Style 저장을 활성화한 Scene에서 참조하는 항목을 사용 중으로 판정합니다.
+
+Orphan Definition은 결과에서 전체를 한 번에 Purge합니다. 재질, 태그, Environment, Style은 항목별 체크박스와 전체 선택을 제공하며 선택한 후보만 제거합니다. 제거 직전에 참조 상태를 다시 검사하므로 검사 이후 사용되기 시작한 항목은 제거하지 않습니다. 모든 제거 작업은 SketchUp Undo로 되돌릴 수 있습니다.
+
 ## Bounding Box 점검
 
 상단 Group 선택 영역에서 Bounding Box와 Modeling 그룹을 각각 지정합니다. SketchUp 선택을 바꿔도 지정한 Group은 유지되며, Bounding Box 검사는 두 Group이 모두 지정되어야 실행할 수 있습니다.
@@ -76,6 +82,7 @@ SeoulSpaceVerify/
     ├── face_orientation_inspector.rb
     ├── modeling_inspector.rb
     ├── modeling_material_service.rb
+    ├── unused_items_inspector.rb
     ├── solid_overlap_inspector.rb
     ├── rm_modeling_tag_catalog.rb
     ├── overlap_overlay.rb
@@ -100,6 +107,7 @@ SeoulSpaceVerify/
 - `seoul_space_verify/face_orientation_inspector.rb`: 폐곡면 연결 관계와 signed volume을 이용한 Reversed Face 판정
 - `seoul_space_verify/modeling_inspector.rb`: Modeling 점검 규칙
 - `seoul_space_verify/modeling_material_service.rb`: Modeling Group의 Edge Material 정리
+- `seoul_space_verify/unused_items_inspector.rb`: 모델 전체의 미사용 Definition 및 Asset 점검·선택 제거
 - `seoul_space_verify/solid_overlap_inspector.rb`: 말단 Solid의 Bounding Box 후보 선별 및 임시 Boolean 교차 검사
 - `seoul_space_verify/rm_modeling_tag_catalog.rb`: Tag Helper 공용 객체코드표와 RM–Modeling 겹침 검사 폴백 규칙
 - `seoul_space_verify/overlap_overlay.rb`: 선택한 Solid 겹침 체적의 비파괴 3D Overlay 표시

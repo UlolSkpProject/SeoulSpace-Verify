@@ -258,6 +258,38 @@ class ApplicationTest < Minitest::Test
     end
   end
 
+  class FakeUnusedItemsInspector
+    attr_reader :model, :rule_ids, :removed_kind, :removed_ids
+
+    def initialize(inspection, removed_count: 0)
+      @inspection = inspection
+      @removed_count = removed_count
+    end
+
+    def begin_inspection(model, rule_ids)
+      @model = model
+      @rule_ids = rule_ids
+      FakeInspectionSession.new(
+        [{ ok: true, completed: true, inspection: @inspection }],
+        0,
+        0,
+        1
+      )
+    end
+
+    def inspect(model)
+      @model = model
+      @inspection
+    end
+
+    def remove(model, kind, entity_ids)
+      @model = model
+      @removed_kind = kind
+      @removed_ids = entity_ids
+      @removed_count
+    end
+  end
+
   class FakeFocusService
     attr_reader :focused_group, :focused_paths, :focused_face
 
@@ -314,6 +346,63 @@ class ApplicationTest < Minitest::Test
 
   def teardown
     Sketchup.active_model = nil
+  end
+
+  def test_unused_item_inspection_does_not_require_a_group_target_and_cleanup_is_undoable
+    inspection = {
+      ok: true,
+      inspection_type: 'unused',
+      passed: false,
+      issue_count: 2,
+      warning_count: 2,
+      error_count: 0,
+      root: { name: '모델 전체' },
+      rules: []
+    }
+    unused_inspector = FakeUnusedItemsInspector.new(inspection, removed_count: 2)
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    application = SeoulSpaceVerify::Application.new(
+      FakeInspector.new(inspection),
+      FakeMaterialService.new(0),
+      FakeFocusService.new,
+      FakeOverlayService.new,
+      FakeBoundingBoxInspector.new,
+      unused_inspector
+    )
+
+    started = application.start_selected_group_inspection(
+      ['unused_items'],
+      'unused'
+    )
+    assert started[:ok], started[:message]
+    assert_equal ['unused_items'], unused_inspector.rule_ids
+    assert_same model, unused_inspector.model
+    application.advance_modeling_inspection
+
+    result = application.remove_unused_items('unused_materials', %w[10 11])
+
+    assert result[:ok], result[:message]
+    assert_equal 'unused_materials', unused_inspector.removed_kind
+    assert_equal %w[10 11], unused_inspector.removed_ids
+    assert_equal inspection, result[:inspection]
+    assert_equal [
+      [:start, 'Remove Unused Model Items', true],
+      [:commit]
+    ], model.operations
+  end
+
+  def test_unused_item_inspector_is_lazily_created_for_an_application_from_before_reload
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    application = SeoulSpaceVerify::Application.new
+    application.remove_instance_variable(:@unused_items_inspector)
+
+    result = application.start_selected_group_inspection(['unused_items'], 'unused')
+
+    assert result[:ok], result[:message]
+    assert_instance_of SeoulSpaceVerify::UnusedItemsInspector,
+                       application.instance_variable_get(:@unused_items_inspector)
   end
 
   def test_group_target_options_list_only_top_level_groups_and_mark_current_role

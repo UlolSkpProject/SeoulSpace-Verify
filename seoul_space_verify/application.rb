@@ -7,13 +7,15 @@ require_relative 'modeling_material_service'
 require_relative 'model_focus_service'
 require_relative 'overlap_overlay'
 require_relative 'bounding_box_inspector'
+require_relative 'unused_items_inspector'
 
 module SeoulSpaceVerify
   class Application
     INSPECTION_TYPES = {
       'modeling' => 'Modeling',
       'rm' => 'RM',
-      'bounding_box' => 'Bounding Box'
+      'bounding_box' => 'Bounding Box',
+      'unused' => '미사용 항목'
     }.freeze
 
     def initialize(
@@ -21,13 +23,15 @@ module SeoulSpaceVerify
       material_service = ModelingMaterialService.new,
       focus_service = ModelFocusService.new,
       overlay_service = OverlapOverlayService.new,
-      bounding_box_inspector = BoundingBoxInspector.new
+      bounding_box_inspector = BoundingBoxInspector.new,
+      unused_items_inspector = UnusedItemsInspector.new
     )
       @inspector = inspector
       @material_service = material_service
       @focus_service = focus_service
       @overlay_service = overlay_service
       @bounding_box_inspector = bounding_box_inspector
+      @unused_items_inspector = unused_items_inspector
       @inspected_root = nil
       @inspected_modeling_root = nil
       @bounding_box_target = nil
@@ -190,6 +194,20 @@ module SeoulSpaceVerify
       type = normalize_inspection_type(inspection_type)
       label = inspection_label(type)
       invalidate_targets(Sketchup.active_model)
+      if type == 'unused'
+        model = Sketchup.active_model
+        return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+        return {
+          ok: true,
+          inspection_type: type,
+          model_filename: model_filename(model),
+          building_type: ModelBuildingType.from_model(model),
+          selection: { name: model_filename(model), entity_id: nil },
+          targets: target_summaries(model),
+          message: nil
+        }
+      end
       return bounding_box_selection_payload(Sketchup.active_model) if type == 'bounding_box'
 
       model = Sketchup.active_model
@@ -231,6 +249,29 @@ module SeoulSpaceVerify
                             Array(rule_ids).map(&:to_s).reject(&:empty?)
                           end
       return selection_error('점검할 항목을 하나 이상 선택하세요.') if selected_rule_ids.empty?
+      if @inspection_type == 'unused'
+        unless selected_rule_ids == ['unused_items']
+          return selection_error('미사용 항목 확인 규칙을 확인할 수 없습니다.')
+        end
+
+        model = Sketchup.active_model
+        @inspection_session = unused_items_inspector.begin_inspection(model, selected_rule_ids)
+        @inspected_root = model
+        @inspection_rule_ids = selected_rule_ids
+        @inspection_rule_ids_by_type[@inspection_type] = selected_rule_ids
+        return {
+          ok: true,
+          root: selection_state[:selection],
+          total: @inspection_session.total_steps,
+          solid_count: 0,
+          overlap_pair_count: 0,
+          rm_modeling_overlap_pair_count: 0,
+          selected_rule_ids: selected_rule_ids,
+          inspection_type: @inspection_type,
+          overlap_scope: 'all',
+          building_type: nil
+        }
+      end
       rm_modeling_overlap = selected_rule_ids.include?('rm_modeling_overlap')
       door_contact = selected_rule_ids.include?('door_contact')
       if rm_modeling_overlap
@@ -403,6 +444,43 @@ module SeoulSpaceVerify
           message: "Bounding Box 내부 Face와 Edge의 재질 #{removed_count}개를 제거했습니다."
         }
       end
+    end
+
+    def remove_unused_items(kind, entity_ids = [], inspection_type = 'unused')
+      return selection_error('점검이 완료된 후 미사용 항목을 제거하세요.') if @inspection_session
+      type = normalize_inspection_type(inspection_type)
+      return selection_error('미사용 항목 결과에서 제거 작업을 실행하세요.') unless type == 'unused'
+      unless Array(@inspection_rule_ids_by_type['unused']).include?('unused_items')
+        return selection_error('먼저 미사용 항목 확인을 실행하세요.')
+      end
+
+      @inspection_type = 'unused'
+      @inspection_rule_ids = @inspection_rule_ids_by_type['unused']
+
+      model = Sketchup.active_model
+      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      overlay_service.clear
+      focus_service.restore
+      operation_started = false
+      model.start_operation('Remove Unused Model Items', true)
+      operation_started = true
+      removed_count = unused_items_inspector.remove(model, kind, entity_ids)
+      model.commit_operation
+      operation_started = false
+      inspection = unused_items_inspector.inspect(model)
+      {
+        ok: true,
+        inspection: inspection,
+        removed_count: removed_count,
+        message: "미사용 항목 #{removed_count}개를 제거했습니다."
+      }
+    rescue StandardError => e
+      model.abort_operation if operation_started && model&.respond_to?(:abort_operation)
+      {
+        ok: false,
+        message: "미사용 항목 제거 중 오류가 발생했습니다: #{e.message}"
+      }
     end
 
     def assign_bounding_box_tag
@@ -791,7 +869,13 @@ module SeoulSpaceVerify
       @bounding_box_inspector ||= BoundingBoxInspector.new
     end
 
+    def unused_items_inspector
+      @unused_items_inspector ||= UnusedItemsInspector.new
+    end
+
     def rerun_inspection(root, rule_ids_override = nil)
+      return unused_items_inspector.inspect(root) if @inspection_type == 'unused'
+
       if @inspection_type == 'bounding_box'
         raise 'Modeling Group을 찾을 수 없습니다.' unless valid_entity?(@inspected_modeling_root)
 
@@ -1212,6 +1296,7 @@ module SeoulSpaceVerify
     end
 
     def inspection_rule_definitions
+      return UnusedItemsInspector::RULE_DEFINITIONS if @inspection_type == 'unused'
       return BoundingBoxInspector::RULE_DEFINITIONS if @inspection_type == 'bounding_box'
 
       ModelingInspector::RULE_DEFINITIONS

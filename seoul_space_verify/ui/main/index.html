@@ -13,7 +13,7 @@
         <img class="brand-icon" src="../../icons/verify.svg" alt="" aria-hidden="true">
         <div>
           <strong>SeoulSpace Verify</strong>
-          <span>Modeling, RM, Bounding Box의 유효성을 점검합니다.</span>
+          <span>Modeling, RM, Bounding Box와 미사용 모델 항목을 점검합니다.</span>
         </div>
       </div>
       <div class="model-file" aria-live="polite">
@@ -119,6 +119,15 @@
               </div>
               <small class="card-rule-count" data-option-count="bounding_box">5 / 5개 선택</small>
               <button id="nav-bounding-box" class="inspection-view-button" data-inspection-type="bounding_box" type="button" aria-pressed="false" disabled>결과 보기</button>
+            </article>
+            <article class="inspection-type-card inspection-type-card-wide" data-card-type="unused">
+              <div class="unused-inspection-row">
+                <label class="unused-inspection-option" for="target-check-unused">
+                  <input id="target-check-unused" data-target-check type="checkbox" value="unused">
+                  <span><strong>미사용 항목 확인</strong><small>Orphan Definition, 미사용 재질, 태그, Environment, Style을 모델 전체에서 확인</small></span>
+                </label>
+                <button id="nav-unused" class="inspection-view-button" data-inspection-type="unused" type="button" aria-pressed="false" disabled>결과 보기</button>
+              </div>
             </article>
           </div>
           <div class="inspection-run">

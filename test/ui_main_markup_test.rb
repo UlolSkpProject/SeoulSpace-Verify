@@ -12,7 +12,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes core, '@command.small_icon = icon_path'
     assert_includes core, '@command.large_icon = icon_path'
     assert_includes html, '<img class="brand-icon" src="../../icons/verify.svg" alt="" aria-hidden="true">'
-    assert_includes html, '<span>Modeling, RM, Bounding Box의 유효성을 점검합니다.</span>'
+    assert_includes html, '<span>Modeling, RM, Bounding Box와 미사용 모델 항목을 점검합니다.</span>'
     assert_includes html, '<img src="../../icons/verify.svg" alt="">'
     refute_match(/<svg\b/i, html)
   end
@@ -75,6 +75,30 @@ class UIMainMarkupTest < Minitest::Test
       bounding_box_model_bounds
     ].map { |rule_id| bounding_box.index(%(value="#{rule_id}")) }
     assert_equal bounding_order.sort, bounding_order
+  end
+
+  def test_unused_items_card_spans_the_grid_and_supports_selected_cleanup
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes html, 'class="inspection-type-card inspection-type-card-wide" data-card-type="unused"'
+    assert_includes html, 'id="target-check-unused" data-target-check type="checkbox" value="unused"'
+    assert_includes html, '<strong>미사용 항목 확인</strong>'
+    assert_includes html, 'Orphan Definition, 미사용 재질, 태그, Environment, Style'
+    assert_includes html, 'id="nav-unused"'
+    assert_match(/\.inspection-type-card-wide\s*\{[^}]*grid-column:\s*1 \/ -1;/m, style)
+    assert_includes script, "return inspectionTypeSelected('unused') ? ['unused_items'] : [];"
+    assert_includes script, "'orphan_definitions'"
+    assert_includes script, "'unused_materials'"
+    assert_includes script, "'unused_tags'"
+    assert_includes script, "'unused_environments'"
+    assert_includes script, "'unused_styles'"
+    assert_includes script, 'data-unused-select-all'
+    assert_includes script, 'data-unused-item-kind'
+    assert_includes script, 'global.sketchup.removeUnusedItems(kind, ids, activeInspectionType);'
+    assert_includes dialog, "dlg.add_action_callback('removeUnusedItems')"
   end
 
   def test_target_name_ids_match_role_keys

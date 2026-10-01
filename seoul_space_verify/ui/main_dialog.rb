@@ -89,6 +89,9 @@ module SeoulSpaceVerify
         dlg.add_action_callback('removeBoundingBoxMaterials') do |_context, inspection_type|
           material_action(@application.remove_bounding_box_materials(inspection_type))
         end
+        dlg.add_action_callback('removeUnusedItems') do |_context, kind, entity_ids, inspection_type|
+          material_action(@application.remove_unused_items(kind, entity_ids, inspection_type))
+        end
         dlg.add_action_callback('assignBoundingBoxTag') do
           material_action(@application.assign_bounding_box_tag)
         end

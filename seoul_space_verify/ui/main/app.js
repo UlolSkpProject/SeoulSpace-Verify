@@ -39,6 +39,13 @@
       title: 'Bounding Box 점검',
       description: 'Bounding Box 형상, 불필요 재질, 중심 좌표, 태그, Modeling 크기를 점검합니다.',
       placeholderTitle: '점검할 Bounding Box와 Modeling Group을 선택하세요'
+    },
+    unused: {
+      eyebrow: '04 · UNUSED ITEMS',
+      label: '미사용 항목',
+      title: '미사용 항목 확인',
+      description: '모델 전체의 Orphan Definition과 미사용 재질, 태그, Environment, Style을 확인합니다.',
+      placeholderTitle: '미사용 항목 확인을 실행하세요'
     }
   };
 
@@ -381,6 +388,10 @@
     var previousTargets = targetSelections;
     targetSelections = payload.targets || {};
     elements.targetChecks.forEach(function (input) {
+      if (input.value === 'unused') {
+        input.disabled = false;
+        return;
+      }
       var target = targetSelections[input.value];
       var name = document.getElementById('target-name-' + input.value);
       var newlyAssigned = !!target && !previousTargets[input.value];
@@ -622,6 +633,9 @@
 
   function selectedRuleIds(type) {
     var inspectionType = type || activeInspectionType;
+    if (inspectionType === 'unused') {
+      return inspectionTypeSelected('unused') ? ['unused_items'] : [];
+    }
     return elements.inspectionRuleInputs.filter(function (input) {
       return ruleAppliesToType(input, inspectionType) && input.checked && !input.disabled;
     }).map(function (input) {
@@ -635,6 +649,7 @@
   }
 
   function roleReady(type) {
+    if (type === 'unused') return true;
     return !!targetSelections[type];
   }
 
@@ -687,7 +702,7 @@
     });
     updateResultButtons();
     elements.targetChecks.forEach(function (input) {
-      input.disabled = disabled || !targetSelections[input.value];
+      input.disabled = disabled || (input.value !== 'unused' && !targetSelections[input.value]);
     });
   }
 
@@ -955,6 +970,8 @@
   }
 
   function materialCheckMarkup(check) {
+    if (isUnusedItemsCheck(check)) return unusedItemsCheckMarkup(check);
+
     var passed = check.count === 0;
     var warning = !passed && check.severity === 'warning';
     var details = check.id === 'edge_material' ? '' : issueListMarkup(check, passed);
@@ -974,6 +991,67 @@
       '</div>',
       details,
       '</section>'
+    ].join('');
+  }
+
+  function isUnusedItemsCheck(check) {
+    return [
+      'orphan_definitions',
+      'unused_materials',
+      'unused_tags',
+      'unused_environments',
+      'unused_styles'
+    ].indexOf(check.id) !== -1;
+  }
+
+  function unusedItemsCheckMarkup(check) {
+    var passed = check.count === 0;
+    var items = Array.isArray(check.items) ? check.items : [];
+    var details = passed ? '' : '<div class="unused-item-list">' + items.map(function (item) {
+      return unusedItemMarkup(check, item);
+    }).join('') + '</div>';
+    var action = '';
+    if (!passed) {
+      if (check.bulk_only) {
+        action = '<button class="danger-button compact remove-unused-items-button" data-card-action="true" data-unused-kind="' +
+          escapeHtml(check.id) + '" data-unused-bulk="true" type="button">전체 제거</button>';
+      } else {
+        action = '<label class="unused-select-all" data-card-action="true"><input type="checkbox" data-unused-select-all="' +
+          escapeHtml(check.id) + '"><span>전체 선택</span></label>' +
+          '<button class="danger-button compact remove-unused-items-button" data-card-action="true" data-unused-kind="' +
+          escapeHtml(check.id) + '" type="button" disabled>선택 제거</button>';
+      }
+    }
+
+    return [
+      '<section class="material-check ', passed ? 'pass' : 'warning', '">',
+      '<div class="material-check-header">',
+      '<button class="material-check-toggle" type="button" aria-expanded="true" data-collapse-key="check:',
+      escapeHtml(check.id), '"', details ? '' : ' disabled', '>',
+      '<span class="material-check-icon" aria-hidden="true">', passed ? '&#10003;' : '&#9888;', '</span>',
+      '<span class="material-check-title"><strong>', escapeHtml(check.title), '</strong>',
+      '<span>', escapeHtml(check.description), '</span></span>',
+      '</button>',
+      '<span class="material-check-actions">', action,
+      '<span class="material-check-count">', passed ? '통과' : escapeHtml(String(check.count)) + '건', '</span>',
+      '</span>',
+      '</div>',
+      details,
+      '</section>'
+    ].join('');
+  }
+
+  function unusedItemMarkup(check, item) {
+    var selectable = !check.bulk_only;
+    var rowTag = selectable ? 'label' : 'div';
+    return [
+      '<', rowTag, ' class="unused-item-row">',
+      selectable
+        ? '<input type="checkbox" data-unused-item-kind="' + escapeHtml(check.id) + '" value="' + escapeHtml(item.id) + '">'
+        : '<span aria-hidden="true">&#8226;</span>',
+      '<span class="unused-item-name">', escapeHtml(item.name), '</span>',
+      '<span class="unused-item-detail">', escapeHtml(item.detail || ''), '</span>',
+      '</', rowTag, '>'
     ].join('');
   }
 
@@ -1533,6 +1611,7 @@
         tagMergeEntityIds()
       );
     });
+    bindUnusedItemActions();
 
     elements.ruleList.querySelectorAll('.remove-back-material-button').forEach(function (button) {
       button.addEventListener('click', function () {
@@ -1560,6 +1639,59 @@
         );
       });
     });
+  }
+
+  function bindUnusedItemActions() {
+    elements.ruleList.querySelectorAll('[data-unused-select-all]').forEach(function (selectAll) {
+      selectAll.addEventListener('change', function () {
+        var kind = selectAll.getAttribute('data-unused-select-all');
+        var check = selectAll.closest('.material-check');
+        check.querySelectorAll('[data-unused-item-kind="' + kind + '"]').forEach(function (input) {
+          input.checked = selectAll.checked;
+        });
+        updateUnusedItemSelection(check, kind);
+      });
+    });
+
+    elements.ruleList.querySelectorAll('[data-unused-item-kind]').forEach(function (input) {
+      input.addEventListener('change', function () {
+        updateUnusedItemSelection(
+          input.closest('.material-check'),
+          input.getAttribute('data-unused-item-kind')
+        );
+      });
+    });
+
+    elements.ruleList.querySelectorAll('.remove-unused-items-button').forEach(function (button) {
+      button.addEventListener('click', function () {
+        var kind = button.getAttribute('data-unused-kind');
+        var check = button.closest('.material-check');
+        var ids = button.getAttribute('data-unused-bulk') === 'true' ? [] :
+          Array.prototype.slice.call(check.querySelectorAll('[data-unused-item-kind="' + kind + '"]:checked'))
+            .map(function (input) { return input.value; });
+        if (button.getAttribute('data-unused-bulk') !== 'true' && ids.length === 0) return;
+
+        button.disabled = true;
+        startActionProgress(button);
+        global.sketchup.removeUnusedItems(kind, ids, activeInspectionType);
+      });
+    });
+  }
+
+  function updateUnusedItemSelection(check, kind) {
+    if (!check) return;
+
+    var inputs = Array.prototype.slice.call(
+      check.querySelectorAll('[data-unused-item-kind="' + kind + '"]')
+    );
+    var selectedCount = inputs.filter(function (input) { return input.checked; }).length;
+    var selectAll = check.querySelector('[data-unused-select-all="' + kind + '"]');
+    var removeButton = check.querySelector('.remove-unused-items-button[data-unused-kind="' + kind + '"]');
+    if (selectAll) {
+      selectAll.checked = inputs.length > 0 && selectedCount === inputs.length;
+      selectAll.indeterminate = selectedCount > 0 && selectedCount < inputs.length;
+    }
+    if (removeButton) removeButton.disabled = selectedCount === 0;
   }
 
   function actionProgressHost(button) {
