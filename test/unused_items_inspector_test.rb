@@ -28,7 +28,7 @@ class UnusedItemsInspectorTest < Minitest::Test
 
   class Definitions < Collection
     def purge_unused
-      items.delete_if { |definition| definition.count_used_instances.zero? && !definition.internal? }
+      items.delete_if { |definition| definition.count_instances.zero? && !definition.image? }
       self
     end
   end
@@ -61,20 +61,20 @@ class UnusedItemsInspectorTest < Minitest::Test
   class Definition < Asset
     attr_reader :entities, :guid
 
-    def initialize(persistent_id:, name:, used_count:, internal: false, entities: [])
+    def initialize(persistent_id:, name:, instance_count:, image: false, entities: [])
       super(persistent_id: persistent_id, name: name)
-      @used_count = used_count
-      @internal = internal
+      @instance_count = instance_count
+      @image = image
       @entities = entities
       @guid = "guid-#{persistent_id}"
     end
 
-    def count_used_instances
-      @used_count
+    def count_instances
+      @instance_count
     end
 
-    def internal?
-      @internal
+    def image?
+      @image
     end
   end
 
@@ -113,13 +113,18 @@ class UnusedItemsInspectorTest < Minitest::Test
     @selected_style = Asset.new(persistent_id: 30, name: 'Selected Style')
     @scene_style = Asset.new(persistent_id: 31, name: 'Scene Style')
     @unused_style = Asset.new(persistent_id: 32, name: 'Unused Style')
-    @used_definition = Definition.new(persistent_id: 40, name: 'Used Definition', used_count: 1)
-    @orphan_definition = Definition.new(persistent_id: 41, name: 'Orphan Definition', used_count: 0)
+    @used_definition = Definition.new(persistent_id: 40, name: 'Used Definition', instance_count: 1)
+    @orphan_definition = Definition.new(persistent_id: 41, name: 'Orphan Definition', instance_count: 0)
     @internal_definition = Definition.new(
       persistent_id: 42,
-      name: 'Internal Definition',
-      used_count: 0,
-      internal: true
+      name: 'Internal Orphan Definition',
+      instance_count: 0
+    )
+    @image_definition = Definition.new(
+      persistent_id: 43,
+      name: 'Image Definition',
+      instance_count: 0,
+      image: true
     )
     @entity = Entity.new(
       material: @used_material,
@@ -141,7 +146,12 @@ class UnusedItemsInspectorTest < Minitest::Test
       uses_style: true
     )
     @model = Model.new(
-      definitions: Definitions.new([@used_definition, @orphan_definition, @internal_definition]),
+      definitions: Definitions.new([
+        @used_definition,
+        @orphan_definition,
+        @internal_definition,
+        @image_definition
+      ]),
       materials: Collection.new([@used_material, @unused_material]),
       layers: Layers.new([@default_tag, @used_tag, @unused_tag]),
       environments: @environments,
@@ -157,11 +167,12 @@ class UnusedItemsInspectorTest < Minitest::Test
     result = @inspector.inspect(@model)
     checks = result[:rules].first[:checks].to_h { |check| [check[:id], check] }
 
-    assert_equal 5, result[:issue_count]
-    assert_equal 5, result[:warning_count]
+    assert_equal 6, result[:issue_count]
+    assert_equal 6, result[:warning_count]
     assert_equal 0, result[:error_count]
     refute result[:passed]
-    assert_equal ['Orphan Definition'], names(checks.fetch('orphan_definitions'))
+    assert_equal ['Orphan Definition', 'Internal Orphan Definition'],
+                 names(checks.fetch('orphan_definitions'))
     assert checks.fetch('orphan_definitions')[:bulk_only]
     assert_equal ['Unused Material'], names(checks.fetch('unused_materials'))
     assert_equal ['Unused Tag'], names(checks.fetch('unused_tags'))
@@ -193,8 +204,8 @@ class UnusedItemsInspectorTest < Minitest::Test
   end
 
   def test_orphan_definition_cleanup_is_always_bulk
-    assert_equal 1, @inspector.remove(@model, 'orphan_definitions', [])
-    assert_equal [@used_definition, @internal_definition], @model.definitions.to_a
+    assert_equal 2, @inspector.remove(@model, 'orphan_definitions', [])
+    assert_equal [@used_definition, @image_definition], @model.definitions.to_a
   end
 
   def test_assets_inside_an_orphan_definition_become_unused_after_definition_purge
@@ -236,7 +247,7 @@ class UnusedItemsInspectorTest < Minitest::Test
     assert_equal 1, session.total_steps
     assert payload[:completed]
     assert_equal 'unused_items', payload[:rule_id]
-    assert_equal 5, payload[:issue_count]
+    assert_equal 6, payload[:issue_count]
     assert_equal payload[:inspection][:rules].first, payload[:rule]
   end
 

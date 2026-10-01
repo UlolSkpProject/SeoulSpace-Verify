@@ -198,13 +198,13 @@ module SeoulSpaceVerify
     def orphan_definitions(model)
       definitions = collection_items(model.definitions)
       definitions.reject do |definition|
-        internal = definition.respond_to?(:internal?) && definition.internal?
-        used = if definition.respond_to?(:count_used_instances)
-                 definition.count_used_instances.to_i.positive?
+        image = definition.respond_to?(:image?) && definition.image?
+        used = if definition.respond_to?(:count_instances)
+                 definition.count_instances.to_i.positive?
                else
                  reachable_definition_ids(model).include?(entity_identifier(definition))
                end
-        internal || used
+        image || used
       end
     end
 
