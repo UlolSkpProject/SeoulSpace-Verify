@@ -331,10 +331,10 @@ class ApplicationTest < Minitest::Test
   end
 
   class FakePairInspector
-    attr_reader :requested_ids
+    attr_reader :requested_paths
 
-    def overlap_geometry(ids, _inspection_type = nil)
-      @requested_ids = ids
+    def overlap_geometry(paths, _inspection_type = nil)
+      @requested_paths = paths
       { triangles: [:triangle], lines: [:line] }
     end
   end
@@ -1725,7 +1725,7 @@ class ApplicationTest < Minitest::Test
 
     assert result[:ok]
     assert result[:overlay]
-    assert_equal %w[20 30], inspector.requested_ids
+    assert_equal ['10.20', '10.30'], inspector.requested_paths
     assert_equal [model, { triangles: [:triangle], lines: [:line] }], overlay_service.shown
     assert_equal 1, overlay_service.clear_count
 

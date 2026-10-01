@@ -777,9 +777,8 @@ module SeoulSpaceVerify
       focus_result = focus_service.focus_pair(model, persistent_id_paths)
       return focus_result unless focus_result[:ok]
 
-      entity_ids = Array(persistent_id_paths).map { |path| path.to_s.split('.').last }
       if @inspector.respond_to?(:overlap_geometry)
-        geometry = @inspector.overlap_geometry(entity_ids, inspection_type)
+        geometry = @inspector.overlap_geometry(persistent_id_paths, inspection_type)
       end
       return focus_result.merge(overlay: false) unless geometry
 

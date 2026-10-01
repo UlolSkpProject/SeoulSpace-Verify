@@ -70,6 +70,16 @@ class OverlapOverlayTest < Minitest::Test
 
   FakeModel = Struct.new(:overlays, :active_view)
 
+  def test_overlay_does_not_draw_solid_overlap_text
+    source = File.read(
+      File.expand_path('../seoul_space_verify/overlap_overlay.rb', __dir__),
+      encoding: 'UTF-8'
+    )
+
+    refute_includes source, 'SOLID OVERLAP'
+    refute_includes source, 'draw_text('
+  end
+
   def test_service_registers_enables_and_clears_overlay
     overlay = FakeOverlay.new
     manager = FakeManager.new

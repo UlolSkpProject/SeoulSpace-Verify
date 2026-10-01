@@ -560,6 +560,35 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal :rm_geometry, @inspector.overlap_geometry(%w[1 2], 'rm')
   end
 
+  def test_overlap_overlay_cache_distinguishes_shared_definition_placements
+    root = group('Root', entities: [])
+    first_instance = entity('ComponentInstance', name: 'First placement')
+    second_instance = entity('ComponentInstance', name: 'Second placement')
+    shared_first = group('Shared A', entities: [])
+    shared_second = group('Shared B', entities: [])
+    @inspector.begin_inspection(root, [], ['material'], 'modeling')
+
+    first_pair = [
+      { group: shared_first, instance_path: [root, first_instance, shared_first] },
+      { group: shared_second, instance_path: [root, first_instance, shared_second] }
+    ]
+    second_pair = [
+      { group: shared_first, instance_path: [root, second_instance, shared_first] },
+      { group: shared_second, instance_path: [root, second_instance, shared_second] }
+    ]
+    @inspector.send(:cache_overlap_geometry, *first_pair, :first_geometry)
+    @inspector.send(:cache_overlap_geometry, *second_pair, :second_geometry)
+
+    first_paths = first_pair.map do |context|
+      context[:instance_path].map(&:persistent_id).join('.')
+    end
+    second_paths = second_pair.map do |context|
+      context[:instance_path].map(&:persistent_id).join('.')
+    end
+    assert_equal :first_geometry, @inspector.overlap_geometry(first_paths, 'modeling')
+    assert_equal :second_geometry, @inspector.overlap_geometry(second_paths, 'modeling')
+  end
+
   def test_valid_group_hierarchy_passes
     face = entity('Face', material: :front)
     edge = entity('Edge')
@@ -1397,7 +1426,10 @@ class ModelingInspectorTest < Minitest::Test
     ], rule[:items].first[:focus_pid_paths]
     assert_equal(
       { triangles: [:triangle], lines: [:line] },
-      inspector.overlap_geometry([second.persistent_id, first.persistent_id])
+      inspector.overlap_geometry([
+        [root, second].map(&:persistent_id).join('.'),
+        [root, first].map(&:persistent_id).join('.')
+      ])
     )
   end
 

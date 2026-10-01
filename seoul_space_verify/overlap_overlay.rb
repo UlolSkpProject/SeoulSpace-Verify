@@ -88,13 +88,6 @@ module SeoulSpaceVerify
       ]
       view.line_width = 4 if view.respond_to?(:line_width=)
       view.draw(GL_LINES, crosshair)
-      view.draw_text(
-        @center,
-        'SOLID OVERLAP',
-        color: color(255, 230, 40, 255),
-        size: 12,
-        bold: true
-      ) if view.respond_to?(:draw_text)
     end
 
     def unique_points(points)

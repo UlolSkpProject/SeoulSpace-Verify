@@ -580,13 +580,13 @@ module SeoulSpaceVerify
       )
     end
 
-    def overlap_geometry(entity_ids, inspection_type = nil)
+    def overlap_geometry(persistent_id_paths, inspection_type = nil)
       cache = if inspection_type
                 (@overlap_geometry_cache_by_type || {})[inspection_type.to_s]
               else
                 @overlap_geometry_cache
               end
-      (cache || {})[overlap_cache_key(entity_ids)]
+      (cache || {})[overlap_cache_key(persistent_id_paths)]
     end
 
     def disable_all_soft_edges(root)
@@ -1083,14 +1083,16 @@ module SeoulSpaceVerify
     def cache_overlap_geometry(first, second, geometry)
       return unless geometry
 
-      ids = [first[:group], second[:group]].map { |group| entity_identifier(group) }
-      @overlap_geometry_cache[overlap_cache_key(ids)] = geometry
+      paths = [first, second].map do |context|
+        persistent_id_path(context[:instance_path])
+      end
+      @overlap_geometry_cache[overlap_cache_key(paths)] = geometry
     end
 
-    def overlap_cache_key(entity_ids)
-      Array(entity_ids).map { |id| Integer(id) }.sort.join(':')
+    def overlap_cache_key(persistent_id_paths)
+      Array(persistent_id_paths).map { |path| Integer(path) }.sort.join(':')
     rescue ArgumentError, TypeError
-      Array(entity_ids).map(&:to_s).sort.join(':')
+      Array(persistent_id_paths).map(&:to_s).sort.join(':')
     end
 
     def inspect_material_contexts(contexts)
