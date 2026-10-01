@@ -9,6 +9,8 @@ class FaceOrientationInspectorTest < Minitest::Test
   Loop = Struct.new(:vertices)
   Edge = Struct.new(:vertices, :faces)
   Group = Struct.new(:entities)
+  Definition = Struct.new(:entities)
+  ComponentInstance = Struct.new(:definition)
 
   Face = Struct.new(:loops, :edges) do
     def typename
@@ -40,6 +42,13 @@ class FaceOrientationInspectorTest < Minitest::Test
     group, faces = tetrahedron(reverse_indices: [0, 1, 2, 3])
 
     assert_equal faces, @inspector.reversed_faces(group)
+  end
+
+  def test_reads_faces_from_a_component_definition
+    group, faces = tetrahedron(reverse_indices: [3])
+    component = ComponentInstance.new(Definition.new(group.entities))
+
+    assert_equal [faces[3]], @inspector.reversed_faces(component)
   end
 
   private

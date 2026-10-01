@@ -584,7 +584,7 @@ class ModelingInspectorTest < Minitest::Test
     edge = entity('Edge', material: :edge)
     text = entity('Text')
     component = entity('ComponentInstance', name: 'Window')
-    leaf = group('Broken leaf', entities: [face, edge, text, component], solid: false)
+    leaf = group('Broken leaf', entities: [face, edge, text, component], solid: true)
     material_face = entity('Face', material: :front)
     material_group = group(
       'Painted Group',
@@ -601,19 +601,16 @@ class ModelingInspectorTest < Minitest::Test
     refute result[:passed]
     assert_equal 3, rules.fetch('solid_leaf')[:count]
     assert_equal 3, rules.fetch('material')[:count]
-    assert_equal 1, rules.fetch('edge')[:count]
+    assert_equal 0, rules.fetch('edge')[:count]
     refute rules.key?('structure')
 
     solid_checks = rules.fetch('solid_leaf')[:checks].to_h { |check| [check[:id], check] }
-    assert_equal %w[non_solid_leaf component raw_geometry], solid_checks.keys
+    assert_equal %w[non_solid_leaf raw_geometry], solid_checks.keys
     assert_equal 'Non-Solid', solid_checks.fetch('non_solid_leaf')[:title]
-    assert_equal 'Component Instance 존재', solid_checks.fetch('component')[:title]
     assert_equal 'Raw-Geometry (Edge, Face)', solid_checks.fetch('raw_geometry')[:title]
     assert_equal 1, solid_checks.fetch('non_solid_leaf')[:count]
-    assert_equal 1, solid_checks.fetch('component')[:count]
-    assert_equal 'warning', solid_checks.fetch('component')[:severity]
-    assert_equal 1, solid_checks.fetch('raw_geometry')[:count]
-    assert_equal 1, result[:warning_count]
+    assert_equal 2, solid_checks.fetch('raw_geometry')[:count]
+    assert_equal 0, result[:warning_count]
 
     codes = all_issue_codes(result)
     %w[
@@ -621,25 +618,21 @@ class ModelingInspectorTest < Minitest::Test
       unpainted_front_face
       group_material
       back_face_material
-      component
       raw_geometry
     ].each { |code| assert_includes codes, code }
     refute_includes codes, 'annotation'
 
     edge_check = rules.fetch('edge')[:checks].find { |check| check[:id] == 'edge_material' }
-    assert_equal 1, edge_check[:count]
+    assert_equal 0, edge_check[:count]
     assert_empty edge_check[:items]
 
     raw_issue = solid_checks.fetch('raw_geometry')[:items].first
     assert_equal root.persistent_id.to_s, raw_issue[:focus_pid_path]
 
     non_solid_issue = solid_checks.fetch('non_solid_leaf')[:items].first
-    assert_equal [root, leaf].map(&:persistent_id).join('.'), non_solid_issue[:focus_pid_path]
-
-    component_issue = solid_checks.fetch('component')[:items].first
-    assert component_issue[:placements].all? do |placement|
-      !placement[:focus_pid_path].to_s.empty?
-    end
+    assert_equal [root, leaf, component].map(&:persistent_id).join('.'),
+                 non_solid_issue[:focus_pid_path]
+    assert_equal '말단 Entity가 Solid가 아닙니다.', non_solid_issue[:message]
 
     material_items = rules.fetch('material')[:checks].flat_map { |check| check[:items] }
     front_issue = material_items.find { |item| item[:code] == 'unpainted_front_face' }
@@ -760,7 +753,7 @@ class ModelingInspectorTest < Minitest::Test
     rule = result[:rules].first
 
     assert_equal 0, rule[:count]
-    assert_equal %w[non_solid_leaf component raw_geometry], rule[:checks].map { |check| check[:id] }
+    assert_equal %w[non_solid_leaf raw_geometry], rule[:checks].map { |check| check[:id] }
     assert rule[:checks].all? { |check| check[:count].zero? && check[:items].empty? }
   end
 
@@ -828,6 +821,120 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal reversed_faces.map(&:persistent_id), rule[:items].first[:entity_ids]
     assert_equal '뒤집힌 Face 2개가 있습니다.', rule[:items].first[:message]
     assert_equal [root, leaf].map(&:persistent_id).join('.'), rule[:items].first[:focus_pid_path]
+  end
+
+  def test_reversed_faces_are_checked_once_per_solid_component_definition
+    reversed_face = entity('Face')
+    definition = FakeDefinition.new(
+      name: 'Shared Solid Definition',
+      persistent_id: 940,
+      entities: FakeEntities.new([reversed_face])
+    )
+    first = entity('ComponentInstance', name: 'First', definition: definition, manifold: true)
+    second = entity('ComponentInstance', name: 'Mirrored', definition: definition, manifold: true)
+    second.define_singleton_method(:transformation) { :mirrored_transform }
+    root = group('Modeling', entities: [first, second])
+    inspected = []
+    orientation_inspector = Object.new
+    orientation_inspector.define_singleton_method(:reversed_faces) do |entity|
+      inspected << entity
+      [reversed_face]
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
+
+    result = inspector.inspect(root, [], ['reversed_face'])
+    rule = result[:rules].first
+    issue = rule[:items].first
+
+    assert_equal [first], inspected
+    assert_equal 1, rule[:count]
+    assert_equal [reversed_face.persistent_id], issue[:entity_ids]
+    assert_equal 2, issue[:instance_count]
+    assert_equal ['Modeling / First', 'Modeling / Mirrored'],
+                 issue[:placements].map { |placement| placement[:path] }
+  end
+
+  def test_face_direction_only_inspects_solid_groups_and_solid_component_definitions
+    open_definition = FakeDefinition.new(
+      name: 'Open Definition',
+      persistent_id: 943,
+      entities: FakeEntities.new([entity('Face')])
+    )
+    open_component = entity('ComponentInstance', definition: open_definition)
+    nested_solid = group('Nested Solid', entities: [entity('Face')], solid: true)
+    assembly_definition = FakeDefinition.new(
+      name: 'Assembly Definition',
+      persistent_id: 944,
+      entities: FakeEntities.new([nested_solid])
+    )
+    assembly = entity('ComponentInstance', definition: assembly_definition)
+    root = group('Modeling', entities: [open_component, assembly])
+    inspected = []
+    orientation_inspector = Object.new
+    orientation_inspector.define_singleton_method(:reversed_faces) do |entity|
+      inspected << entity
+      []
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
+
+    inspector.inspect(root, [], ['reversed_face'])
+
+    assert_equal [nested_solid], inspected
+  end
+
+  def test_face_material_findings_are_grouped_by_component_definition
+    missing_front = entity('Face')
+    unnecessary_back = entity('Face', material: :front, back_material: :back)
+    definition = FakeDefinition.new(
+      name: 'Shared Face Definition',
+      persistent_id: 941,
+      entities: FakeEntities.new([missing_front, unnecessary_back])
+    )
+    first = entity('ComponentInstance', name: 'First', definition: definition, manifold: true)
+    second = entity('ComponentInstance', name: 'Second', definition: definition, manifold: true)
+    root = group('Modeling', entities: [first, second])
+
+    result = @inspector.inspect(root, [], ['material'])
+    checks = result[:rules].first[:checks].to_h { |check| [check[:id], check] }
+    front_issue = checks.fetch('unpainted_front_face')[:items].first
+    back_issue = checks.fetch('back_face_material')[:items].first
+
+    assert_equal 1, checks.fetch('unpainted_front_face')[:count]
+    assert_equal 1, checks.fetch('back_face_material')[:count]
+    assert_equal 2, front_issue[:instance_count]
+    assert_equal 2, back_issue[:instance_count]
+    assert_equal [unnecessary_back.persistent_id], checks.fetch('back_face_material')[:entity_ids]
+  end
+
+  def test_back_face_material_is_not_removed_when_shared_definition_has_transparent_variant
+    transparent = FakeMaterial.new(alpha: 0.4, texture: nil, use_alpha: true)
+    face = entity('Face', back_material: :back)
+    definition = FakeDefinition.new(
+      name: 'Mixed Material Definition',
+      persistent_id: 942,
+      entities: FakeEntities.new([face])
+    )
+    opaque_instance = entity(
+      'ComponentInstance',
+      name: 'Opaque',
+      definition: definition,
+      manifold: true,
+      material: :opaque
+    )
+    transparent_instance = entity(
+      'ComponentInstance',
+      name: 'Transparent',
+      definition: definition,
+      manifold: true,
+      material: transparent
+    )
+    root = group('Modeling', entities: [opaque_instance, transparent_instance])
+
+    result = @inspector.inspect(root, [], ['material'])
+    checks = result[:rules].first[:checks].to_h { |check| [check[:id], check] }
+
+    assert_equal 0, checks.fetch('back_face_material')[:count]
+    assert_equal 0, checks.fetch('group_material')[:count]
   end
 
   def test_modeling_edge_rule_reports_all_three_edge_checks_without_duplicates
@@ -922,6 +1029,46 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, checks.fetch('unnecessary_edge')[:count]
   end
 
+  def test_shared_definition_edge_is_not_removed_when_instance_material_variants_disagree
+    textured_material = FakeMaterial.new(texture: Object.new)
+    faces = [
+      FakeUVFace.new(nil, FakeNormal.new(1)) { |point| [point.x, point.y] },
+      FakeUVFace.new(nil, FakeNormal.new(-1)) { |point| [point.x + 0.25, point.y] }
+    ]
+    edge = entity('Edge', softened: true, faces: faces)
+    definition = FakeDefinition.new(
+      name: 'Material Variant Definition',
+      persistent_id: 954,
+      entities: FakeEntities.new([edge])
+    )
+    plain = entity(
+      'ComponentInstance',
+      name: 'Plain',
+      definition: definition,
+      manifold: true,
+      material: :plain
+    )
+    textured = entity(
+      'ComponentInstance',
+      name: 'Textured',
+      definition: definition,
+      manifold: true,
+      material: textured_material
+    )
+    root = group('Modeling', entities: [plain, textured])
+
+    inspection = @inspector.inspect(root, [], ['edge'])
+    checks = inspection[:rules].first[:checks].to_h { |check| [check[:id], check] }
+    changed_count = @inspector.disable_all_soft_edges(root)
+    removed_count = @inspector.remove_all_unnecessary_edges(root)
+
+    assert_equal 1, checks.fetch('soft_edge')[:count]
+    assert_equal 0, checks.fetch('unnecessary_edge')[:count]
+    assert_equal 1, changed_count
+    assert_equal 0, removed_count
+    assert edge.valid?
+  end
+
   def test_component_definition_edge_fixes_run_once_for_shared_solid_definition
     material_boundary_faces = [
       entity('Face', material: :first, normal: FakeNormal.new(1)),
@@ -958,6 +1105,47 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 1, removed_count
     refute unnecessary_edge.valid?
     assert_equal [[unnecessary_edge]], definition_entities.erase_batches
+  end
+
+  def test_edge_fixes_descend_into_solid_group_inside_shared_non_solid_component_definition
+    material_boundary_faces = [
+      entity('Face', material: :first, normal: FakeNormal.new(1)),
+      entity('Face', material: :second, normal: FakeNormal.new(-1))
+    ]
+    unnecessary_faces = [
+      entity('Face', material: :same, normal: FakeNormal.new(1)),
+      entity('Face', material: :same, normal: FakeNormal.new(-1))
+    ]
+    material_edge = entity('Edge', material: :edge)
+    soft_edge = entity('Edge', softened: true, faces: material_boundary_faces)
+    unnecessary_edge = entity('Edge', faces: unnecessary_faces)
+    solid_group = group(
+      'Nested Solid',
+      entities: [material_edge, soft_edge, unnecessary_edge],
+      solid: true
+    )
+    definition = FakeDefinition.new(
+      name: 'Shared Non-Solid Assembly',
+      persistent_id: 953,
+      entities: FakeEntities.new([solid_group])
+    )
+    first = entity('ComponentInstance', definition: definition)
+    second = entity('ComponentInstance', definition: definition)
+    root = group('Modeling', entities: [first, second])
+
+    inspection = @inspector.inspect(root, [], ['edge'])
+    checks = inspection[:rules].first[:checks].to_h { |check| [check[:id], check] }
+    changed_count = @inspector.disable_all_soft_edges(root)
+    removed_count = @inspector.remove_all_unnecessary_edges(root)
+
+    assert_equal 1, checks.fetch('edge_material')[:count]
+    assert_equal 1, checks.fetch('soft_edge')[:count]
+    assert_equal 1, checks.fetch('unnecessary_edge')[:count]
+    assert_equal 1, changed_count
+    refute soft_edge.soft?
+    assert_equal 1, removed_count
+    refute unnecessary_edge.valid?
+    assert_equal [[unnecessary_edge]], solid_group.entities.erase_batches
   end
 
   def test_disable_all_soft_edges_only_updates_leaf_solid_groups
@@ -1277,82 +1465,211 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'cancelled', cancelled[:inspection][:rules].first[:status]
   end
 
-  def test_component_instance_is_warning_for_modeling_and_rm
-    component = entity('ComponentInstance', name: 'Window')
-    leaf = group('Leaf', entities: [component], solid: true)
+  def test_solid_component_instance_is_allowed_for_modeling_and_rm
+    component = entity('ComponentInstance', name: 'Window', manifold: true)
+    leaf = group('Leaf', entities: [component])
     root = group('Modeling', entities: [leaf])
 
     %w[modeling rm].each do |inspection_type|
       result = @inspector.inspect(root, [], ['solid_leaf'], inspection_type)
       rule = result[:rules].first
-      component_check = rule[:checks].find { |check| check[:id] == 'component' }
 
       assert result[:passed]
-      assert_equal 1, result[:issue_count]
+      assert_equal 0, result[:issue_count]
       assert_equal 0, result[:error_count]
-      assert_equal 1, result[:warning_count]
+      assert_equal 0, result[:warning_count]
       assert_equal 0, rule[:error_count]
-      assert_equal 1, rule[:warning_count]
-      assert_equal 'warning', component_check[:severity]
-      assert_equal 1, component_check[:count]
+      assert_equal 0, rule[:warning_count]
     end
   end
 
-  def test_component_instances_are_grouped_by_definition_with_all_placements
-    definition = FakeDefinition.new(name: 'Window Type A', persistent_id: 900)
-    first = entity('ComponentInstance', definition: definition)
-    second = entity('ComponentInstance', name: 'Window 02', definition: definition)
-    first_owner = group('First owner', entities: [first], solid: true)
-    second_owner = group('Second owner', entities: [second], solid: true)
-    root = group('Modeling', entities: [first_owner, second_owner])
+  def test_non_solid_component_instance_is_reported_as_non_solid_terminal_entity
+    component = entity('ComponentInstance', name: 'Window')
+    owner = group('Owner', entities: [component])
+    root = group('Modeling', entities: [owner])
 
     result = @inspector.inspect(root, [], ['solid_leaf'])
-    component_check = result[:rules].first[:checks].find { |check| check[:id] == 'component' }
+    check = result[:rules].first[:checks].find { |item| item[:id] == 'non_solid_leaf' }
+    issue = check[:items].first
 
-    assert_equal 2, component_check[:count]
-    assert_equal 1, component_check[:items].length
-    item = component_check[:items].first
-    assert_equal 'Window Type A', item[:definition_name]
-    assert_equal 900, item[:entity_id]
-    assert_equal 2, item[:instance_count]
-    assert_equal [first.persistent_id, second.persistent_id],
-                 item[:placements].map { |placement| placement[:entity_id] }
-    assert_equal [
-      'Modeling / First owner / Window Type A',
-      'Modeling / Second owner / Window 02'
-    ], item[:placements].map { |placement| placement[:path] }
-    assert_equal 'Window Type A · 총 2개', item[:message]
-    assert_equal 2, result[:warning_count]
+    refute result[:passed]
+    assert_equal 1, result[:issue_count]
+    assert_equal component.persistent_id, issue[:entity_id]
+    assert_equal 'Modeling / Owner / Window', issue[:path]
+    assert_equal [root, owner, component].map(&:persistent_id).join('.'),
+                 issue[:focus_pid_path]
+    assert_equal '말단 Entity가 Solid가 아닙니다.', issue[:message]
   end
 
-  def test_component_definitions_with_same_name_use_separate_rows
-    first_definition = FakeDefinition.new(name: 'Repeated name', persistent_id: 901)
-    second_definition = FakeDefinition.new(name: 'Repeated name', persistent_id: 902)
-    root = group('Modeling', entities: [
-      entity('ComponentInstance', definition: first_definition),
-      entity('ComponentInstance', definition: second_definition)
-    ])
+  def test_solid_group_and_solid_component_instance_are_both_allowed_as_terminals
+    solid_group = group('Wall', entities: [entity('Face')], solid: true)
+    solid_component = entity('ComponentInstance', name: 'Window', manifold: true)
+    root = group('Modeling', entities: [solid_group, solid_component])
 
     result = @inspector.inspect(root, [], ['solid_leaf'])
-    component_check = result[:rules].first[:checks].find { |check| check[:id] == 'component' }
 
-    assert_equal 2, component_check[:count]
-    assert_equal [901, 902], component_check[:items].map { |item| item[:entity_id] }
+    assert result[:passed]
+    assert_equal 0, result[:issue_count]
   end
 
-  def test_component_definition_placement_details_are_limited_to_twenty_five
-    definition = FakeDefinition.new(name: 'Repeated component', persistent_id: 903)
-    components = 26.times.map { entity('ComponentInstance', definition: definition) }
-    root = group('Modeling', entities: components)
+  def test_non_solid_component_descends_to_solid_group_in_its_definition
+    solid_group = group('Window Solid', entities: [entity('Face')], solid: true)
+    definition = FakeDefinition.new(
+      name: 'Window Assembly Definition',
+      persistent_id: 904,
+      entities: FakeEntities.new([solid_group])
+    )
+    component = entity('ComponentInstance', name: 'Window Assembly', definition: definition)
+    root = group('Modeling', entities: [component])
 
     result = @inspector.inspect(root, [], ['solid_leaf'])
-    component_check = result[:rules].first[:checks].find { |check| check[:id] == 'component' }
-    item = component_check[:items].first
 
-    assert_equal 26, component_check[:count]
-    assert_equal 26, item[:instance_count]
-    assert_equal 25, item[:placements].length
-    assert item[:placement_truncated]
+    assert result[:passed]
+    assert_equal 0, result[:issue_count]
+  end
+
+  def test_non_solid_component_definition_is_checked_only_once_across_instances
+    definition = FakeDefinition.new(
+      name: 'Open Component Definition',
+      persistent_id: 908,
+      entities: FakeEntities.new
+    )
+    first = entity('ComponentInstance', name: 'First Placement', definition: definition)
+    second = entity('ComponentInstance', name: 'Second Placement', definition: definition)
+    root = group('Modeling', entities: [first, second])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    check = result[:rules].first[:checks].find { |item| item[:id] == 'non_solid_leaf' }
+
+    assert_equal 1, result[:issue_count]
+    assert_equal [first.persistent_id], check[:entity_ids]
+    assert_equal ['Modeling / First Placement'], check[:items].map { |item| item[:path] }
+  end
+
+  def test_shared_non_solid_component_definition_descendants_are_checked_once
+    broken_group = group('Broken Solid', entities: [entity('Face')])
+    definition = FakeDefinition.new(
+      name: 'Shared Assembly Definition',
+      persistent_id: 909,
+      entities: FakeEntities.new([broken_group])
+    )
+    first = entity('ComponentInstance', name: 'First Assembly', definition: definition)
+    second = entity('ComponentInstance', name: 'Second Assembly', definition: definition)
+    root = group('Modeling', entities: [first, second])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    check = result[:rules].first[:checks].find { |item| item[:id] == 'non_solid_leaf' }
+
+    assert_equal 1, result[:issue_count]
+    assert_equal 1, check[:items].length
+    assert_equal 'Modeling / First Assembly / Broken Solid', check[:items].first[:path]
+  end
+
+  def test_different_non_solid_component_definitions_are_each_checked
+    first_definition = FakeDefinition.new(
+      name: 'First Definition',
+      persistent_id: 910,
+      entities: FakeEntities.new
+    )
+    second_definition = FakeDefinition.new(
+      name: 'Second Definition',
+      persistent_id: 911,
+      entities: FakeEntities.new
+    )
+    first = entity('ComponentInstance', name: 'First', definition: first_definition)
+    second = entity('ComponentInstance', name: 'Second', definition: second_definition)
+    root = group('Modeling', entities: [first, second])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    check = result[:rules].first[:checks].find { |item| item[:id] == 'non_solid_leaf' }
+
+    assert_equal 2, result[:issue_count]
+    assert_equal [first.persistent_id, second.persistent_id], check[:entity_ids]
+  end
+
+  def test_solid_overlap_keeps_every_instance_of_a_shared_component_definition
+    definition = FakeDefinition.new(
+      name: 'Shared Solid Definition',
+      persistent_id: 912,
+      entities: FakeEntities.new([entity('Face')])
+    )
+    first = entity('ComponentInstance', name: 'First Solid', definition: definition, manifold: true)
+    second = entity('ComponentInstance', name: 'Second Solid', definition: definition, manifold: true)
+    root = group('Modeling', entities: [first, second])
+    candidates = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
+      candidates.concat(contexts.select { |context| context[:leaf] && context[:solid] })
+      []
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
+
+    inspector.begin_inspection(root, [], ['solid_overlap'])
+
+    assert_equal [first, second], candidates.map { |context| context[:group] }
+  end
+
+  def test_non_solid_component_reports_only_its_non_solid_terminal_group
+    broken_group = group('Broken Solid', entities: [entity('Face')])
+    definition = FakeDefinition.new(
+      name: 'Window Assembly Definition',
+      persistent_id: 905,
+      entities: FakeEntities.new([broken_group])
+    )
+    component = entity('ComponentInstance', name: 'Window Assembly', definition: definition)
+    root = group('Modeling', entities: [component])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    check = result[:rules].first[:checks].find { |item| item[:id] == 'non_solid_leaf' }
+    issue = check[:items].first
+
+    assert_equal 1, result[:issue_count]
+    assert_equal broken_group.persistent_id, issue[:entity_id]
+    assert_equal 'Modeling / Window Assembly / Broken Solid', issue[:path]
+    assert_equal [root, component, broken_group].map(&:persistent_id).join('.'),
+                 issue[:focus_pid_path]
+  end
+
+  def test_non_solid_component_reports_raw_geometry_next_to_nested_group
+    raw_face = entity('Face')
+    solid_group = group('Window Solid', entities: [entity('Face')], solid: true)
+    definition = FakeDefinition.new(
+      name: 'Window Assembly Definition',
+      persistent_id: 906,
+      entities: FakeEntities.new([raw_face, solid_group])
+    )
+    component = entity('ComponentInstance', name: 'Window Assembly', definition: definition)
+    root = group('Modeling', entities: [component])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+    check = result[:rules].first[:checks].find { |item| item[:id] == 'raw_geometry' }
+    issue = check[:items].first
+
+    assert_equal 1, result[:issue_count]
+    assert_equal component.persistent_id, issue[:entity_id]
+    assert_equal [raw_face.persistent_id], issue[:entity_ids]
+    assert_equal 'Modeling / Window Assembly', issue[:path]
+  end
+
+  def test_solid_component_does_not_descend_into_its_definition
+    nested_non_solid_group = group('Internal Group', entities: [entity('Face')])
+    definition = FakeDefinition.new(
+      name: 'Solid Component Definition',
+      persistent_id: 907,
+      entities: FakeEntities.new([nested_non_solid_group])
+    )
+    component = entity(
+      'ComponentInstance',
+      name: 'Solid Component',
+      definition: definition,
+      manifold: true
+    )
+    root = group('Modeling', entities: [component])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'])
+
+    assert result[:passed]
+    assert_equal 0, result[:issue_count]
   end
 
   def test_visible_overlap_scope_excludes_hidden_solids_and_hidden_ancestors

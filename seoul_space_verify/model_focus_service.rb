@@ -118,20 +118,20 @@ module SeoulSpaceVerify
 
     def focus_pair(model, persistent_id_paths)
       paths = Array(persistent_id_paths).map(&:to_s).reject(&:empty?).uniq
-      return error('Focus할 Solid Group 경로가 부족합니다.') if paths.length < 2
+      return error('Focus할 Solid Entity 경로가 부족합니다.') if paths.length < 2
 
       remember_state(model)
       reset_current_focus(model)
       instance_paths = paths.map { |path| model.instance_path_from_pid_path(path) }
       if instance_paths.any?(&:nil?)
         restore
-        return error('Focus할 Solid Group을 찾을 수 없습니다.')
+        return error('Focus할 Solid Entity를 찾을 수 없습니다.')
       end
 
       entity_paths = instance_paths.map(&:to_a)
       if entity_paths.any?(&:empty?)
         restore
-        return error('Focus할 Solid Group 경로가 올바르지 않습니다.')
+        return error('Focus할 Solid Entity 경로가 올바르지 않습니다.')
       end
 
       isolate_paths(model, entity_paths)
@@ -140,7 +140,7 @@ module SeoulSpaceVerify
       { ok: true }
     rescue StandardError => e
       restore
-      error("Solid Group Focus 중 오류가 발생했습니다: #{e.message}")
+      error("Solid Entity Focus 중 오류가 발생했습니다: #{e.message}")
     end
 
     def restore

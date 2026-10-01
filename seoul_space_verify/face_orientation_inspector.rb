@@ -45,9 +45,13 @@ module SeoulSpaceVerify
     private
 
     def group_faces(group)
-      return [] unless group.respond_to?(:entities)
+      entities = group.entities if group.respond_to?(:entities)
+      if !entities && group.respond_to?(:definition) && group.definition.respond_to?(:entities)
+        entities = group.definition.entities
+      end
+      return [] unless entities
 
-      group.entities.to_a.select { |entity| entity_type(entity) == 'Face' && valid_entity?(entity) }
+      entities.to_a.select { |entity| entity_type(entity) == 'Face' && valid_entity?(entity) }
     end
 
     def orientation_geometry_available?(face)

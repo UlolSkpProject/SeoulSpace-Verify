@@ -1029,7 +1029,7 @@
         focusAttribute += ' data-focus-mode="group_face_selection"';
         focusAttribute += ' data-focus-entity-ids="' +
           escapeHtml(Array(issue.entity_ids).map(String).join('|')) + '"';
-        focusTitle = '클릭하여 해당 Solid Group에 Focus하고 뒤집힌 Face 선택';
+        focusTitle = '클릭하여 해당 Solid Entity에 Focus하고 뒤집힌 Face 선택';
       } else if (groupedEntityFocus) {
         focusAttribute += ' data-focus-mode="group_entities"';
         var focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
@@ -1046,7 +1046,7 @@
         }
       } else if (solidGroupFocusable) {
         focusAttribute += ' data-focus-mode="solid_group"';
-        focusTitle = '클릭하여 해당 Group Focus · 나머지 모델 숨기기';
+        focusTitle = '클릭하여 해당 말단 Entity Focus · 나머지 모델 숨기기';
       } else {
         focusTitle = '클릭하여 해당 Group Focus';
       }
@@ -1057,7 +1057,7 @@
       }
     }
 
-    var pathMarkup = issue.code === 'component' && Array.isArray(issue.placements)
+    var pathMarkup = Array.isArray(issue.placements) && issue.placements.length > 1
       ? componentPlacementsMarkup(issue)
       : '<span class="issue-path">' + escapeHtml(issue.path) + '</span>';
 
@@ -1142,10 +1142,26 @@
 
   function componentPlacementsMarkup(issue) {
     var visiblePlacements = issue.placements.slice(0, 25);
+    var focusMode = 'solid_group';
+    var focusEntityIds = [];
+    if (issue.code === 'reversed_face') {
+      focusMode = 'group_face_selection';
+      focusEntityIds = Array(issue.entity_ids).map(String);
+    } else if (isGroupedEntityFocusIssue(issue)) {
+      focusMode = 'group_entities';
+      focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
+        ? issue.entity_ids.map(String)
+        : [String(issue.entity_id)];
+    } else if (['soft_edge', 'unnecessary_edge'].indexOf(issue.code) !== -1) {
+      focusMode = 'group_entities';
+      focusEntityIds = [String(issue.entity_id)];
+    }
     var placements = visiblePlacements.map(function (placement, index) {
       return [
         '<button class="component-placement" type="button" data-instance-path="',
-        escapeHtml(placement.focus_pid_path || ''), '">',
+        escapeHtml(placement.focus_pid_path || ''), '" data-focus-mode="',
+        escapeHtml(focusMode), '" data-focus-entity-ids="',
+        escapeHtml(focusEntityIds.join('|')), '">',
         '<span class="component-placement-index">', escapeHtml(String(index + 1)), '</span>',
         '<span class="component-placement-path">', escapeHtml(placement.path), '</span>',
         '<span class="component-placement-id">ID ', escapeHtml(String(placement.entity_id)), '</span>',
@@ -1728,10 +1744,13 @@
       clearFocusVisual();
       componentPlacement.classList.add('focused');
       focusActive = true;
+      var placementEntityIds = String(
+        componentPlacement.getAttribute('data-focus-entity-ids') || ''
+      ).split('|').filter(Boolean);
       global.sketchup.focusModelGroup(
         componentPlacement.getAttribute('data-instance-path'),
-        'instance_selection',
-        []
+        componentPlacement.getAttribute('data-focus-mode') || 'solid_group',
+        placementEntityIds
       );
       return;
     }

@@ -88,6 +88,24 @@ class ModelingMaterialServiceTest < Minitest::Test
     assert_equal :yellow, ignored_component_edge.material
   end
 
+  def test_removes_edge_material_from_solid_group_inside_shared_non_solid_component_definition
+    edge = entity('Edge', material: :green)
+    solid_group = entity('Group', entities: [edge], manifold: true)
+    definition = FakeDefinition.new(
+      entities: [solid_group],
+      persistent_id: 902,
+      manifold: false
+    )
+    first = entity('ComponentInstance', definition: definition)
+    second = entity('ComponentInstance', definition: definition)
+    root = entity('Group', entities: [first, second])
+
+    removed = @service.remove_edge_materials(root)
+
+    assert_equal 1, removed
+    assert_nil edge.material
+  end
+
   def test_removes_back_material_from_direct_face_reference
     face = entity('Face', material: :front, back_material: :back)
 
@@ -166,6 +184,46 @@ class ModelingMaterialServiceTest < Minitest::Test
     assert_nil target.material
     assert_nil outside_face.material
     assert_same outer_material, root.material
+  end
+
+  def test_group_material_inheritance_updates_shared_component_definition_once
+    material = Object.new
+    face = entity('Face')
+    painted_group = entity('Group', material: material, entities: [face])
+    definition = FakeDefinition.new(
+      entities: [painted_group],
+      persistent_id: 903,
+      manifold: false
+    )
+    first = entity('ComponentInstance', definition: definition)
+    second = entity('ComponentInstance', definition: definition)
+    root = entity('Group', entities: [first, second])
+
+    result = @service.inherit_all_group_materials(root)
+
+    assert_equal 1, result[:painted_faces]
+    assert_equal 1, result[:cleared_groups]
+    assert_same material, face.material
+    assert_nil painted_group.material
+  end
+
+  def test_individual_group_material_inheritance_finds_group_inside_component_definition
+    material = Object.new
+    face = entity('Face')
+    painted_group = entity('Group', material: material, entities: [face])
+    definition = FakeDefinition.new(
+      entities: [painted_group],
+      persistent_id: 904,
+      manifold: false
+    )
+    root = entity('Group', entities: [entity('ComponentInstance', definition: definition)])
+
+    result = @service.inherit_group_material(root, painted_group.persistent_id)
+
+    assert_equal 1, result[:painted_faces]
+    assert_equal 1, result[:cleared_groups]
+    assert_same material, face.material
+    assert_nil painted_group.material
   end
 
   private

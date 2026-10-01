@@ -282,7 +282,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "'missing_back_face_material'"
     assert_includes script, "'back_face_material'"
     assert_includes script, "'reversed_face'"
-    assert_includes script, '해당 Solid Group에 Focus하고 뒤집힌 Face 선택'
+    assert_includes script, '해당 Solid Entity에 Focus하고 뒤집힌 Face 선택'
     assert_includes script, '뒷면 재질 오류 Face만 표시'
     assert_includes script, 'data-focus-mode="solid_group"'
     assert_includes script, 'data-focus-mode="group_entities"'
@@ -298,13 +298,14 @@ class UIMainMarkupTest < Minitest::Test
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
-    assert_includes script, "issue.code === 'component' && Array.isArray(issue.placements)"
+    assert_includes script, 'Array.isArray(issue.placements) && issue.placements.length > 1'
     assert_includes script, 'function componentPlacementsMarkup(issue)'
     assert_includes script, '<summary>배치 위치 총 '
     assert_includes script, 'issue.placements.slice(0, 25)'
     assert_includes script, "total > 25"
     assert_includes script, 'class="component-placement" type="button" data-instance-path="'
-    assert_includes script, "'instance_selection'"
+    assert_includes script, "componentPlacement.getAttribute('data-focus-mode') || 'solid_group'"
+    assert_includes script, "componentPlacement.getAttribute('data-focus-entity-ids') || ''"
     assert_includes script, "var label = issue.code === 'component' ? 'Definition ID ' : 'ID ';"
     assert_includes style, '.component-placement-dropdown'
     assert_includes style, '.component-placement-list'

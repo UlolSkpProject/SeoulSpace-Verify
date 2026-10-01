@@ -22,7 +22,6 @@ end
 module SeoulSpaceVerify
   class ModelingInspector
     MAX_DETAILS_PER_RULE = 200
-    MAX_COMPONENT_PLACEMENTS = 25
     TAG_FORMAT_PATTERN = /\A(?<floor>[FB]\d{2}[FB]\d{2})_(?<major>[A-Z0-9]+)_(?<minor>[A-Z0-9]+(?:_[A-Z0-9]+)*)\z/i.freeze
 
     class InspectionSession
@@ -52,7 +51,12 @@ module SeoulSpaceVerify
         @on_finish = on_finish
         @finished = false
         @current_step = 0
-        solid_contexts = contexts.select { |context| context[:leaf] && context[:solid] }
+        # Face winding is Definition-local. Mirrored placements are allowed,
+        # so a shared solid geometry is checked only once without applying its
+        # instance transformation.
+        solid_contexts = contexts.select do |context|
+          context[:leaf] && context[:solid] && context[:definition_primary]
+        end
         reversed_steps = if solid_contexts.empty?
                            [empty_reversed_step]
                          else
@@ -318,15 +322,10 @@ module SeoulSpaceVerify
       }
     }.freeze
 
-    SOLID_GROUP_CHECK_DEFINITIONS = {
+    SOLID_ENTITY_CHECK_DEFINITIONS = {
       non_solid_leaf: {
         title: 'Non-Solid',
-        description: '말단 Group이 Solid Group이 아닌 경우를 확인합니다.'
-      },
-      component: {
-        title: 'Component Instance 존재',
-        description: 'Group 계층에 포함된 Component Instance를 확인합니다.',
-        severity: 'warning'
+        description: '말단 Entity가 Solid가 아닌 경우를 확인합니다.'
       },
       raw_geometry: {
         title: 'Raw-Geometry (Edge, Face)',
@@ -460,9 +459,9 @@ module SeoulSpaceVerify
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
       @modeling_edge_inspector.reset if @modeling_edge_inspector.respond_to?(:reset)
+      @edge_fix_entity_ids = nil
       @overlap_geometry_cache = {}
       @grouped_issue_items = {}
-      @component_definition_issue_items = {}
       @overlap_geometry_cache_by_type ||= {}
       @overlap_geometry_cache_by_type[@inspection_type] = @overlap_geometry_cache
       @overlap_parent_transformation = path_transformation(ancestor_path)
@@ -481,6 +480,7 @@ module SeoulSpaceVerify
         Array(ancestor_path).all? { |entity| entity_visible_state?(entity) },
         nil
       )
+      index_geometry_contexts(contexts)
       tag_contexts = contexts
       if @active_rule_ids.include?(:tag)
         tag_contexts = []
@@ -536,6 +536,7 @@ module SeoulSpaceVerify
           Array(reference_ancestor_path).all? { |entity| entity_visible_state?(entity) },
           nil
         )
+        index_geometry_contexts(reference_contexts)
         scoped_rm_contexts = scoped_overlap_contexts(contexts)
         scoped_modeling_contexts = scoped_overlap_contexts(reference_contexts)
         rm_contexts_by_kind = empty_rm_modeling_pairs
@@ -589,164 +590,90 @@ module SeoulSpaceVerify
     end
 
     def disable_all_soft_edges(root)
-      seen_definitions = {}
-      disable_soft_edges_in_group(root, nil) +
-        disable_soft_edges_in_component_definitions(root, nil, seen_definitions)
-    end
-
-    def remove_all_unnecessary_edges(root)
-      seen_definitions = {}
-      remove_unnecessary_edges_in_group(root, nil) +
-        remove_unnecessary_edges_in_component_definitions(root, nil, seen_definitions)
-    end
-
-    private
-
-    def disable_soft_edges_in_group(group, inherited_material)
-      effective_material = material?(group) ? group.material : inherited_material
-      entities = group.entities.to_a
-      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
-
-      unless child_groups.empty?
-        return child_groups.sum { |child| disable_soft_edges_in_group(child, effective_material) }
-      end
-      return 0 unless solid?(group)
-
-      count = 0
-      entities.each do |entity|
-        next unless entity_type(entity) == 'Edge'
-        next unless @modeling_edge_inspector.classification(entity, effective_material) == :soft_edge
-        raise 'Soft Edge 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
-
-        entity.soft = false
-        count += 1
-      end
-      count
-    end
-
-    def remove_unnecessary_edges_in_group(group, inherited_material)
-      effective_material = material?(group) ? group.material : inherited_material
-      entities = group.entities
-      entity_snapshot = entities.to_a
-      child_groups = entity_snapshot.select { |entity| entity_type(entity) == 'Group' }
-
-      unless child_groups.empty?
-        return child_groups.sum { |child| remove_unnecessary_edges_in_group(child, effective_material) }
-      end
-      return 0 unless solid?(group)
-
-      unnecessary_edges = entity_snapshot.select do |entity|
-        entity_type(entity) == 'Edge' &&
-          @modeling_edge_inspector.classification(entity, effective_material) == :unnecessary_edge
-      end
-
-      unless unnecessary_edges.empty?
-        raise '불필요 Edge를 일괄 제거할 수 없습니다.' unless entities.respond_to?(:erase_entities)
-
-        entities.erase_entities(unnecessary_edges)
-      end
-
-      unnecessary_edges.length
-    end
-
-    def disable_soft_edges_in_component_definitions(root, inherited_material, seen_definitions)
-      count = 0
-      each_unique_solid_component_definition(
-        root,
-        inherited_material,
-        seen_definitions
-      ) do |_instance, _definition, entities, effective_material, _path|
-        entities.each do |entity|
+      target_ids = edge_fix_targets('soft_edge')
+      mutate_terminal_solid_edges(root, nil, {}) do |entities, effective_material|
+        count = 0
+        entities.to_a.each do |entity|
           next unless entity_type(entity) == 'Edge'
-          next unless @modeling_edge_inspector.classification(entity, effective_material) == :soft_edge
+          if target_ids
+            next unless target_ids[entity_identifier(entity).to_s]
+          else
+            next unless @modeling_edge_inspector.classification(entity, effective_material) == :soft_edge
+          end
           raise 'Soft Edge 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
 
           entity.soft = false
           count += 1
         end
+        count
       end
-      count
     end
 
-    def remove_unnecessary_edges_in_component_definitions(root, inherited_material, seen_definitions)
-      count = 0
-      each_unique_solid_component_definition(
-        root,
-        inherited_material,
-        seen_definitions
-      ) do |_instance, _definition, entities, effective_material, _path|
-        unnecessary_edges = entities.select do |entity|
-          entity_type(entity) == 'Edge' &&
+    def remove_all_unnecessary_edges(root)
+      target_ids = edge_fix_targets('unnecessary_edge')
+      mutate_terminal_solid_edges(root, nil, {}) do |entities, effective_material|
+        unnecessary_edges = entities.to_a.select do |entity|
+          next false unless entity_type(entity) == 'Edge'
+
+          if target_ids
+            target_ids[entity_identifier(entity).to_s]
+          else
             @modeling_edge_inspector.classification(entity, effective_material) == :unnecessary_edge
+          end
         end
-        next if unnecessary_edges.empty?
+        next 0 if unnecessary_edges.empty?
 
         raise '불필요 Edge를 일괄 제거할 수 없습니다.' unless entities.respond_to?(:erase_entities)
 
         entities.erase_entities(unnecessary_edges)
-        count += unnecessary_edges.length
+        unnecessary_edges.length
       end
-      count
     end
 
-    def each_unique_solid_component_definition(root, inherited_material = nil, seen_definitions = {}, &block)
-      return unless root&.respond_to?(:entities)
+    private
 
-      effective_material = material?(root) ? root.material : inherited_material
-      traverse_component_definitions(
-        root.entities.to_a,
-        effective_material,
-        [entity_name(root)],
-        seen_definitions,
-        &block
-      )
+    def edge_fix_targets(code)
+      return nil unless @edge_fix_entity_ids
+
+      Array(@edge_fix_entity_ids[code]).to_h { |entity_id| [entity_id.to_s, true] }
     end
 
-    def traverse_component_definitions(entities, inherited_material, path, seen_definitions, &block)
-      Array(entities).each do |entity|
-        case entity_type(entity)
-        when 'Group'
-          next unless entity.respond_to?(:entities)
+    def mutate_terminal_solid_edges(container, inherited_material, seen_definitions, &block)
+      entities = edge_container_entities(container)
+      return 0 unless entities
 
-          effective_material = material?(entity) ? entity.material : inherited_material
-          traverse_component_definitions(
-            entity.entities.to_a,
-            effective_material,
-            path + [entity_name(entity)],
-            seen_definitions,
-            &block
-          )
-        when 'ComponentInstance'
-          definition = component_definition(entity)
-          next unless definition&.respond_to?(:entities)
+      if entity_type(container) == 'ComponentInstance'
+        definition_key = component_definition_key(component_definition(container), container)
+        return 0 if seen_definitions[definition_key]
 
-          definition_key = component_definition_key(definition, entity)
-          next if seen_definitions[definition_key]
-
-          seen_definitions[definition_key] = true
-          effective_material = material?(entity) ? entity.material : inherited_material
-          definition_entities = definition.entities.to_a
-          component_path = path + [component_definition_name(definition, entity)]
-
-          if solid?(entity)
-            yield(
-              entity,
-              definition,
-              definition_entities,
-              effective_material,
-              component_path
-            )
-          end
-
-          traverse_component_definitions(
-            definition_entities,
-            effective_material,
-            component_path,
-            seen_definitions,
-            &block
-          )
-        end
+        seen_definitions[definition_key] = true
       end
+
+      effective_material = material?(container) ? container.material : inherited_material
+      child_containers = entities.to_a.select { |entity| tag_container?(entity) }
+      terminal = (entity_type(container) == 'ComponentInstance' && solid?(container)) ||
+                 child_containers.empty?
+      if terminal
+        return 0 unless solid?(container)
+
+        return yield(entities, effective_material)
+      end
+
+      child_containers.sum do |child|
+        mutate_terminal_solid_edges(child, effective_material, seen_definitions, &block)
+      end
+    end
+
+    def edge_container_entities(container)
+      return container.entities if entity_type(container) == 'Group' && container.respond_to?(:entities)
+
+      if entity_type(container) == 'ComponentInstance'
+        definition = component_definition(container)
+        return definition.entities if definition&.respond_to?(:entities)
+      end
+      nil
+    rescue StandardError
+      nil
     end
 
     def build_rules
@@ -767,7 +694,7 @@ module SeoulSpaceVerify
       rules[:material][:description] =
         '앞면 재질 누락과 Group Material, 뒷면 재질 상태를 확인합니다.'
 
-      rules[:solid_leaf][:checks] = SOLID_GROUP_CHECK_DEFINITIONS.map do |key, definition|
+      rules[:solid_leaf][:checks] = SOLID_ENTITY_CHECK_DEFINITIONS.map do |key, definition|
         {
           id: key.to_s,
           title: definition[:title],
@@ -875,7 +802,7 @@ module SeoulSpaceVerify
     end
 
     def collect_group_contexts(
-      group,
+      container,
       path,
       instance_path,
       inherited_material,
@@ -883,17 +810,23 @@ module SeoulSpaceVerify
       contexts,
       ancestors_visible,
       inherited_tag_name,
-      parent_context = nil
+      parent_context = nil,
+      component_definition_ancestors = {}
     )
-      visible = ancestors_visible && entity_visible_state?(group)
-      effective_material = material?(group) ? group.material : inherited_material
-      direct_tag_name = entity_tag_name(group)
+      visible = ancestors_visible && entity_visible_state?(container)
+      effective_material = material?(container) ? container.material : inherited_material
+      direct_tag_name = entity_tag_name(container)
       effective_tag_name = direct_tag_name.empty? ? inherited_tag_name.to_s : direct_tag_name
-      entities = group.entities.to_a
-      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
-      leaf = child_groups.empty?
+      entities = tag_container_entities(container)
+      stop_at_solid_component = entity_type(container) == 'ComponentInstance' && solid?(container)
+      child_containers = if stop_at_solid_component
+                           []
+                         else
+                           entities.select { |entity| tag_container?(entity) }
+                         end
+      leaf = child_containers.empty?
       context = {
-        group: group,
+        group: container,
         path: path,
         instance_path: instance_path,
         parent: parent_context,
@@ -902,46 +835,79 @@ module SeoulSpaceVerify
         effective_material: effective_material,
         entities: entities,
         leaf: leaf,
-        solid: leaf && solid?(group),
+        terminal: leaf,
+        solid: leaf && solid?(container),
         visible: visible,
         transformation: transformation,
         direct_tag_name: direct_tag_name,
         effective_tag_name: effective_tag_name
       }
       contexts << context
-      child_groups.each do |child|
+      child_containers.each do |child|
+        child_definition_ancestors = component_definition_ancestors
+        if entity_type(child) == 'ComponentInstance'
+          definition_key = component_definition_key(component_definition(child), child)
+          next if component_definition_ancestors[definition_key]
+
+          child_definition_ancestors = component_definition_ancestors.merge(definition_key => true)
+        end
         collect_group_contexts(
           child,
-          path + [entity_name(child)],
+          path + [tag_container_name(child)],
           instance_path + [child],
           effective_material,
           compose_transformation(transformation, entity_transformation(child)),
           contexts,
           visible,
           effective_tag_name,
-          context
+          context,
+          child_definition_ancestors
         )
       end
+    end
+
+    def index_geometry_contexts(contexts)
+      Array(contexts).group_by { |context| geometry_context_key(context) }.each do |key, occurrences|
+        placements = placements_for_contexts(occurrences)
+        occurrences.each_with_index do |context, index|
+          context[:geometry_key] = key
+          context[:definition_primary] = index.zero?
+          context[:definition_placements] = placements
+        end
+      end
+    end
+
+    def geometry_context_key(context)
+      entity = context[:group]
+      if entity_type(entity) == 'ComponentInstance'
+        [:component_definition, component_definition_key(component_definition(entity), entity)]
+      else
+        [:group_entity, entity_identifier(entity).to_s]
+      end
+    end
+
+    def placements_for_contexts(contexts)
+      Array(contexts).map do |context|
+        {
+          entity_id: entity_identifier(context[:group]),
+          path: context[:path].join(' / '),
+          focus_pid_path: persistent_id_path(context[:instance_path]),
+          focus_mode: 'solid_group'
+        }
+      end.uniq { |placement| placement[:focus_pid_path] }
     end
 
     def inspect_solid_contexts(contexts)
       contexts.each do |context|
-        next unless context[:leaf] && !context[:solid]
+        next unless context[:definition_primary]
+        next unless context[:terminal] && !context[:solid]
 
-        inspect_leaf_solidity(
-          context[:group],
-          context[:path],
-          context[:instance_path]
-        )
+        inspect_leaf_solidity(context)
       end
     end
 
     def inspect_reversed_context(context)
-      inspect_reversed_faces(
-        context[:group],
-        context[:path],
-        context[:instance_path]
-      )
+      inspect_reversed_faces(context)
     end
 
     def inspect_overlap_pair(pair)
@@ -1042,7 +1008,7 @@ module SeoulSpaceVerify
         'solid_overlap',
         first,
         second,
-        format('두 Solid Group이 약 %.3f mm³ 겹칩니다.', volume)
+        format('두 Solid Entity가 약 %.3f mm³ 겹칩니다.', volume)
       )
     end
 
@@ -1099,7 +1065,7 @@ module SeoulSpaceVerify
       second_group = second[:group]
       item = {
         code: code,
-        type: 'Group Pair',
+        type: 'Solid Entity Pair',
         entity_id: "#{entity_identifier(first_group)}, #{entity_identifier(second_group)}",
         path: "#{first[:path].join(' / ')} ↔ #{second[:path].join(' / ')}",
         message: message,
@@ -1128,75 +1094,118 @@ module SeoulSpaceVerify
     end
 
     def inspect_material_contexts(contexts)
+      inspected_material_owners = {}
       contexts.each do |context|
-        inspect_group_material(context[:group], context[:path], context[:instance_path])
-        context[:entities].each do |entity|
-          inspect_material(
-            entity,
-            context[:group],
-            context[:path],
-            context[:instance_path],
-            context[:effective_material]
-          )
+        owner_key = [entity_type(context[:group]), entity_identifier(context[:group]).to_s]
+        next if inspected_material_owners[owner_key]
+
+        inspected_material_owners[owner_key] = true
+        inspect_group_material(
+          context[:group],
+          context[:path],
+          context[:instance_path],
+          context[:definition_placements]
+        )
+      end
+
+      Array(contexts).group_by { |context| context[:geometry_key] }.each_value do |occurrences|
+        primary = occurrences.first
+        primary[:entities].each do |entity|
+          next unless entity_type(entity) == 'Face'
+
+          missing_front_occurrences = if material?(entity)
+                                        []
+                                      else
+                                        occurrences.reject { |context| context[:effective_material] }
+                                      end
+          unless missing_front_occurrences.empty?
+            focus_context = missing_front_occurrences.first
+            add_grouped_entity_issue(
+              :material,
+              'unpainted_front_face',
+              primary[:group],
+              focus_context[:path],
+              focus_context[:instance_path],
+              entity,
+              '앞면 재질이 누락된 Face',
+              placements: placements_for_contexts(missing_front_occurrences)
+            )
+          end
+
+          inspect_definition_back_face_material(entity, primary, occurrences)
         end
       end
     end
 
     def inspect_edge_contexts(contexts)
+      findings = {}
       contexts.each do |context|
         next unless context[:leaf] && context[:solid]
 
-        inspect_edge_entities(
-          context[:entities],
-          context[:effective_material],
-          context[:path]
-        )
+        context[:entities].each do |edge|
+          next unless entity_type(edge) == 'Edge'
+
+          key = entity_identifier(edge).to_s
+          finding = findings[key] ||= {
+            edge: edge,
+            contexts: [],
+            classifications: []
+          }
+          finding[:contexts] << context
+          finding[:classifications] << @modeling_edge_inspector.classification(
+            edge,
+            context[:effective_material]
+          )
+        end
       end
 
-      root_context = contexts.find { |context| context[:depth].zero? } || contexts.first
-      return unless root_context
+      @edge_fix_entity_ids = {
+        'edge_material' => [],
+        'soft_edge' => [],
+        'unnecessary_edge' => []
+      }
+      findings.each_value do |finding|
+        edge = finding[:edge]
+        occurrences = finding[:contexts]
+        primary = occurrences.first
+        placements = placements_for_contexts(occurrences)
 
-      each_unique_solid_component_definition(
-        root_context[:group],
-        root_context[:inherited_material]
-      ) do |_instance, _definition, entities, effective_material, path|
-        inspect_edge_entities(entities, effective_material, path)
-      end
-    end
-
-    def inspect_edge_entities(entities, effective_material, path)
-      Array(entities).each do |entity|
-        next unless entity_type(entity) == 'Edge'
-
-        add_issue(
-          :edge,
-          'edge_material',
-          entity,
-          path,
-          'Edge 단위에 Material이 적용되어 있습니다.'
-        ) if material?(entity)
-
-        classification = @modeling_edge_inspector.classification(
-          entity,
-          effective_material
-        )
-        case classification
-        when :soft_edge
+        if material?(edge)
           add_issue(
             :edge,
-            'soft_edge',
-            entity,
-            path,
-            '재질 또는 Texture Mapping 경계 Edge에 Soft가 적용되어 있습니다.'
+            'edge_material',
+            edge,
+            primary[:path],
+            'Edge 단위에 Material이 적용되어 있습니다.',
+            focus_path: primary[:instance_path],
+            placements: placements
           )
-        when :unnecessary_edge
+          @edge_fix_entity_ids['edge_material'] << entity_identifier(edge).to_s
+        end
+
+        classifications = finding[:classifications]
+        if !classifications.empty? && classifications.all? { |value| value == :unnecessary_edge }
           add_issue(
             :edge,
             'unnecessary_edge',
-            entity,
-            path,
-            '동일한 재질과 동등한 Texture Mapping 사이에 불필요한 Edge가 있습니다.'
+            edge,
+            primary[:path],
+            '모든 배치에서 동일한 재질과 동등한 Texture Mapping 사이에 있는 불필요한 Edge입니다.',
+            focus_path: primary[:instance_path],
+            placements: placements
           )
+          @edge_fix_entity_ids['unnecessary_edge'] << entity_identifier(edge).to_s
+        elsif classifications.include?(:soft_edge)
+          add_issue(
+            :edge,
+            'soft_edge',
+            edge,
+            primary[:path],
+            '일부 배치에서 재질 또는 Texture Mapping 경계 Edge에 Soft가 적용되어 있습니다.',
+            focus_path: primary[:instance_path],
+            placements: placements
+          )
+          @edge_fix_entity_ids['soft_edge'] << entity_identifier(edge).to_s
         end
       end
     end
@@ -1653,13 +1662,16 @@ module SeoulSpaceVerify
 
     def inspect_structure_contexts(contexts)
       contexts.each do |context|
+        next unless context[:definition_primary]
+
         context[:entities].each do |entity|
           inspect_structure(
             entity,
             context[:group],
             context[:path],
-            context[:leaf],
-            context[:instance_path]
+            context[:terminal],
+            context[:instance_path],
+            context[:definition_placements]
           )
         end
       end
@@ -1728,32 +1740,42 @@ module SeoulSpaceVerify
       }.fetch(kind, '대상')
     end
 
-    def inspect_leaf_solidity(group, path, instance_path)
+    def inspect_leaf_solidity(context)
+      group = context[:group]
+      path = context[:path]
+      owner_path = entity_type(group) == 'ComponentInstance' ? path[0...-1] : path
       add_issue(
         :solid_leaf,
         'non_solid_leaf',
         group,
-        path,
-        '말단 Group이 Solid Group이 아닙니다.',
-        focus_path: instance_path
+        owner_path,
+        '말단 Entity가 Solid가 아닙니다.',
+        focus_path: context[:instance_path],
+        placements: context[:definition_placements]
       )
     end
 
-    def inspect_reversed_faces(group, path, instance_path)
+    def inspect_reversed_faces(context)
+      group = context[:group]
       @face_orientation_inspector.reversed_faces(group).each do |face|
         add_grouped_entity_issue(
           :reversed_face,
           'reversed_face',
           group,
-          path,
-          instance_path,
+          context[:path],
+          context[:instance_path],
           face,
-          '뒤집힌 Face'
+          '뒤집힌 Face',
+          placements: context[:definition_placements]
         )
       end
     end
 
-    def inspect_group_material(group, path, instance_path)
+    def inspect_group_material(group, path, instance_path, placements)
+      # ComponentInstance material is placement state and may legitimately
+      # differ between instances sharing one Definition. Do not bake it into
+      # shared Definition faces through the Group-material cleanup rule.
+      return unless entity_type(group) == 'Group'
       return unless material?(group)
 
       add_issue(
@@ -1762,77 +1784,52 @@ module SeoulSpaceVerify
         group,
         path,
         'Group 단위에 Material이 적용되어 있습니다.',
-        focus_path: instance_path
+        focus_path: instance_path,
+        placements: placements
       )
     end
 
-    def inspect_material(entity, owner_group, owner_path, instance_path, inherited_material)
-      case entity_type(entity)
-      when 'Face'
-        unless material?(entity) || inherited_material
-          add_grouped_entity_issue(
-            :material,
-            'unpainted_front_face',
-            owner_group,
-            owner_path,
-            instance_path,
-            entity,
-            '앞면 재질이 누락된 Face'
-          )
-        end
-
-        inspect_back_face_material(
-          entity,
-          owner_group,
-          owner_path,
-          instance_path,
-          inherited_material
-        )
-      end
-    end
-
-    def inspect_back_face_material(
-      entity,
-      owner_group,
-      owner_path,
-      instance_path,
-      inherited_material
-    )
+    def inspect_definition_back_face_material(entity, primary, occurrences)
       if rm_inspection?
         return if back_material?(entity)
 
         add_grouped_entity_issue(
           :material,
           'missing_back_face_material',
-          owner_group,
-          owner_path,
-          instance_path,
+          primary[:group],
+          primary[:path],
+          primary[:instance_path],
           entity,
-          '뒷면 재질이 누락된 Face'
+          '뒷면 재질이 누락된 Face',
+          placements: placements_for_contexts(occurrences)
         )
         return
       end
 
-      return unless unnecessary_back_material?(entity, inherited_material)
+      # Removing a Definition-owned back material changes every placement.
+      # It is therefore safe only when the material is unnecessary in all
+      # effective-material variants of that Definition geometry.
+      return unless occurrences.all? do |context|
+        unnecessary_back_material?(entity, context[:effective_material])
+      end
 
       add_issue(
         :material,
         'back_face_material',
         entity,
-        owner_path,
-        '불투명한 앞면의 뒷면에 불필요한 재질이 적용되어 있습니다.',
-        focus_path: instance_path
+        primary[:path],
+        '모든 배치에서 불투명한 앞면의 뒷면에 불필요한 재질이 적용되어 있습니다.',
+        focus_path: primary[:instance_path],
+        placements: placements_for_contexts(occurrences)
       )
     end
 
-    def inspect_structure(entity, owner_group, owner_path, leaf, instance_path)
+    def inspect_structure(entity, owner_group, owner_path, leaf, instance_path, placements)
       type = entity_type(entity)
-      return if type == 'Group'
+      return if %w[Group ComponentInstance].include?(type)
       return if leaf && %w[Face Edge].include?(type)
 
-      if type == 'ComponentInstance'
-        add_component_definition_issue(entity, owner_path, instance_path)
-      elsif %w[Face Edge].include?(type)
+      if %w[Face Edge].include?(type)
         add_grouped_entity_issue(
           :solid_leaf,
           'raw_geometry',
@@ -1840,62 +1837,10 @@ module SeoulSpaceVerify
           owner_path,
           instance_path,
           entity,
-          'Raw-Geometry (Edge, Face)'
+          'Raw-Geometry (Edge, Face)',
+          placements: placements
         )
       end
-    end
-
-    def add_component_definition_issue(entity, owner_path, instance_path)
-      rule = @rules.fetch(:solid_leaf)
-      detail_rule = detail_rule_for(rule, 'component')
-      definition = component_definition(entity)
-      key = component_definition_key(definition, entity)
-
-      rule[:count] += 1
-      detail_rule[:count] += 1 unless detail_rule.equal?(rule)
-      entity_id = entity_identifier(entity)
-      detail_rule[:entity_ids] ||= []
-      detail_rule[:entity_ids] << entity_id unless detail_rule[:entity_ids].include?(entity_id)
-      return if detail_rule[:show_details] == false
-
-      unless @component_definition_issue_items.key?(key)
-        if detail_rule[:items].length >= MAX_DETAILS_PER_RULE
-          detail_rule[:truncated] = true
-          @component_definition_issue_items[key] = nil
-          return
-        end
-
-        definition_name = component_definition_name(definition, entity)
-        definition_id = definition ? entity_identifier(definition) : entity_id
-        @component_definition_issue_items[key] = {
-          code: 'component',
-          type: 'Component Definition',
-          entity_id: definition_id,
-          definition_name: definition_name,
-          instance_count: 0,
-          placements: [],
-          placement_truncated: false,
-          path: '',
-          message: ''
-        }
-        detail_rule[:items] << @component_definition_issue_items[key]
-      end
-
-      item = @component_definition_issue_items[key]
-      return unless item
-
-      item[:instance_count] += 1
-      if item[:placements].length < MAX_COMPONENT_PLACEMENTS
-        item[:placements] << {
-          entity_id: entity_id,
-          path: component_issue_path(entity, definition, owner_path),
-          focus_pid_path: persistent_id_path(instance_path + [entity])
-        }
-      else
-        item[:placement_truncated] = true
-      end
-      item[:message] = "#{item[:definition_name]} · 총 #{item[:instance_count]}개"
-      item[:path] = "배치 위치 #{item[:instance_count]}곳"
     end
 
     def add_grouped_entity_issue(
@@ -1905,7 +1850,8 @@ module SeoulSpaceVerify
       owner_path,
       instance_path,
       entity,
-      item_label
+      item_label,
+      placements: nil
     )
       rule = @rules.fetch(rule_id)
       detail_rule = detail_rule_for(rule, code)
@@ -1925,13 +1871,14 @@ module SeoulSpaceVerify
 
         item = {
           code: code,
-          type: 'Group',
+          type: display_type(entity_type(owner_group)),
           entity_id: entity_identifier(owner_group),
           entity_ids: [],
           path: owner_path.join(' / '),
           message: '',
           focus_pid_path: focus_pid_path
         }
+        attach_placements(item, placements)
         detail_rule[:items] << item
         @grouped_issue_items[key] = item
       end
@@ -1949,7 +1896,8 @@ module SeoulSpaceVerify
       message,
       focus_path: nil,
       display_path: nil,
-      tag_badges: nil
+      tag_badges: nil,
+      placements: nil
     )
       rule = @rules.fetch(rule_id)
       rule[:count] += 1
@@ -1975,7 +1923,16 @@ module SeoulSpaceVerify
         focus_pid_path: persistent_id_path(focus_path)
       }
       item[:tag_badges] = tag_badges if tag_badges && !tag_badges.empty?
+      attach_placements(item, placements)
       detail_rule[:items] << item
+    end
+
+    def attach_placements(item, placements)
+      values = Array(placements).compact
+      return if values.length <= 1
+
+      item[:placements] = values
+      item[:instance_count] = values.length
     end
 
     def detail_rule_for(rule, code)
@@ -2026,12 +1983,6 @@ module SeoulSpaceVerify
       return name unless name.empty?
 
       "Component Definition ##{entity_identifier(entity)}"
-    end
-
-    def component_issue_path(entity, definition, owner_path)
-      name = entity.name.to_s.strip if entity.respond_to?(:name)
-      name = component_definition_name(definition, entity) if name.nil? || name.empty?
-      (owner_path + [name]).join(' / ')
     end
 
     def entity_summary(entity)

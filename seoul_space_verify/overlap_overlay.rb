@@ -16,7 +16,7 @@ module SeoulSpaceVerify
         super(
           OVERLAY_ID,
           OVERLAY_NAME,
-          description: '선택한 Solid Group의 겹치는 체적을 표시합니다.'
+          description: '선택한 Solid Entity의 겹치는 체적을 표시합니다.'
         )
       else
         super()

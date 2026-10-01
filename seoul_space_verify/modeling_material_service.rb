@@ -6,9 +6,7 @@ require_relative 'material_transparency_cache'
 module SeoulSpaceVerify
   class ModelingMaterialService
     def remove_edge_materials(root)
-      seen_definitions = {}
-      remove_edge_materials_from_group(root) +
-        remove_edge_materials_from_component_definitions(root, seen_definitions)
+      remove_edge_materials_from_container(root, {})
     end
 
     def remove_back_material_entity(face)
@@ -19,7 +17,7 @@ module SeoulSpaceVerify
     end
 
     def inherit_group_material(root, entity_id)
-      group = find_entity(root, entity_id)
+      group = find_entity(root, entity_id, {})
       return empty_inheritance_result unless group && entity_type(group) == 'Group'
       return empty_inheritance_result unless material?(group)
 
@@ -27,55 +25,59 @@ module SeoulSpaceVerify
     end
 
     def inherit_all_group_materials(root)
-      inherit_from_group(root, nil, MaterialTransparencyCache.new)
+      transparency = MaterialTransparencyCache.new
+      result = inherit_from_group(root, nil, transparency)
+      merge_inheritance_result!(
+        result,
+        inherit_group_materials_from_component_definitions(root, transparency)
+      )
+      result
     end
 
     private
 
-    def remove_edge_materials_from_group(group)
-      entities = group.entities.to_a
-      child_groups = entities.select { |entity| entity_type(entity) == 'Group' }
+    def remove_edge_materials_from_container(container, seen_definitions)
+      entities = edge_container_entities(container)
+      return 0 unless entities
 
-      unless child_groups.empty?
-        return child_groups.sum { |child| remove_edge_materials_from_group(child) }
+      if entity_type(container) == 'ComponentInstance'
+        definition = container.definition if container.respond_to?(:definition)
+        key = component_definition_key(definition, container)
+        return 0 if seen_definitions[key]
+
+        seen_definitions[key] = true
       end
-      return 0 unless solid?(group)
 
-      remove_edge_materials_from_entities(entities)
+      child_containers = entities.to_a.select do |entity|
+        %w[Group ComponentInstance].include?(entity_type(entity))
+      end
+      terminal = (entity_type(container) == 'ComponentInstance' && solid?(container)) ||
+                 child_containers.empty?
+      if terminal
+        return 0 unless solid?(container)
+
+        return remove_edge_materials_from_entities(entities)
+      end
+
+      child_containers.sum do |child|
+        remove_edge_materials_from_container(child, seen_definitions)
+      end
     end
 
-    def remove_edge_materials_from_component_definitions(root, seen_definitions)
-      count = 0
-      traverse_component_definitions(root.entities.to_a, seen_definitions) do |entities|
-        count += remove_edge_materials_from_entities(entities)
+    def edge_container_entities(container)
+      return container.entities if entity_type(container) == 'Group' && container.respond_to?(:entities)
+
+      if entity_type(container) == 'ComponentInstance' && container.respond_to?(:definition)
+        definition = container.definition
+        return definition.entities if definition&.respond_to?(:entities)
       end
-      count
-    end
-
-    def traverse_component_definitions(entities, seen_definitions, &block)
-      Array(entities).each do |entity|
-        case entity_type(entity)
-        when 'Group'
-          next unless entity.respond_to?(:entities)
-
-          traverse_component_definitions(entity.entities.to_a, seen_definitions, &block)
-        when 'ComponentInstance'
-          definition = entity.definition if entity.respond_to?(:definition)
-          next unless definition&.respond_to?(:entities)
-
-          key = component_definition_key(definition, entity)
-          next if seen_definitions[key]
-
-          seen_definitions[key] = true
-          definition_entities = definition.entities.to_a
-          yield(definition_entities) if solid?(entity)
-          traverse_component_definitions(definition_entities, seen_definitions, &block)
-        end
-      end
+      nil
+    rescue StandardError
+      nil
     end
 
     def remove_edge_materials_from_entities(entities)
-      Array(entities).count do |entity|
+      entities.to_a.count do |entity|
         next false unless entity_type(entity) == 'Edge' && material?(entity)
 
         entity.material = nil
@@ -115,18 +117,73 @@ module SeoulSpaceVerify
       result
     end
 
-    def find_entity(root, entity_id)
+    def inherit_group_materials_from_component_definitions(root, transparency)
+      result = empty_inheritance_result
+      each_unique_component_definition(root.entities.to_a, {}) do |entities|
+        entities.to_a.each do |entity|
+          next unless entity_type(entity) == 'Group'
+
+          merge_inheritance_result!(result, inherit_from_group(entity, nil, transparency))
+        end
+      end
+      result
+    end
+
+    def each_unique_component_definition(entities, seen_definitions, &block)
+      Array(entities).each do |entity|
+        case entity_type(entity)
+        when 'Group'
+          each_unique_component_definition(entity.entities.to_a, seen_definitions, &block)
+        when 'ComponentInstance'
+          definition = entity.definition if entity.respond_to?(:definition)
+          next unless definition&.respond_to?(:entities)
+
+          key = component_definition_key(definition, entity)
+          next if seen_definitions[key]
+
+          seen_definitions[key] = true
+          yield(definition.entities)
+          each_unique_component_definition(definition.entities.to_a, seen_definitions, &block)
+        end
+      end
+    end
+
+    def find_entity(root, entity_id, seen_definitions)
       target_id = entity_id.to_i
       return root if entity_identifier(root) == target_id
 
       root.entities.each do |entity|
         return entity if entity_identifier(entity) == target_id
-        next unless entity_type(entity) == 'Group'
-
-        nested = find_entity(entity, target_id)
+        nested = case entity_type(entity)
+                 when 'Group'
+                   find_entity(entity, target_id, seen_definitions)
+                 when 'ComponentInstance'
+                   find_entity_in_component_definition(entity, target_id, seen_definitions)
+                 end
         return nested if nested
       end
 
+      nil
+    end
+
+    def find_entity_in_component_definition(instance, target_id, seen_definitions)
+      definition = instance.definition if instance.respond_to?(:definition)
+      return nil unless definition&.respond_to?(:entities)
+
+      key = component_definition_key(definition, instance)
+      return nil if seen_definitions[key]
+
+      seen_definitions[key] = true
+      definition.entities.each do |entity|
+        return entity if entity_identifier(entity) == target_id
+        nested = case entity_type(entity)
+                 when 'Group'
+                   find_entity(entity, target_id, seen_definitions)
+                 when 'ComponentInstance'
+                   find_entity_in_component_definition(entity, target_id, seen_definitions)
+                 end
+        return nested if nested
+      end
       nil
     end
 
