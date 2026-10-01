@@ -1442,7 +1442,7 @@
     elements.ruleList.querySelectorAll('.material-check-toggle:not(:disabled)').forEach(function (button) {
       button.addEventListener('click', function () {
         var card = button.closest('.material-check');
-        var details = card ? card.querySelector('.issue-list') : null;
+        var details = card ? card.querySelector('.issue-list, .unused-item-list') : null;
         if (!details) return;
 
         var expanded = button.getAttribute('aria-expanded') === 'true';
@@ -1479,7 +1479,7 @@
       var card = button.closest('.rule-card, .material-check');
       var details = button.classList.contains('rule-header')
         ? card && card.querySelector(':scope > .issue-list, :scope > .material-check-list')
-        : card && card.querySelector('.issue-list');
+        : card && card.querySelector('.issue-list, .unused-item-list');
       button.setAttribute('aria-expanded', String(expanded));
       if (details) details.hidden = !expanded;
     });
@@ -1494,7 +1494,7 @@
       var card = button.closest('.rule-card, .material-check');
       var details = button.classList.contains('rule-header')
         ? card && card.querySelector(':scope > .issue-list, :scope > .material-check-list')
-        : card && card.querySelector('.issue-list');
+        : card && card.querySelector('.issue-list, .unused-item-list');
       button.setAttribute('aria-expanded', 'true');
       if (details) details.hidden = false;
     });

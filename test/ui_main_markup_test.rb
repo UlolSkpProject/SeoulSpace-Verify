@@ -194,6 +194,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "var collapsible = hasChecks || details !== '';"
     assert_includes script, 'class="material-check-toggle"'
     assert_includes script, "querySelectorAll('.material-check-toggle:not(:disabled)')"
+    assert_equal 3, script.scan("card.querySelector('.issue-list, .unused-item-list')").length
     assert_includes script, "var warning = !passed && check.severity === 'warning';"
     assert_includes style, '.material-check.warning .material-check-icon'
     assert_includes style, '.material-check.warning .material-check-count'
