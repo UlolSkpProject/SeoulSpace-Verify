@@ -6,7 +6,7 @@ require 'extensions.rb'
 
 module SeoulSpaceVerify
   EXTENSION_NAME = 'Verify Tool'.freeze
-  EXTENSION_VERSION = '1.0.3'.freeze
+  EXTENSION_VERSION = '1.0.4'.freeze
   EXTENSION_CREATOR = 'ULOL'.freeze
   EXTENSION_DESCRIPTION = '모델링 파일 검증 참고용 도구'.freeze
   EXTENSION_COPYRIGHT = 'Copyright 2026 ULOL. All rights reserved.'.freeze
