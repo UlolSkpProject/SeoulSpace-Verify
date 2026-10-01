@@ -107,16 +107,17 @@ module SeoulSpaceVerify
     def inspect(model)
       checks = current_candidates(model).map do |kind, items|
         definition = CHECK_DEFINITIONS.fetch(kind)
+        bulk_only = definition[:bulk_only] == true
         {
           id: kind.to_s,
           title: definition[:title],
           description: definition[:description],
-          bulk_only: definition[:bulk_only] == true,
+          bulk_only: bulk_only,
           severity: 'warning',
           count: items.length,
           truncated: false,
-          show_details: true,
-          items: items.map { |item| item_payload(kind, item) }
+          show_details: !bulk_only,
+          items: bulk_only ? [] : items.map { |item| item_payload(kind, item) }
         }
       end
       issue_count = checks.sum { |check| check[:count] }

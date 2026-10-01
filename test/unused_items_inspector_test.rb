@@ -171,9 +171,11 @@ class UnusedItemsInspectorTest < Minitest::Test
     assert_equal 6, result[:warning_count]
     assert_equal 0, result[:error_count]
     refute result[:passed]
-    assert_equal ['Orphan Definition', 'Internal Orphan Definition'],
-                 names(checks.fetch('orphan_definitions'))
-    assert checks.fetch('orphan_definitions')[:bulk_only]
+    orphan_check = checks.fetch('orphan_definitions')
+    assert_equal 2, orphan_check[:count]
+    assert orphan_check[:bulk_only]
+    refute orphan_check[:show_details]
+    assert_empty orphan_check[:items]
     assert_equal ['Unused Material'], names(checks.fetch('unused_materials'))
     assert_equal ['Unused Tag'], names(checks.fetch('unused_tags'))
     assert_equal ['Unused Environment'], names(checks.fetch('unused_environments'))

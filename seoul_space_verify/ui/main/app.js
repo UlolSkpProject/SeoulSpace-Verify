@@ -1007,7 +1007,7 @@
   function unusedItemsCheckMarkup(check) {
     var passed = check.count === 0;
     var items = Array.isArray(check.items) ? check.items : [];
-    var details = passed ? '' : '<div class="unused-item-list">' + items.map(function (item) {
+    var details = passed || check.bulk_only ? '' : '<div class="unused-item-list">' + items.map(function (item) {
       return unusedItemMarkup(check, item);
     }).join('') + '</div>';
     var action = '';

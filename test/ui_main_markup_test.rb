@@ -95,6 +95,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "'unused_tags'"
     assert_includes script, "'unused_environments'"
     assert_includes script, "'unused_styles'"
+    assert_includes script, "var details = passed || check.bulk_only ? ''"
     assert_includes script, 'data-unused-select-all'
     assert_includes script, 'data-unused-item-kind'
     assert_includes script, 'global.sketchup.removeUnusedItems(kind, ids, activeInspectionType);'

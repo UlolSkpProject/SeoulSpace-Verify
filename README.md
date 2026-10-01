@@ -54,7 +54,7 @@ Raw Geometry 오류를 클릭하면 해당 Group을 편집 경로로 엽니다. 
 
 특정 Group과 무관하게 모델 전체의 Orphan Component Definition, 미사용 재질, 미사용 태그, 미사용 Environment, 미사용 Style을 확인합니다. Environment는 현재 모델 또는 Environment 저장을 활성화한 Scene에서 참조하는 항목을 사용 중으로 판정하고, Style은 현재 선택 Style 또는 Style 저장을 활성화한 Scene에서 참조하는 항목을 사용 중으로 판정합니다.
 
-Orphan Definition은 결과에서 전체를 한 번에 Purge합니다. 재질, 태그, Environment, Style은 항목별 체크박스와 전체 선택을 제공하며 선택한 후보만 제거합니다. 제거 직전에 참조 상태를 다시 검사하므로 검사 이후 사용되기 시작한 항목은 제거하지 않습니다. 모든 제거 작업은 SketchUp Undo로 되돌릴 수 있습니다.
+Orphan Definition은 상세 항목 없이 개수만 표시하고 결과에서 전체를 한 번에 Purge합니다. 재질, 태그, Environment, Style은 항목별 체크박스와 전체 선택을 제공하며 선택한 후보만 제거합니다. 제거 직전에 참조 상태를 다시 검사하므로 검사 이후 사용되기 시작한 항목은 제거하지 않습니다. 모든 제거 작업은 SketchUp Undo로 되돌릴 수 있습니다.
 
 ## Bounding Box 점검
 
