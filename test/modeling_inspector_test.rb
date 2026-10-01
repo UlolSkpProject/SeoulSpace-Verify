@@ -493,6 +493,30 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 1, result[:error_count]
   end
 
+  def test_tag_rule_groups_different_child_tags_into_one_parent_conflict
+    first_tag = FakeLayer.new(true, 'F01F01_IS_WL')
+    second_tag = FakeLayer.new(true, 'F01F01_IS_DR')
+    children = [
+      group('Wall A', entities: [], layer: first_tag),
+      group('Wall B', entities: [], layer: first_tag),
+      group('Door', entities: [], layer: second_tag)
+    ]
+    category = group('Category', entities: children)
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    conflict_check = result[:rules].first[:checks].find { |check| check[:id] == 'tag_conflict' }
+
+    assert_equal 1, conflict_check[:count]
+    assert_equal 1, conflict_check[:items].length
+    assert_equal category.persistent_id, conflict_check[:items].first[:entity_id]
+    assert_includes conflict_check[:items].first[:message], 'F01F01_IS_WL'
+    assert_includes conflict_check[:items].first[:message], 'F01F01_IS_DR'
+  end
+
   def test_tag_rule_reports_missing_depth_two_group
     floor_without_category = group('지상1층', entities: [])
     root = group('Modeling', entities: [floor_without_category])

@@ -271,10 +271,11 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'data-tag-tree="true"'
     assert_includes script, 'data-tag-tree-mode="'
     assert_includes script, "String(issue.message || '').indexOf('권장 위치 태그')"
+    assert_includes script, "String(issue.message || '').indexOf('하위 Group의 태그가 서로 다릅니다')"
     assert_includes script, "if (issue.code === 'tag_conflict') return 'siblings';"
     assert_includes script, "if (issue.code === 'tag_merge_available') return 'children';"
     assert_includes script, "return 'children';"
-    assert_includes script, "return 'missing';"
+    assert_includes script, "return 'missing_children';"
     assert_includes script, 'function openTagTreeModal(row)'
     assert_includes script, 'function closeTagTreeModal()'
     assert_includes script, 'function renderTagTree(payload)'

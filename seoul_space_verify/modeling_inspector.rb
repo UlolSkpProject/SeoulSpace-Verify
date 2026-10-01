@@ -1522,15 +1522,11 @@ module SeoulSpaceVerify
 
       unique_tags = child_tags.uniq
       if unique_tags.length > 1
-        children.each do |child|
-          next unless normalized_validated_tag(child)
-
-          add_tag_issue(
-            'tag_conflict',
-            child,
-            "하위 Group의 태그가 서로 다릅니다: #{unique_tags.join(', ')}"
-          )
-        end
+        add_tag_issue(
+          'tag_conflict',
+          parent,
+          "권장 위치 Group에 태그가 없고 하위 Group의 태그가 서로 다릅니다: #{unique_tags.join(', ')}"
+        )
         return
       end
 

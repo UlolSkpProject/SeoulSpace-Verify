@@ -1301,6 +1301,10 @@
         String(issue.message || '').indexOf('권장 위치 태그') !== -1) {
       return 'children';
     }
+    if (issue.code === 'tag_conflict' &&
+        String(issue.message || '').indexOf('하위 Group의 태그가 서로 다릅니다') !== -1) {
+      return 'children';
+    }
     if (issue.code === 'tag_conflict') return 'siblings';
     if (issue.code === 'tag_merge_available') return 'children';
     if (issue.code === 'tag_missing' &&
@@ -1309,7 +1313,7 @@
     }
     if (issue.code === 'tag_missing' &&
         String(issue.message || '').indexOf('권장 위치인') !== -1) {
-      return 'missing';
+      return 'missing_children';
     }
     return 'path';
   }

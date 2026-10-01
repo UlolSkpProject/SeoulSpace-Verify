@@ -1624,11 +1624,16 @@ class ApplicationTest < Minitest::Test
     assert conflict_summaries.find { |node| node[:problem] }
     assert_empty conflict_summaries.flat_map { |node| node[:children] }
 
-    recommended_missing = @application.tag_tree('21.22', 'missing')
+    recommended_missing = @application.tag_tree('21.22', 'missing_children')
     missing_group = recommended_missing.dig(:tree, :children, 0)
     assert_equal '태그 없음', missing_group.dig(:tag, :name)
     assert missing_group.dig(:tag, :missing)
-    assert_empty missing_group[:children]
+    assert_equal 3, missing_group[:children].length
+    grouped_children = missing_group[:children].find do |node|
+      node.dig(:tag, :name) == 'F02F02_IS_DR'
+    end
+    assert_equal 'Group3 외 1개', grouped_children[:display_name]
+    assert_equal %w[21.22.23 21.22.24], grouped_children[:persistent_id_paths]
   end
 
   def test_tag_tree_summary_row_selects_all_represented_entities

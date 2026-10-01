@@ -706,7 +706,7 @@ module SeoulSpaceVerify
         return selection_error('태그 Tree를 확인할 Group 또는 Component를 찾을 수 없습니다.')
       end
 
-      normalized_mode = %w[children siblings missing].include?(mode.to_s) ? mode.to_s : 'path'
+      normalized_mode = %w[children siblings missing missing_children].include?(mode.to_s) ? mode.to_s : 'path'
       tree = build_tag_tree_for_issue(entities, normalized_mode)
 
       {
@@ -1138,6 +1138,17 @@ module SeoulSpaceVerify
         tree = build_tag_tree_chain(entities, [], nil, target)
         terminal = tree
         terminal = terminal[:children].first while terminal[:children].any?
+        terminal[:tag] = missing_tag_tree_badge
+        tree
+      when 'missing_children'
+        children = tag_tree_summary_nodes(
+          ordered_tag_tree_children(target),
+          entities,
+          nil
+        )
+        tree = build_tag_tree_chain(entities, [], children, target)
+        terminal = tree
+        (entities.length - 1).times { terminal = terminal[:children].first }
         terminal[:tag] = missing_tag_tree_badge
         tree
       else
