@@ -26,12 +26,24 @@ module SeoulSpaceVerify
         return
       end
 
+      solid_id, vertex_buffer, triangle_buffer, transform_buffer =
+        native_payload(solid, model)
+
       require NATIVE_EXTENSION_PATH
-      puts SeoulSpaceVerify::Native.vertices_to_string(
-        vertex_coordinates(solid, model)
+      volume_m3 = SeoulSpaceVerify::Native.solid_volume_m3(
+        solid_id,
+        vertex_buffer,
+        triangle_buffer,
+        transform_buffer
+      )
+
+      puts format(
+        '[Native] Solid ID=%d, Volume=%.9f m³',
+        solid_id,
+        volume_m3
       )
     rescue LoadError, StandardError => e
-      puts "Native 호출 실패: #{e.message}"
+      puts "Native 호출 실패: #{e.class}: #{e.message}"
     end
 
     def solid?(entity)
@@ -45,20 +57,69 @@ module SeoulSpaceVerify
       false
     end
 
-    def vertex_coordinates(entity, model)
-      entities = if entity.typename.to_s == 'ComponentInstance'
-                   entity.definition.entities
-                 else
-                   entity.entities
-                 end
+    def native_payload(entity, model)
+      entities = source_entities(entity)
+      vertices = []
+      triangles = []
+      vertex_indices = {}
+
+      entities.grep(Sketchup::Face).each do |face|
+        mesh = face.mesh(0)
+        local_to_global = Array.new(mesh.count_points + 1)
+
+        mesh.points.each_with_index do |point, zero_based_index|
+          coordinates = [
+            point.x.to_f,
+            point.y.to_f,
+            point.z.to_f
+          ]
+
+          key = coordinates.pack('E3')
+          global_index = vertex_indices[key]
+
+          unless global_index
+            global_index = vertices.length / 3
+            vertex_indices[key] = global_index
+            vertices.concat(coordinates)
+          end
+
+          local_to_global[zero_based_index + 1] = global_index
+        end
+
+        mesh.polygons.each do |polygon|
+          unless polygon.length == 3
+            raise "Face mesh returned a non-triangle polygon (#{polygon.length} vertices)."
+          end
+
+          triangle = polygon.map do |encoded_index|
+            local_index = encoded_index.abs
+            global_index = local_to_global[local_index]
+            raise "Invalid PolygonMesh vertex index: #{encoded_index}" unless global_index
+
+            global_index
+          end
+
+          triangles.concat(triangle)
+        end
+      end
+
+      raise 'Solid에 전달할 Face/Triangle이 없습니다.' if triangles.empty?
+
       transform = model.edit_transform * entity.transformation
 
-      entities.grep(Sketchup::Edge)
-              .flat_map(&:vertices)
-              .uniq
-              .map do |vertex|
-        point = vertex.position.transform(transform)
-        [point.x.to_f, point.y.to_f, point.z.to_f]
+      [
+        entity.persistent_id,
+        vertices.pack('E*'),
+        triangles.pack('Q<*'),
+        transform.to_a.map(&:to_f).pack('E*')
+      ]
+    end
+
+    def source_entities(entity)
+      if entity.respond_to?(:definition) && entity.definition
+        entity.definition.entities
+      else
+        entity.entities
       end
     end
   end
