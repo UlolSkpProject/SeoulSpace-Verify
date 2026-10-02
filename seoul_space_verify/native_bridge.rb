@@ -113,7 +113,7 @@ module SeoulSpaceVerify
       transform = model.edit_transform * entity.transformation
 
       [
-        [entity.persistent_id].pack('Q<'), #명시적 packing
+        entity.persistent_id,
         vertices.pack('E*'),
         triangles.pack('Q<*'),
         transform.to_a.map(&:to_f).pack('E*')
