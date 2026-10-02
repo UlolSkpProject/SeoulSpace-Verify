@@ -2,9 +2,9 @@
 # encoding: UTF-8
 
 require 'sketchup.rb'
-require_relative 'seoul_space_toolbar'
-require_relative 'native_bridge'
-require_relative 'orientation_native_bridge'
+require_relative 'ui/seoul_space_toolbar'
+require_relative 'bridges/native_bridge'
+require_relative 'bridges/orientation_native_bridge'
 
 module SeoulSpacePluginsMenu
   desired_groups = %i[tag rm verify indoorgml obj manager].freeze
@@ -120,16 +120,16 @@ end
 module SeoulSpaceVerify
   ROOT_PATH = __dir__ unless const_defined?(:ROOT_PATH, false)
 
-  require_relative 'material_transparency_cache'
-  require_relative 'face_orientation_inspector'
-  require_relative 'solid_overlap_inspector'
-  require_relative 'bounding_box_inspector'
-  require_relative 'unused_items_inspector'
-  require_relative 'modeling_inspector'
-  require_relative 'modeling_material_service'
-  require_relative 'model_focus_service'
-  require_relative 'overlap_overlay'
-  require_relative 'application'
+  require_relative 'services/material_transparency_cache'
+  require_relative 'inspectors/face_orientation_inspector'
+  require_relative 'inspectors/solid_overlap_inspector'
+  require_relative 'inspectors/bounding_box_inspector'
+  require_relative 'inspectors/unused_items_inspector'
+  require_relative 'inspectors/modeling_inspector'
+  require_relative 'services/modeling_material_service'
+  require_relative 'services/model_focus_service'
+  require_relative 'services/overlap_overlay'
+  require_relative 'app/application'
   require_relative 'ui/main_dialog'
 
   class << self

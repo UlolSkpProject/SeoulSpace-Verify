@@ -75,43 +75,66 @@ Bounding Box 중심 X/Y가 (0, 0)이 아니면 결과 카드에 `0,0으로 이�
 ```text
 SeoulSpaceVerify/
 ├── seoul_space_verify.rb
-└── seoul_space_verify/
-    ├── core.rb
-    ├── application.rb
-    ├── bounding_box_inspector.rb
-    ├── face_orientation_inspector.rb
-    ├── modeling_inspector.rb
-    ├── modeling_material_service.rb
-    ├── unused_items_inspector.rb
-    ├── solid_overlap_inspector.rb
-    ├── rm_modeling_tag_catalog.rb
-    ├── overlap_overlay.rb
-    ├── model_focus_service.rb
-    ├── material_transparency_cache.rb
-    ├── icons/
-    │   └── verify.svg
-    └── ui/
-        ├── main_dialog.rb
-        ├── main/
-        │   ├── index.html
-        │   ├── style.css
-        │   └── app.js
-        └── shared/
-            └── dialog_guard.js
+├── seoul_space_verify/
+│   ├── core.rb
+│   ├── app/
+│   │   └── application.rb
+│   ├── inspectors/
+│   │   ├── modeling_inspector.rb
+│   │   ├── bounding_box_inspector.rb
+│   │   ├── unused_items_inspector.rb
+│   │   ├── face_orientation_inspector.rb
+│   │   ├── solid_overlap_inspector.rb
+│   │   ├── modeling_edge_inspector.rb
+│   │   └── rm_door_adjacency_inspector.rb
+│   ├── services/
+│   │   ├── material_transparency_cache.rb
+│   │   ├── model_focus_service.rb
+│   │   ├── modeling_material_service.rb
+│   │   └── overlap_overlay.rb
+│   ├── domain/
+│   │   ├── model_building_type.rb
+│   │   └── rm_modeling_tag_catalog.rb
+│   ├── bridges/
+│   │   ├── native_bridge.rb
+│   │   └── orientation_native_bridge.rb
+│   ├── native/
+│   │   ├── shared/
+│   │   │   └── third_party/
+│   │   │       ├── ruby/
+│   │   │       └── manifold/
+│   │   ├── overlap/
+│   │   │   ├── CMakeLists.txt
+│   │   │   ├── include/
+│   │   │   ├── src/
+│   │   │   └── test/
+│   │   └── orientation/
+│   │       ├── CMakeLists.txt
+│   │       ├── include/
+│   │       ├── src/
+│   │       └── test/
+│   ├── icons/
+│   │   └── verify.svg
+│   └── ui/
+│       ├── seoul_space_toolbar.rb
+│       ├── main_dialog.rb
+│       ├── main/
+│       │   ├── index.html
+│       │   ├── style.css
+│       │   └── app.js
+│       └── shared/
+│           └── dialog_guard.js
+└── test/
 ```
 
 - `seoul_space_verify.rb`: SketchUp 확장 등록용 로더
-- `seoul_space_verify/core.rb`: 단일 메뉴와 툴바 명령 등록
-- `seoul_space_verify/application.rb`: SketchUp 선택 항목과 점검 실행 연결
-- `seoul_space_verify/bounding_box_inspector.rb`: Bounding Box 형상, 중심, 재질 및 Modeling Bounds 점검
-- `seoul_space_verify/face_orientation_inspector.rb`: 폐곡면 연결 관계와 signed volume을 이용한 Reversed Face 판정
-- `seoul_space_verify/modeling_inspector.rb`: Modeling 점검 규칙
-- `seoul_space_verify/modeling_material_service.rb`: Modeling Group의 Edge Material 정리
-- `seoul_space_verify/unused_items_inspector.rb`: 모델 전체의 미사용 Definition 및 Asset 점검·선택 제거
-- `seoul_space_verify/solid_overlap_inspector.rb`: 말단 Solid의 Bounding Box 후보 선별 및 임시 Boolean 교차 검사
-- `seoul_space_verify/rm_modeling_tag_catalog.rb`: Tag Helper 공용 객체코드표와 RM–Modeling 겹침 검사 폴백 규칙
-- `seoul_space_verify/overlap_overlay.rb`: 선택한 Solid 겹침 체적의 비파괴 3D Overlay 표시
-- `seoul_space_verify/model_focus_service.rb`: Raw Geometry Group Focus 및 모델 표시 상태 복원
-- `seoul_space_verify/material_transparency_cache.rb`: 재질 및 Texture Alpha 판정 캐시
-- `seoul_space_verify/ui/main_dialog.rb`: 하나만 유지되는 메인 점검 창
-- `seoul_space_verify/ui/shared/dialog_guard.js`: 드래그, 외부 파일 드롭, 우클릭 방지
+- `seoul_space_verify/core.rb`: Extension 초기화, 메뉴/툴바 등록 및 종료 시 Native Session 정리
+- `app/application.rb`: SketchUp 선택 항목과 점검 실행 연결
+- `inspectors/`: Modeling, RM, Bounding Box 및 개별 검증 규칙
+- `services/`: 모델 Focus, Material 처리, Overlay 등 상태/동작 서비스
+- `domain/`: 공간 구분과 RM/Modeling Tag 규칙
+- `bridges/`: Ruby와 Native SO 사이의 Batch/Session 인터페이스
+- `native/overlap/`: Manifold 기반 Solid Overlap Native backend
+- `native/orientation/`: Reversed Face 전용 Native backend
+- `native/shared/third_party/`: Native backend가 공유하는 Ruby/Manifold 의존성
+- `ui/`: SketchUp Dialog, Toolbar 및 Web UI

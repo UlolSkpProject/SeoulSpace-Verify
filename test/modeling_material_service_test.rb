@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/modeling_material_service'
+require_relative '../seoul_space_verify/services/modeling_material_service'
 
 class ModelingMaterialServiceTest < Minitest::Test
   FakeEntity = Struct.new(

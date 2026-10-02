@@ -3,11 +3,7 @@
 
 module SeoulSpaceVerify
   module OrientationNativeBridge
-    NATIVE_EXTENSION_PATH = File.join(
-      __dir__,
-      'orientation_native',
-      'seoulspace_verify_orientation_native.so'
-    ).freeze
+    NATIVE_EXTENSION_PATH = File.expand_path(File.join(__dir__, '..', 'native', 'orientation', 'seoulspace_verify_orientation_native.so')).freeze
 
     module_function
 

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 # encoding: UTF-8
 
-require_relative 'native_bridge'
+require_relative '../bridges/native_bridge'
 
 module SeoulSpaceVerify
   class SolidOverlapInspector

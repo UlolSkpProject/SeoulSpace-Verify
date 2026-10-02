@@ -2,7 +2,7 @@
 
 require 'minitest/autorun'
 require 'set'
-require_relative '../seoul_space_verify/face_orientation_inspector'
+require_relative '../seoul_space_verify/inspectors/face_orientation_inspector'
 
 class FaceOrientationInspectorTest < Minitest::Test
   Point = Struct.new(:x, :y, :z)

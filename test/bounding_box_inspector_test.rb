@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/bounding_box_inspector'
+require_relative '../seoul_space_verify/inspectors/bounding_box_inspector'
 
 class BoundingBoxInspectorTest < Minitest::Test
   Point = Struct.new(:x, :y, :z) do

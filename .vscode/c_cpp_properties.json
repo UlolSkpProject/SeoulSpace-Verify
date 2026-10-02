@@ -4,8 +4,8 @@
             "name": "x64",
             "includePath": [
                 "${workspaceFolder}/**",
-                "${workspaceFolder}/seoul_space_verify/native/ThirdParty/ruby/include",
-                "${workspaceFolder}/seoul_space_verify/native/ThirdParty/manifold/include"
+                "${workspaceFolder}/seoul_space_verify/native/shared/third_party/ruby/include",
+                "${workspaceFolder}/seoul_space_verify/native/shared/third_party/manifold/include"
             ],
             "defines": [
                 "_DEBUG",

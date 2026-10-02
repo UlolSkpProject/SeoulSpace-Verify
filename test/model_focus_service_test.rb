@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/model_focus_service'
+require_relative '../seoul_space_verify/services/model_focus_service'
 
 class ModelFocusServiceTest < Minitest::Test
   FakeEntity = Struct.new(:valid?)

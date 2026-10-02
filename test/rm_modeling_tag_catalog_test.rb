@@ -3,7 +3,7 @@
 require 'minitest/autorun'
 require 'tmpdir'
 require 'json'
-require_relative '../seoul_space_verify/rm_modeling_tag_catalog'
+require_relative '../seoul_space_verify/domain/rm_modeling_tag_catalog'
 
 class RmModelingTagCatalogTest < Minitest::Test
   Catalog = SeoulSpaceVerify::RmModelingTagCatalog

@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 # encoding: UTF-8
 
-require_relative 'material_transparency_cache'
+require_relative '../services/material_transparency_cache'
 require_relative 'face_orientation_inspector'
-require_relative 'orientation_native_bridge'
+require_relative '../bridges/orientation_native_bridge'
 require_relative 'solid_overlap_inspector'
-require_relative 'rm_modeling_tag_catalog'
+require_relative '../domain/rm_modeling_tag_catalog'
 require_relative 'rm_door_adjacency_inspector'
 require_relative 'modeling_edge_inspector'
 
@@ -14,7 +14,7 @@ unless tag_catalog_api.all? { |method_name| SeoulSpaceVerify::RmModelingTagCatal
   previous_verbose = $VERBOSE
   begin
     $VERBOSE = nil
-    load File.join(__dir__, 'rm_modeling_tag_catalog.rb')
+    load File.join(__dir__, '..', 'domain', 'rm_modeling_tag_catalog.rb')
   ensure
     $VERBOSE = previous_verbose
   end

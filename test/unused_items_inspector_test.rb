@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/unused_items_inspector'
+require_relative '../seoul_space_verify/inspectors/unused_items_inspector'
 
 class UnusedItemsInspectorTest < Minitest::Test
   class Collection

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/solid_overlap_inspector'
+require_relative '../seoul_space_verify/inspectors/solid_overlap_inspector'
 
 class SolidOverlapInspectorTest < Minitest::Test
   class FakeNativeBridge

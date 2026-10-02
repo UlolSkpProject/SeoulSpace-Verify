@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/orientation_native_bridge'
+require_relative '../seoul_space_verify/bridges/orientation_native_bridge'
 
 class OrientationNativeBridgeTest < Minitest::Test
   Point = Struct.new(:x, :y, :z)

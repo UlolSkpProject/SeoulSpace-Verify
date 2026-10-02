@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/model_building_type'
+require_relative '../seoul_space_verify/domain/model_building_type'
 
 class ModelBuildingTypeTest < Minitest::Test
   Classifier = SeoulSpaceVerify::ModelBuildingType

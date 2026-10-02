@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/overlap_overlay'
+require_relative '../seoul_space_verify/services/overlap_overlay'
 
 module Sketchup
   class << self
@@ -72,7 +72,7 @@ class OverlapOverlayTest < Minitest::Test
 
   def test_overlay_does_not_draw_solid_overlap_text
     source = File.read(
-      File.expand_path('../seoul_space_verify/overlap_overlay.rb', __dir__),
+      File.expand_path('../seoul_space_verify/services/overlap_overlay.rb', __dir__),
       encoding: 'UTF-8'
     )
 

@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/modeling_edge_inspector'
+require_relative '../seoul_space_verify/inspectors/modeling_edge_inspector'
 
 class ModelingEdgeInspectorTest < Minitest::Test
   Point = Struct.new(:x, :y, :z)

@@ -1,13 +1,13 @@
 # frozen_string_literal: true
 # encoding: UTF-8
 
-require_relative 'model_building_type'
-require_relative 'modeling_inspector'
-require_relative 'modeling_material_service'
-require_relative 'model_focus_service'
-require_relative 'overlap_overlay'
-require_relative 'bounding_box_inspector'
-require_relative 'unused_items_inspector'
+require_relative '../domain/model_building_type'
+require_relative '../inspectors/modeling_inspector'
+require_relative '../services/modeling_material_service'
+require_relative '../services/model_focus_service'
+require_relative '../services/overlap_overlay'
+require_relative '../inspectors/bounding_box_inspector'
+require_relative '../inspectors/unused_items_inspector'
 
 module SeoulSpaceVerify
   class Application

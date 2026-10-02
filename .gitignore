@@ -1,7 +1,6 @@
-seoul_space_verify/native/build
-seoul_space_verify/native/build/**
-seoul_space_verify/native/*.so
-seoul_space_verify/native/README.md
-seoul_space_verify/orientation_native/build
-seoul_space_verify/orientation_native/build/**
-seoul_space_verify/orientation_native/*.so
+seoul_space_verify/native/overlap/build
+seoul_space_verify/native/overlap/build/**
+seoul_space_verify/native/overlap/*.so
+seoul_space_verify/native/orientation/build
+seoul_space_verify/native/orientation/build/**
+seoul_space_verify/native/orientation/*.so

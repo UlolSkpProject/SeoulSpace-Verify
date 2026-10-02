@@ -3,7 +3,7 @@
 
 module SeoulSpaceVerify
   module NativeBridge
-    NATIVE_EXTENSION_PATH = File.join(__dir__, 'native', 'seoulspace_verify_native.so').freeze
+    NATIVE_EXTENSION_PATH = File.expand_path(File.join(__dir__, '..', 'native', 'overlap', 'seoulspace_verify_native.so')).freeze
     CHECK_METHODS = {
       'modeling' => :check_modeling_overlap,
       'rm' => :check_rm_overlap,

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-set(THIRDPARTY_ROOT "${CMAKE_CURRENT_LIST_DIR}/ThirdParty")
+set(THIRDPARTY_ROOT "${CMAKE_CURRENT_LIST_DIR}/../shared/third_party")
 set(RUBY_ROOT ${THIRDPARTY_ROOT}/ruby)
 set(MANIFOLD_ROOT ${THIRDPARTY_ROOT}/manifold)
 

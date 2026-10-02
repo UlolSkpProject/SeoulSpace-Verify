@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-set(RUBY_ROOT "${CMAKE_CURRENT_LIST_DIR}/../native/ThirdParty/ruby")
+set(RUBY_ROOT "${CMAKE_CURRENT_LIST_DIR}/../shared/third_party/ruby")
 
 project(SeoulSpaceVerifyOrientationNative LANGUAGES CXX)
 

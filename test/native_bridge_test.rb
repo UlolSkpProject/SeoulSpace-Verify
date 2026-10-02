@@ -6,7 +6,7 @@ module Sketchup
   class Face; end
 end
 
-require_relative '../seoul_space_verify/native_bridge'
+require_relative '../seoul_space_verify/bridges/native_bridge'
 
 class NativeBridgeTest < Minitest::Test
   Point = Struct.new(:x, :y, :z)

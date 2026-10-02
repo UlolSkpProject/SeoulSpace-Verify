@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
-require_relative '../seoul_space_verify/rm_door_adjacency_inspector'
+require_relative '../seoul_space_verify/inspectors/rm_door_adjacency_inspector'
 
 class RmDoorAdjacencyInspectorTest < Minitest::Test
   def setup
