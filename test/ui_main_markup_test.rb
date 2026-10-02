@@ -386,7 +386,7 @@ class UIMainMarkupTest < Minitest::Test
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
-    assert_includes script, 'prepareRuleProgress(payload.inspection_type || activeInspectionType, selected);'
+    assert_includes script, 'prepareRuleProgress(payload.inspection_type || activeInspectionType, selected, payload);'
     assert_includes script, 'updateRuleProgress(activeInspectionType, payload);'
     assert_includes script, "var ruleCount = payload.rule ? Number(payload.rule.count) : NaN;"
     assert_includes script, "row.classList.toggle('progress-pass', passed);"
@@ -397,6 +397,21 @@ class UIMainMarkupTest < Minitest::Test
     assert_match(/\.inspection-option\.rule-progress\.complete\.progress-warning::after[\s\S]*?background:\s*var\(--warning\);/, style)
     refute_includes script, 'setCardProgress'
     refute_includes style, '.card-progress'
+  end
+
+  def test_face_direction_and_solid_overlap_rows_show_unit_progress_below_the_bar
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "if (ruleId === 'reversed_face')"
+    assert_includes script, 'Number(payload.solid_count)'
+    assert_includes script, "if (ruleId === 'solid_overlap')"
+    assert_includes script, 'Number(payload.overlap_pair_count)'
+    assert_includes script, "detail.textContent = '0 / ' + String(detailTotal);"
+    assert_includes script, "detail.textContent = String(detailCurrent) + ' / ' + String(detailTotal);"
+    assert_match(/\.inspection-option\.rule-progress\.has-rule-progress-detail\s*\{[^}]*padding-bottom:\s*24px;/m, style)
+    assert_match(/\.inspection-option\.rule-progress\.has-rule-progress-detail::before,[\s\S]*?bottom:\s*14px;/, style)
+    assert_match(/\.rule-progress-detail\s*\{[^}]*right:\s*10px;[^}]*bottom:\s*2px;/m, style)
   end
 
   def test_running_status_dot_is_blue_and_blinks

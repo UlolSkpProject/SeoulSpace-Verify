@@ -706,6 +706,38 @@ h2 {
   transition: width 120ms linear, background 120ms linear;
 }
 
+.inspection-option.rule-progress.has-rule-progress-detail {
+  padding-bottom: 24px;
+}
+
+.inspection-option.rule-progress.has-rule-progress-detail::before,
+.inspection-option.rule-progress.has-rule-progress-detail::after {
+  bottom: 14px;
+}
+
+.rule-progress-detail {
+  position: absolute;
+  right: 10px;
+  bottom: 2px;
+  color: var(--muted);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  line-height: 10px;
+  pointer-events: none;
+}
+
+.inspection-option.rule-progress.active .rule-progress-detail {
+  color: var(--progress-blue);
+}
+
+.inspection-option.rule-progress.complete.progress-pass .rule-progress-detail {
+  color: var(--success);
+}
+
+.inspection-option.rule-progress.complete.progress-warning .rule-progress-detail {
+  color: var(--warning);
+}
+
 .inspection-option.rule-progress.complete.progress-pass::before {
   background: rgba(62, 188, 113, 0.14);
 }

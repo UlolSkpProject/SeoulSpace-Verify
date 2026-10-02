@@ -509,7 +509,7 @@
         String(payload.rm_modeling_overlap_pair_count || 0) + '쌍';
     }
     updateProgress(0, payload.total, progressLabel);
-    prepareRuleProgress(payload.inspection_type || activeInspectionType, selected);
+    prepareRuleProgress(payload.inspection_type || activeInspectionType, selected, payload);
     setOverallStatus('점검 중', 'running');
   }
 
@@ -572,12 +572,29 @@
     return input ? input.closest('.inspection-option') : null;
   }
 
-  function prepareRuleProgress(type, ruleIds) {
+  function ruleProgressDetailTotal(payload, ruleId) {
+    if (ruleId === 'reversed_face') {
+      return Math.max(0, Number(payload.solid_count) || 0);
+    }
+    if (ruleId === 'solid_overlap') {
+      return Math.max(0, Number(payload.overlap_pair_count) || 0);
+    }
+    return null;
+  }
+
+  function clearRuleProgressDetail(row) {
+    row.classList.remove('has-rule-progress-detail');
+    var detail = row.querySelector('.rule-progress-detail');
+    if (detail) detail.remove();
+  }
+
+  function prepareRuleProgress(type, ruleIds, payload) {
     Array.prototype.forEach.call(
       document.querySelectorAll('[data-card-type="' + type + '"] .inspection-option'),
       function (row) {
         row.classList.remove('rule-progress', 'active', 'complete', 'progress-pass', 'progress-warning');
         row.style.removeProperty('--rule-progress');
+        clearRuleProgressDetail(row);
       }
     );
 
@@ -586,6 +603,16 @@
       if (!row) return;
       row.classList.add('rule-progress');
       row.style.setProperty('--rule-progress', '0%');
+
+      var detailTotal = ruleProgressDetailTotal(payload || {}, ruleId);
+      if (detailTotal === null) return;
+
+      var detail = document.createElement('span');
+      detail.className = 'rule-progress-detail';
+      detail.setAttribute('data-total', String(detailTotal));
+      detail.textContent = '0 / ' + String(detailTotal);
+      row.classList.add('has-rule-progress-detail');
+      row.appendChild(detail);
     });
 
     var first = ruleIds && ruleIds.length ? ruleProgressRow(type, ruleIds[0]) : null;
@@ -612,6 +639,15 @@
     row.classList.toggle('progress-warning', warning);
     row.style.setProperty('--rule-progress', String((current / total) * 100) + '%');
 
+    var detail = row.querySelector('.rule-progress-detail');
+    if (detail) {
+      var detailTotal = Math.max(0, Number(detail.getAttribute('data-total')) || 0);
+      var detailCurrent = detailTotal === 0
+        ? 0
+        : Math.max(0, Math.min(detailTotal, Number(payload.rule_current) || 0));
+      detail.textContent = String(detailCurrent) + ' / ' + String(detailTotal);
+    }
+
     if (complete) activateNextRuleProgress(type, payload.rule_id);
   }
 
@@ -628,6 +664,7 @@
     document.querySelectorAll('.inspection-option.rule-progress').forEach(function (row) {
       row.classList.remove('rule-progress', 'active', 'complete', 'progress-pass', 'progress-warning');
       row.style.removeProperty('--rule-progress');
+      clearRuleProgressDetail(row);
     });
   }
 
