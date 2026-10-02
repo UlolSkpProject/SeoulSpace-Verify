@@ -993,6 +993,8 @@ class ModelingInspectorTest < Minitest::Test
 
     assert_equal [first], inspected
     assert_equal 1, rule[:count]
+    assert_equal first.persistent_id, issue[:entity_id]
+    assert_equal [root, first].map(&:persistent_id).join('.'), issue[:focus_pid_path]
     assert_equal [reversed_face.persistent_id], issue[:entity_ids]
     assert_equal 2, issue[:instance_count]
     assert_equal ['Modeling / First', 'Modeling / Mirrored'],

@@ -1143,7 +1143,7 @@
       } else if (issue.code === 'reversed_face') {
         focusAttribute += ' data-focus-mode="group_face_selection"';
         focusAttribute += ' data-focus-entity-ids="' +
-          escapeHtml(Array(issue.entity_ids).map(String).join('|')) + '"';
+          escapeHtml(focusEntityIdsForIssue(issue).join('|')) + '"';
         focusTitle = '클릭하여 해당 Solid Entity에 Focus하고 뒤집힌 Face 선택';
       } else if (groupedEntityFocus) {
         focusAttribute += ' data-focus-mode="group_entities"';
@@ -1261,7 +1261,7 @@
     var focusEntityIds = [];
     if (issue.code === 'reversed_face') {
       focusMode = 'group_face_selection';
-      focusEntityIds = Array(issue.entity_ids).map(String);
+      focusEntityIds = focusEntityIdsForIssue(issue);
     } else if (isGroupedEntityFocusIssue(issue)) {
       focusMode = 'group_entities';
       focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
@@ -1298,6 +1298,10 @@
       '</div>',
       '</details>'
     ].join('');
+  }
+
+  function focusEntityIdsForIssue(issue) {
+    return Array.isArray(issue.entity_ids) ? issue.entity_ids.map(String) : [];
   }
 
   function isGroupedEntityFocusIssue(issue) {

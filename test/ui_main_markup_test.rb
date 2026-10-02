@@ -334,6 +334,10 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'data-focus-entity-ids="'
     assert_includes script, "focusCard.getAttribute('data-focus-mode') || ''"
     assert_includes script, "focusCard.getAttribute('data-focus-entity-ids')"
+    assert_includes script, 'function focusEntityIdsForIssue(issue)'
+    assert_includes script, 'Array.isArray(issue.entity_ids) ? issue.entity_ids.map(String) : []'
+    assert_operator script.scan('focusEntityIdsForIssue(issue)').length, :>=, 3
+    refute_includes script, 'Array(issue.entity_ids).map(String)'
     assert_includes script, '겹침 영역을 X-Ray로 표시'
     assert_includes dialog, "dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|"
   end

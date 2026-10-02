@@ -11,6 +11,10 @@ module SeoulSpaceVerify
     VECTOR_EPSILON = 1.0e-9
     MIN_CAMERA_DISTANCE = 1.0e-4
 
+    def initialize(action_sender: nil)
+      @action_sender = action_sender
+    end
+
     def focus(model, persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
       return error('Focus할 Group 경로가 없습니다.') if persistent_id_path.to_s.empty?
 
@@ -56,6 +60,8 @@ module SeoulSpaceVerify
         fit_focused_view(model)
       when 'group_face_selection'
         model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
+        set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
+        set_focus_rendering_options(model, DRAW_HIDDEN_GEOMETRY_KEYS, false)
         targets = active_entities_by_id(model, focus_entity_ids)
         faces = targets.select { |entity| face?(entity) }
         expected_count = Array(focus_entity_ids).map(&:to_s).reject(&:empty?).uniq.length
@@ -66,6 +72,7 @@ module SeoulSpaceVerify
 
         model.selection.clear
         model.selection.add(faces)
+        fit_isometric_view(model)
       when 'group_entities'
         model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
         set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
@@ -135,7 +142,7 @@ module SeoulSpaceVerify
       end
 
       isolate_paths(model, entity_paths)
-      zoom_targets(model, entity_paths.map(&:last))
+      fit_isometric_view(model)
 
       { ok: true }
     rescue StandardError => e
@@ -316,13 +323,18 @@ module SeoulSpaceVerify
       nil
     end
 
-    def zoom_targets(model, targets)
+    def fit_isometric_view(model)
       return unless model.respond_to?(:active_view)
 
-      model.active_view.zoom(targets)
-      model.active_view.invalidate if model.active_view.respond_to?(:invalidate)
-    rescue StandardError
-      nil
+      fit_focused_view(model)
+      view = model.active_view
+      return unless view
+
+      sender = @action_sender || Sketchup
+      sender.send_action('viewIso:')
+      camera = view.camera if view.respond_to?(:camera)
+      sender.send_action(10_519) if camera&.respond_to?(:perspective?) && camera.perspective?
+      view.invalidate if view.respond_to?(:invalidate)
     end
 
     def frame_top_view(model, entity, instance_path)

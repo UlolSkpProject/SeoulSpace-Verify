@@ -85,10 +85,25 @@ class ModelFocusServiceTest < Minitest::Test
   end
 
   class FakeView
-    attr_reader :zoomed, :invalidated
+    FakeCamera = Struct.new(:perspective) do
+      def perspective?
+        perspective == true
+      end
+    end
+
+    attr_reader :zoomed, :invalidated, :zoom_extents_count, :camera
+
+    def initialize(perspective: true)
+      @camera = FakeCamera.new(perspective)
+      @zoom_extents_count = 0
+    end
 
     def zoom(entities)
       @zoomed = entities
+    end
+
+    def zoom_extents
+      @zoom_extents_count += 1
     end
 
     def invalidate
@@ -111,11 +126,25 @@ class ModelFocusServiceTest < Minitest::Test
   end
 
   class GroupEntityFocusModel < FakeModel
-    attr_reader :active_entities
+    attr_reader :active_entities, :active_view
 
     def initialize(active_entities:, **options)
       super(**options)
       @active_entities = active_entities
+      @active_view = FakeView.new
+    end
+  end
+
+  class FakeActionSender
+    attr_reader :actions
+
+    def initialize
+      @actions = []
+    end
+
+    def send_action(action)
+      @actions << action
+      true
     end
   end
 
@@ -394,24 +423,43 @@ class ModelFocusServiceTest < Minitest::Test
       inactive_hidden: false,
       draw_hidden_objects: true
     )
-    service = SeoulSpaceVerify::ModelFocusService.new
+    action_sender = FakeActionSender.new
+    service = SeoulSpaceVerify::ModelFocusService.new(action_sender: action_sender)
 
     result = service.focus(model, '10.20', 'group_face_selection', %w[11 12])
 
     assert result[:ok]
     assert_equal ['resolved:10.20'], model.active_path
     assert_equal true, model.rendering_options['InactiveHidden']
-    assert_equal true, model.rendering_options['DrawHiddenObjects']
+    assert_equal false, model.rendering_options['DrawHiddenObjects']
     assert_equal [face_a, face_b], model.selection
     refute other.hidden?
+    assert_equal false, model.rendering_options['ROPDrawHiddenGeometry']
+    assert_equal 1, model.active_view.zoom_extents_count
+    assert_equal ['viewIso:', 10_519], action_sender.actions
 
     restored = service.restore
 
     assert restored[:ok]
     assert_equal [:existing_context], model.active_path
     assert_equal false, model.rendering_options['InactiveHidden']
+    assert_equal true, model.rendering_options['DrawHiddenObjects']
+    assert_equal true, model.rendering_options['ROPDrawHiddenGeometry']
     assert_equal [original_selection], model.selection
     refute other.hidden?
+  end
+
+  def test_isometric_focus_keeps_parallel_camera_without_toggling_projection
+    view = FakeView.new(perspective: false)
+    model = Struct.new(:active_view).new(view)
+    action_sender = FakeActionSender.new
+    service = SeoulSpaceVerify::ModelFocusService.new(action_sender: action_sender)
+
+    service.send(:fit_isometric_view, model)
+
+    assert_equal 1, view.zoom_extents_count
+    assert_equal ['viewIso:'], action_sender.actions
+    assert view.invalidated
   end
 
   def test_missing_focus_path_does_not_leave_focus_state_active
@@ -526,7 +574,8 @@ class ModelFocusServiceTest < Minitest::Test
       selection: [selected],
       inactive_hidden: true
     )
-    service = SeoulSpaceVerify::ModelFocusService.new
+    action_sender = FakeActionSender.new
+    service = SeoulSpaceVerify::ModelFocusService.new(action_sender: action_sender)
 
     result = service.focus_pair(model, ['1.2.3', '1.4.5.6'])
 
@@ -549,7 +598,9 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal false, model.rendering_options['DrawHiddenObjects']
     assert_equal false, model.rendering_options['ROPDrawHiddenObjects']
     assert_equal true, model.rendering_options['ModelTransparency']
-    assert_equal [target_a, target_b], model.active_view.zoomed
+    assert_nil model.active_view.zoomed
+    assert_equal 1, model.active_view.zoom_extents_count
+    assert_equal ['viewIso:', 10_519], action_sender.actions
     assert model.active_view.invalidated
 
     restored = service.restore
