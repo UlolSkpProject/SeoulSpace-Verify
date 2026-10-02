@@ -1,3 +1,4 @@
-seoul_space_verify/native/*
-!seoul_space_verify/native/src/
-!seoul_space_verify/native/src/**
+seoul_space_verify/native/build
+seoul_space_verify/native/build/**
+seoul_space_verify/native/*.so
+seoul_space_verify/native/README.md
