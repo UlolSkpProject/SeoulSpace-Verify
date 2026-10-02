@@ -12,7 +12,7 @@
 
 namespace
 {
-constexpr double kCubicInchToCubicMeter = 0.000016387064;
+constexpr double CUBICINCHTOCUBICMETER = 0.000016387064;
 
 template <typename T>
 std::vector<T> copy_binary_buffer(VALUE buffer, const char* name)
@@ -219,7 +219,7 @@ VALUE native_solid_volume_m3(
     }
 
     const double volume_cubic_inches = std::abs(solid.Volume());
-    const double volume_m3 = volume_cubic_inches * kCubicInchToCubicMeter;
+    const double volume_m3 = volume_cubic_inches * CUBICINCHTOCUBICMETER;
 
     if (!std::isfinite(volume_m3))
     {

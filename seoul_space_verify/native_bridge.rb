@@ -73,7 +73,12 @@ module SeoulSpaceVerify
             point.y.to_f,
             point.z.to_f
           ]
-
+          
+          # https://ruby-doc.org/3.2.5/packed_data_rdoc.html
+          # ruby3.2 데이터 packing/unpacking specifier
+          # E3  : little-endian double 3개
+          # E*  : little-endian double n개
+          # Q<* : little-endian uint64 n개 (q는 int64, i는 int I는 uint)
           key = coordinates.pack('E3')
           global_index = vertex_indices[key]
 
@@ -108,7 +113,7 @@ module SeoulSpaceVerify
       transform = model.edit_transform * entity.transformation
 
       [
-        entity.persistent_id,
+        [entity.persistent_id].pack('Q<'), #명시적 packing
         vertices.pack('E*'),
         triangles.pack('Q<*'),
         transform.to_a.map(&:to_f).pack('E*')
