@@ -143,6 +143,52 @@ class ModelingInspectorTest < Minitest::Test
     @inspector = SeoulSpaceVerify::ModelingInspector.new
   end
 
+  class FakeOrientationNativeBridge
+    attr_reader :contexts, :clear_count, :started
+
+    def initialize(available: true, progresses: nil, &result_provider)
+      @available = available
+      @progresses = progresses
+      @result_provider = result_provider || ->(_contexts) { {} }
+      @clear_count = 0
+    end
+
+    def available?
+      @available
+    end
+
+    def load_batch(contexts)
+      @contexts = Array(contexts)
+      @contexts.length
+    end
+
+    def start_check
+      @started = true
+    end
+
+    def get_progress
+      return @progresses.shift if @progresses && @progresses.length > 1
+
+      @progresses&.first || {
+        current: @contexts.length,
+        total: @contexts.length,
+        running: false,
+        completed: true,
+        worker_count: 1,
+        elapsed_ms: 1
+      }
+    end
+
+    def get_results
+      @result_provider.call(@contexts)
+    end
+
+    def clear_session
+      @clear_count += 1
+      true
+    end
+  end
+
   FakeUVPoint = Struct.new(:x, :y, :z)
   FakeUVVertex = Struct.new(:position)
   FakeUVLoop = Struct.new(:vertices)
@@ -2013,6 +2059,168 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 1, session.total_steps
     assert_equal 'solid_leaf', event[:rule][:id]
     assert_equal ['solid_leaf'], event[:inspection][:rules].map { |rule| rule[:id] }
+  end
+
+  def test_native_orientation_is_the_default_and_reuses_existing_issue_path
+    reversed_face = entity('Face', material: :front)
+    leaf = group('Leaf', entities: [reversed_face], solid: true)
+    root = group('Modeling', entities: [leaf])
+    ruby_inspector = Object.new
+    ruby_inspector.define_singleton_method(:reversed_faces) { |_group| raise 'Ruby fallback should not run' }
+    bridge = FakeOrientationNativeBridge.new do |contexts|
+      { contexts.first[:persistent_id_path] => [reversed_face.persistent_id] }
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      ruby_inspector,
+      orientation_native_bridge: bridge
+    )
+
+    result = inspector.inspect(root, [], ['reversed_face'])
+    rule = result[:rules].first
+
+    assert bridge.started
+    assert_equal 1, bridge.contexts.length
+    assert_equal 1, rule[:count]
+    assert_equal [reversed_face.persistent_id], rule[:items].first[:entity_ids]
+  end
+
+  def test_native_orientation_progress_is_polled_in_solid_units
+    face = entity('Face')
+    leaf = group('Leaf', entities: [face], solid: true)
+    root = group('Modeling', entities: [leaf])
+    bridge = FakeOrientationNativeBridge.new(
+      progresses: [
+        { current: 0, total: 1, running: true, completed: false },
+        { current: 1, total: 1, running: false, completed: true, worker_count: 1, elapsed_ms: 1 }
+      ]
+    ) { |contexts| { contexts.first[:persistent_id_path] => [] } }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      Object.new,
+      orientation_native_bridge: bridge
+    )
+    session = inspector.begin_inspection(root, [], ['reversed_face'])
+
+    pending = session.advance
+    completed = session.advance
+
+    refute pending[:completed]
+    assert_equal [0, 1], [pending[:rule_current], pending[:rule_total]]
+    assert completed[:completed]
+    assert_equal 'completed', completed[:inspection][:rules].first[:status]
+  end
+
+  def test_native_orientation_unavailable_uses_ruby_fallback
+    face = entity('Face')
+    leaf = group('Leaf', entities: [face], solid: true)
+    root = group('Modeling', entities: [leaf])
+    inspected = []
+    ruby_inspector = Object.new
+    ruby_inspector.define_singleton_method(:reversed_faces) do |group|
+      inspected << group
+      [face]
+    end
+    bridge = FakeOrientationNativeBridge.new(available: false)
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      ruby_inspector,
+      orientation_native_bridge: bridge
+    )
+
+    result = inspector.inspect(root, [], ['reversed_face'])
+
+    assert_equal [leaf], inspected
+    assert_equal [face.persistent_id], result[:rules].first[:items].first[:entity_ids]
+    refute bridge.started
+  end
+
+  def test_missing_native_solid_result_falls_back_only_for_that_solid
+    first_face = entity('Face')
+    second_face = entity('Face')
+    first = group('First', entities: [first_face], solid: true)
+    second = group('Second', entities: [second_face], solid: true)
+    root = group('Modeling', entities: [first, second])
+    fallback_groups = []
+    ruby_inspector = Object.new
+    ruby_inspector.define_singleton_method(:reversed_faces) do |group|
+      fallback_groups << group
+      group == second ? [second_face] : []
+    end
+    bridge = FakeOrientationNativeBridge.new do |contexts|
+      { contexts.first[:persistent_id_path] => [] }
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      ruby_inspector,
+      orientation_native_bridge: bridge
+    )
+
+    result = inspector.inspect(root, [], ['reversed_face'])
+
+    assert_equal [second], fallback_groups
+    assert_equal [second_face.persistent_id], result[:rules].first[:items].first[:entity_ids]
+  end
+
+  def test_native_orientation_checks_a_mirrored_shared_definition_once_without_transform
+    face = entity('Face')
+    definition = FakeDefinition.new(
+      name: 'Shared Native Definition',
+      persistent_id: 945,
+      entities: FakeEntities.new([face])
+    )
+    first = entity('ComponentInstance', name: 'First', definition: definition, manifold: true)
+    mirrored = entity('ComponentInstance', name: 'Mirrored', definition: definition, manifold: true)
+    mirrored.define_singleton_method(:transformation) { :mirrored_transform }
+    root = group('Modeling', entities: [first, mirrored])
+    ruby_inspector = Object.new
+    ruby_inspector.define_singleton_method(:reversed_faces) { |_group| raise 'Ruby fallback should not run' }
+    bridge = FakeOrientationNativeBridge.new do |contexts|
+      { contexts.first[:persistent_id_path] => [] }
+    end
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      ruby_inspector,
+      orientation_native_bridge: bridge
+    )
+
+    result = inspector.inspect(root, [], ['reversed_face'])
+
+    assert_equal [first], bridge.contexts.map { |context| context[:group] }
+    assert_equal 0, result[:rules].first[:count]
+  end
+
+  def test_cancelling_native_orientation_clears_workers_and_session
+    face = entity('Face')
+    leaf = group('Leaf', entities: [face], solid: true)
+    root = group('Modeling', entities: [leaf])
+    bridge = FakeOrientationNativeBridge.new(
+      progresses: [{ current: 0, total: 1, running: true, completed: false }]
+    )
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      Object.new,
+      orientation_native_bridge: bridge
+    )
+    session = inspector.begin_inspection(root, [], ['reversed_face'])
+    session.advance
+
+    cancelled = session.cancel
+
+    assert cancelled[:cancelled]
+    assert_operator bridge.clear_count, :>=, 2
+  end
+
+  def test_native_overlap_weight_does_not_prevent_session_completion
+    solids = Array.new(317) do |index|
+      group("Solid #{index}", entities: [entity('Face')], solid: true)
+    end
+    root = group('Modeling', entities: solids)
+    session = @inspector.begin_inspection(root, [], %w[solid_leaf material solid_overlap])
+
+    events = 3.times.map { session.advance }
+
+    assert_equal 50_088, session.total_steps
+    assert_equal [1, 2, 50_088], events.map { |event| event[:current] }
+    refute events[0][:completed]
+    refute events[1][:completed]
+    assert events[2][:completed]
+    assert events[2][:inspection]
+    assert session.complete?
   end
 
   def test_door_contact_warns_unless_door_touches_exactly_two_non_door_window_rooms

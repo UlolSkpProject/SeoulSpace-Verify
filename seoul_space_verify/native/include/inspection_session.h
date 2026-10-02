@@ -4,6 +4,7 @@
 #include "solid_data.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -23,10 +24,16 @@ enum class CheckType
 
 struct ProgressSnapshot
 {
+    CheckType type = CheckType::Modeling;
     std::uint64_t current = 0;
     std::uint64_t total = 0;
+    std::uint64_t overlap_count = 0;
+    std::uint64_t failed_count = 0;
+    std::uint64_t elapsed_ms = 0;
+    std::uint32_t worker_count = 0;
     bool running = false;
     bool completed = false;
+    bool diagnostics_pending = false;
     std::vector<std::string> overlap_keys;
 };
 
@@ -55,10 +62,13 @@ private:
     {
         std::atomic<std::uint64_t> current{0};
         std::atomic<std::uint64_t> next_pair{0};
+        std::atomic<std::uint64_t> elapsed_ms{0};
         std::atomic<std::uint32_t> active_workers{0};
+        std::atomic<std::uint32_t> worker_count{0};
         std::atomic<bool> running{false};
         std::atomic<bool> completed{false};
         std::atomic<bool> cancel_requested{false};
+        std::atomic<bool> diagnostics_reported{false};
         std::uint64_t total = 0;
         CheckType type = CheckType::Modeling;
     };
@@ -80,6 +90,7 @@ private:
     mutable std::mutex result_mutex_;
     std::vector<std::thread> workers_;
     std::vector<std::uint64_t> pair_row_offsets_;
+    std::chrono::steady_clock::time_point started_at_;
     CheckState state_;
 };
 } // namespace SeoulSpaceVerifyNative

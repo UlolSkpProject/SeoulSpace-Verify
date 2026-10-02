@@ -3,6 +3,7 @@
 
 require_relative 'material_transparency_cache'
 require_relative 'face_orientation_inspector'
+require_relative 'orientation_native_bridge'
 require_relative 'solid_overlap_inspector'
 require_relative 'rm_modeling_tag_catalog'
 require_relative 'rm_door_adjacency_inspector'
@@ -46,6 +47,8 @@ module SeoulSpaceVerify
         enabled_rule_ids,
         native_overlap_types = {},
         native_pair_counts = {},
+        native_orientation = false,
+        native_orientation_count = 0,
         on_finish = nil
       )
         @inspector = inspector
@@ -122,7 +125,13 @@ module SeoulSpaceVerify
           action: -> { inspector.send(:inspect_tag_contexts, tag_contexts) }
         } if enabled_rule_ids.include?(:tag)
         @steps.concat(door_adjacency_steps(door_adjacency_entries)) if enabled_rule_ids.include?(:door_contact)
-        @steps.concat(reversed_steps) if enabled_rule_ids.include?(:reversed_face)
+        if enabled_rule_ids.include?(:reversed_face)
+          if native_orientation
+            @steps << native_orientation_step(native_orientation_count)
+          else
+            @steps.concat(reversed_steps)
+          end
+        end
         if enabled_rule_ids.include?(:solid_overlap)
           if native_overlap_types[:solid_overlap]
             @steps << native_overlap_step(
@@ -199,7 +208,7 @@ module SeoulSpaceVerify
       end
 
       def complete?
-        @current_step >= total_steps
+        @current_step >= @steps.length
       end
 
       def cancel
@@ -208,6 +217,7 @@ module SeoulSpaceVerify
         @cancelled = true
         @inspector.send(:cancel_incomplete_rules)
         @inspector.send(:cancel_overlap_session)
+        @inspector.send(:cancel_orientation_session)
         finish
         cancelled_payload
       end
@@ -255,6 +265,19 @@ module SeoulSpaceVerify
           label: 'Solid 겹침 검사 0 / 0 Pair',
           publish: true,
           action: -> {}
+        }
+      end
+
+      def native_orientation_step(solid_count)
+        count = [solid_count.to_i, 1].max
+        {
+          rule_id: :reversed_face,
+          rule_current: count,
+          rule_total: count,
+          weight: count,
+          label: "Face 방향 검사 0 / #{solid_count} Solid",
+          publish: true,
+          action: -> { @inspector.send(:advance_native_orientation, solid_count) }
         }
       end
 
@@ -473,13 +496,15 @@ module SeoulSpaceVerify
       solid_overlap_inspector = SolidOverlapInspector.new,
       tag_catalog_provider = nil,
       rm_door_adjacency_inspector = RmDoorAdjacencyInspector.new,
-      modeling_edge_inspector = ModelingEdgeInspector.new
+      modeling_edge_inspector = ModelingEdgeInspector.new,
+      orientation_native_bridge: OrientationNativeBridge
     )
       @face_orientation_inspector = face_orientation_inspector
       @solid_overlap_inspector = solid_overlap_inspector
       @tag_catalog_provider = tag_catalog_provider || -> { RmModelingTagCatalog.load }
       @rm_door_adjacency_inspector = rm_door_adjacency_inspector
       @modeling_edge_inspector = modeling_edge_inspector
+      @orientation_native_bridge = orientation_native_bridge
     end
 
     def inspect(
@@ -537,6 +562,9 @@ module SeoulSpaceVerify
       @native_pair_counts = {}
       @native_contexts_by_pool = { modeling: {}, rm: {} }
       @native_overlap_types_by_pair = {}
+      @orientation_session_started = false
+      @active_orientation_check = false
+      @orientation_contexts = []
       @rm_modeling_pairs_by_kind = empty_rm_modeling_pairs
       contexts = []
       @overlap_target_entities = parent_entities(root)
@@ -551,6 +579,10 @@ module SeoulSpaceVerify
         nil
       )
       index_geometry_contexts(contexts)
+      @orientation_contexts = contexts.select do |context|
+        context[:leaf] && context[:solid] && context[:definition_primary]
+      end
+      native_orientation = false
       tag_contexts = contexts
       if @active_rule_ids.include?(:tag)
         tag_contexts = []
@@ -666,6 +698,9 @@ module SeoulSpaceVerify
       @overlap_session_contexts = candidate_contexts.compact.uniq.select do |context|
         context[:leaf] && context[:solid]
       end
+      if @active_rule_ids.include?(:reversed_face)
+        native_orientation = prepare_native_orientation(@orientation_contexts)
+      end
       InspectionSession.new(
         self,
         root,
@@ -677,7 +712,9 @@ module SeoulSpaceVerify
         @active_rule_ids,
         @native_overlap_types,
         @native_pair_counts,
-        -> { finish_overlap_session }
+        native_orientation,
+        @orientation_contexts.length,
+        -> { finish_inspection_sessions }
       )
     end
 
@@ -698,7 +735,10 @@ module SeoulSpaceVerify
 
     def clear_overlap_session
       @solid_overlap_inspector.clear_session if @solid_overlap_inspector.respond_to?(:clear_session)
+      @orientation_native_bridge.clear_session if @orientation_native_bridge.respond_to?(:clear_session)
       @native_overlap_types_by_pair = {}
+      @orientation_session_started = false
+      @active_orientation_check = false
       true
     end
 
@@ -1024,6 +1064,83 @@ module SeoulSpaceVerify
       inspect_reversed_faces(context)
     end
 
+    def prepare_native_orientation(contexts)
+      return false unless @orientation_native_bridge.respond_to?(:available?)
+      return false unless @orientation_native_bridge.available?
+
+      @orientation_native_bridge.clear_session
+      loaded_count = @orientation_native_bridge.load_batch(contexts).to_i
+      raise 'Native orientation solid count does not match the requested batch.' unless loaded_count == contexts.length
+
+      @orientation_session_started = true
+      true
+    rescue LoadError, StandardError
+      @orientation_native_bridge.clear_session if @orientation_native_bridge.respond_to?(:clear_session)
+      @orientation_session_started = false
+      false
+    end
+
+    def advance_native_orientation(solid_count)
+      unless @active_orientation_check
+        @orientation_native_bridge.start_check
+        @active_orientation_check = true
+      end
+      progress = @orientation_native_bridge.get_progress
+      current = progress.fetch(:current, 0).to_i
+      total = progress.fetch(:total, solid_count).to_i
+      unless progress[:completed]
+        return {
+          pending: true,
+          current: current,
+          total: total,
+          label: "Face 방향 검사 #{current} / #{total} Solid"
+        }
+      end
+
+      complete_native_orientation(@orientation_native_bridge.get_results)
+      puts "[NativeOrientation] total=#{total} processed=#{current} " \
+           "workers=#{progress.fetch(:worker_count, 0)} elapsed_ms=#{progress.fetch(:elapsed_ms, 0)}"
+      finish_orientation_session
+      { pending: false, current: total, total: total, label: "Face 방향 검사 #{total} / #{total} Solid" }
+    rescue LoadError, StandardError => error
+      puts "[NativeOrientation] Native 검사 실패, Ruby fallback 사용: #{error.class}: #{error.message}"
+      @orientation_contexts.each { |context| inspect_reversed_context(context) }
+      finish_orientation_session
+      count = solid_count.to_i
+      { pending: false, current: count, total: count, label: "Face 방향 검사 #{count} / #{count} Solid" }
+    ensure
+      @active_orientation_check = false unless @orientation_session_started
+    end
+
+    def complete_native_orientation(results)
+      result_table = results.each_with_object({}) do |(key, face_ids), normalized|
+        normalized[key.to_s] = Array(face_ids).map(&:to_i)
+      end
+      @orientation_contexts.each do |context|
+        key = context[:persistent_id_path].to_s
+        face_ids = result_table[key]
+        if face_ids.nil?
+          inspect_reversed_context(context)
+          next
+        end
+        faces_by_id = orientation_faces(context).to_h { |face| [entity_identifier(face).to_i, face] }
+        reversed_faces = face_ids.uniq.map { |face_id| faces_by_id[face_id] }
+        if reversed_faces.any?(&:nil?)
+          inspect_reversed_context(context)
+          next
+        end
+        reversed_faces.each { |face| add_reversed_face_issue(context, face) }
+      end
+    end
+
+    def orientation_faces(context)
+      entities = context[:entities]
+      source = entities.respond_to?(:to_a) ? entities.to_a : Array(entities)
+      source.select do |entity|
+        entity_type(entity) == 'Face' && (!entity.respond_to?(:valid?) || entity.valid?)
+      end
+    end
+
     def inspect_overlap_pair(pair)
       prepare_overlap_session
       first, second = pair
@@ -1207,6 +1324,21 @@ module SeoulSpaceVerify
       @overlap_session_started = false
     end
 
+    def finish_inspection_sessions
+      finish_overlap_session
+    ensure
+      finish_orientation_session
+    end
+
+    def finish_orientation_session
+      return unless @orientation_session_started
+
+      @orientation_native_bridge.clear_session
+    ensure
+      @orientation_session_started = false
+      @active_orientation_check = false
+    end
+
     def cancel_overlap_session
       @overlap_session_cancelled = true
       if @solid_overlap_inspector.respond_to?(:clear_session)
@@ -1216,6 +1348,10 @@ module SeoulSpaceVerify
       else
         finish_overlap_session
       end
+    end
+
+    def cancel_orientation_session
+      finish_orientation_session
     end
 
     def add_overlap_issue(first, second, result = nil)
@@ -1984,17 +2120,21 @@ module SeoulSpaceVerify
     def inspect_reversed_faces(context)
       group = context[:group]
       @face_orientation_inspector.reversed_faces(group).each do |face|
-        add_grouped_entity_issue(
-          :reversed_face,
-          'reversed_face',
-          group,
-          context[:path],
-          context[:instance_path],
-          face,
-          '뒤집힌 Face',
-          placements: context[:definition_placements]
-        )
+        add_reversed_face_issue(context, face)
       end
+    end
+
+    def add_reversed_face_issue(context, face)
+      add_grouped_entity_issue(
+        :reversed_face,
+        'reversed_face',
+        context[:group],
+        context[:path],
+        context[:instance_path],
+        face,
+        '뒤집힌 Face',
+        placements: context[:definition_placements]
+      )
     end
 
     def inspect_group_material(group, path, instance_path, placements)

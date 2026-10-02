@@ -4,6 +4,7 @@
 require 'sketchup.rb'
 require_relative 'seoul_space_toolbar'
 require_relative 'native_bridge'
+require_relative 'orientation_native_bridge'
 
 module SeoulSpacePluginsMenu
   desired_groups = %i[tag rm verify indoorgml obj manager].freeze
@@ -187,6 +188,7 @@ SeoulSpaceVerify.register_ui
 
 at_exit do
   SeoulSpaceVerify::NativeBridge.clear_session
+  SeoulSpaceVerify::OrientationNativeBridge.clear_session
 rescue StandardError
   nil
 end
