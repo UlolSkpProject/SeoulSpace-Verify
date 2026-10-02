@@ -20,25 +20,17 @@ std::vector<T> copy_binary_buffer(VALUE buffer, const char* name)
     Check_Type(buffer, T_STRING);
 
     const long byte_count = RSTRING_LEN(buffer);
-    if (byte_count < 0 ||
-        static_cast<unsigned long long>(byte_count) % sizeof(T) != 0)
+    if (byte_count < 0 || static_cast<unsigned long long>(byte_count) % sizeof(T) != 0)
     {
-        rb_raise(
-            rb_eArgError,
-            "%s byte length is not a multiple of element size",
-            name);
+        rb_raise(rb_eArgError, "%s byte length is not a multiple of element size", name);
     }
 
-    const std::size_t element_count =
-        static_cast<std::size_t>(byte_count) / sizeof(T);
-
+    const std::size_t element_count = static_cast<std::size_t>(byte_count) / sizeof(T);
     std::vector<T> values(element_count);
+
     if (byte_count > 0)
     {
-        std::memcpy(
-            values.data(),
-            RSTRING_PTR(buffer),
-            static_cast<std::size_t>(byte_count));
+        std::memcpy(values.data(), RSTRING_PTR(buffer), static_cast<std::size_t>(byte_count));
     }
 
     return values;
@@ -46,15 +38,12 @@ std::vector<T> copy_binary_buffer(VALUE buffer, const char* name)
 
 double linear_determinant(const std::array<double, 16>& matrix)
 {
-    return
-        matrix[0] * (matrix[5] * matrix[10] - matrix[9] * matrix[6]) -
-        matrix[4] * (matrix[1] * matrix[10] - matrix[9] * matrix[2]) +
-        matrix[8] * (matrix[1] * matrix[6] - matrix[5] * matrix[2]);
+    return matrix[0] * (matrix[5] * matrix[10] - matrix[9] * matrix[6])
+        - matrix[4] * (matrix[1] * matrix[10] - matrix[9] * matrix[2])
+        + matrix[8] * (matrix[1] * matrix[6] - matrix[5] * matrix[2]);
 }
 
-void apply_sketchup_transform(
-    std::vector<double>& vertices,
-    const std::array<double, 16>& matrix)
+void apply_sketchup_transform(std::vector<double>& vertices, const std::array<double, 16>& matrix)
 {
     constexpr double MIN_HOMOGENEOUS_W = 1.0e-15;
 
@@ -64,14 +53,10 @@ void apply_sketchup_transform(
         const double y = vertices[offset + 1];
         const double z = vertices[offset + 2];
 
-        double transformed_x =
-            matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
-        double transformed_y =
-            matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13];
-        double transformed_z =
-            matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14];
-        const double transformed_w =
-            matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
+        double transformed_x = matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12];
+        double transformed_y = matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13];
+        double transformed_z = matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14];
+        const double transformed_w = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
 
         if (std::abs(transformed_w) < MIN_HOMOGENEOUS_W)
         {
@@ -135,46 +120,37 @@ const char* manifold_error_name(manifold::Manifold::Error error)
     }
 }
 
-manifold::Manifold manifold_from_ruby_solid(
+manifold::Manifold manifold_from_ruby_solid
+(
     VALUE solid_id_value,
     VALUE vertex_buffer,
     VALUE triangle_buffer,
-    VALUE transform_buffer)
+    VALUE transform_buffer
+)
 {
     const unsigned long long solid_id = NUM2ULL(solid_id_value);
 
-    std::vector<double> vertices =
-        copy_binary_buffer<double>(vertex_buffer, "vertex_buffer");
-    std::vector<std::uint64_t> triangles =
-        copy_binary_buffer<std::uint64_t>(triangle_buffer, "triangle_buffer");
-    std::vector<double> transform_values =
-        copy_binary_buffer<double>(transform_buffer, "transform_buffer");
+    std::vector<double> vertices = copy_binary_buffer<double>(vertex_buffer, "vertex_buffer");
+    std::vector<std::uint64_t> triangles = copy_binary_buffer<std::uint64_t>(triangle_buffer, "triangle_buffer");
+    std::vector<double> transform_values = copy_binary_buffer<double>(transform_buffer, "transform_buffer");
 
     if (vertices.empty() || vertices.size() % 3 != 0)
     {
-        rb_raise(
-            rb_eArgError,
-            "solid %llu: vertex buffer must contain xyz triples",
-            solid_id);
+        rb_raise(rb_eArgError, "solid %llu: vertex buffer must contain xyz triples", solid_id);
     }
 
     if (triangles.empty() || triangles.size() % 3 != 0)
     {
-        rb_raise(
-            rb_eArgError,
-            "solid %llu: triangle buffer must contain index triples",
-            solid_id);
+        rb_raise(rb_eArgError, "solid %llu: triangle buffer must contain index triples", solid_id);
     }
 
     if (transform_values.size() != 16)
     {
-        rb_raise(
-            rb_eArgError,
-            "solid %llu: transform buffer must contain exactly 16 doubles",
-            solid_id);
+        rb_raise(rb_eArgError, "solid %llu: transform buffer must contain exactly 16 doubles", solid_id);
     }
 
     const std::size_t vertex_count = vertices.size() / 3;
+
     for (std::uint64_t index : triangles)
     {
         if (index >= vertex_count)
@@ -183,7 +159,8 @@ manifold::Manifold manifold_from_ruby_solid(
                 rb_eArgError,
                 "solid %llu: triangle index %llu is outside vertex range",
                 solid_id,
-                static_cast<unsigned long long>(index));
+                static_cast<unsigned long long>(index)
+            );
         }
     }
 
@@ -210,11 +187,7 @@ manifold::Manifold manifold_from_ruby_solid(
 
     if (status != manifold::Manifold::Error::NoError)
     {
-        rb_raise(
-            rb_eRuntimeError,
-            "solid %llu: Manifold rejected mesh (%s)",
-            solid_id,
-            manifold_error_name(status));
+        rb_raise(rb_eRuntimeError, "solid %llu: Manifold rejected mesh (%s)", solid_id, manifold_error_name(status));
     }
 
     return solid;
@@ -223,61 +196,44 @@ manifold::Manifold manifold_from_ruby_solid(
 double manifold_volume_m3(const manifold::Manifold& solid)
 {
     const double volume_cubic_inches = std::abs(solid.Volume());
-    const double volume_m3 =
-        volume_cubic_inches * CUBIC_INCH_TO_CUBIC_METER;
+    const double volume_m3 = volume_cubic_inches * CUBIC_INCH_TO_CUBIC_METER;
 
     if (!std::isfinite(volume_m3))
     {
-        rb_raise(
-            rb_eRuntimeError,
-            "calculated volume is not finite");
+        rb_raise(rb_eRuntimeError, "calculated volume is not finite");
     }
 
     return volume_m3;
 }
 } // namespace SeoulSpaceVerifyNative
 
-VALUE native_solid_volume_m3(
+VALUE native_solid_volume_m3
+(
     VALUE self,
     VALUE solid_id_value,
     VALUE vertex_buffer,
     VALUE triangle_buffer,
-    VALUE transform_buffer)
+    VALUE transform_buffer
+)
 {
     (void)self;
 
-    manifold::Manifold solid =
-        SeoulSpaceVerifyNative::manifold_from_ruby_solid(
-            solid_id_value,
-            vertex_buffer,
-            triangle_buffer,
-            transform_buffer);
+    manifold::Manifold solid = SeoulSpaceVerifyNative::manifold_from_ruby_solid(
+        solid_id_value,
+        vertex_buffer,
+        triangle_buffer,
+        transform_buffer
+    );
 
-    return DBL2NUM(
-        SeoulSpaceVerifyNative::manifold_volume_m3(solid));
+    return DBL2NUM(SeoulSpaceVerifyNative::manifold_volume_m3(solid));
 }
 
-extern "C" __declspec(dllexport)
-void Init_seoulspace_verify_native()
+extern "C" __declspec(dllexport) void Init_seoulspace_verify_native()
 {
     VALUE root_module = rb_define_module("SeoulSpaceVerify");
     VALUE native_module = rb_define_module_under(root_module, "Native");
 
-    rb_define_singleton_method(
-        native_module,
-        "solid_volume_m3",
-        native_solid_volume_m3,
-        4);
-
-    rb_define_singleton_method(
-        native_module,
-        "intersect_volume_m3",
-        native_intersect_volume_m3,
-        8);
-
-    rb_define_singleton_method(
-        native_module,
-        "intersect_geometry",
-        native_intersect_geometry,
-        8);
+    rb_define_singleton_method(native_module, "solid_volume_m3", native_solid_volume_m3, 4);
+    rb_define_singleton_method(native_module, "intersect_volume_m3", native_intersect_volume_m3, 8);
+    rb_define_singleton_method(native_module, "intersect_geometry", native_intersect_geometry, 8);
 }
