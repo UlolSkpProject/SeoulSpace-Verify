@@ -15,31 +15,30 @@ module SeoulSpaceVerify
       model = Sketchup.active_model
       selection = model ? model.selection.to_a : []
 
-      unless selection.length == 1
-        puts 'Solid Group 또는 Component를 하나만 선택하세요.'
+      unless selection.length == 2
+        puts 'Solid Group 또는 Component를 두 개 선택하세요.'
         return
       end
 
-      solid = selection.first
-      unless solid?(solid)
-        puts '선택한 Entity는 Solid가 아닙니다.'
+      unless selection.all? { |entity| solid?(entity) }
+        puts '선택한 Entity 중 Solid가 아닌 항목이 있습니다.'
         return
       end
 
-      solid_id, vertex_buffer, triangle_buffer, transform_buffer =
-        native_payload(solid, model)
+      first_payload = native_payload(selection[0], model)
+      second_payload = native_payload(selection[1], model)
 
       require NATIVE_EXTENSION_PATH
-      volume_m3 = SeoulSpaceVerify::Native.solid_volume_m3(
-        solid_id,
-        vertex_buffer,
-        triangle_buffer,
-        transform_buffer
+
+      volume_m3 = SeoulSpaceVerify::Native.intersect_volume_m3(
+        *first_payload,
+        *second_payload
       )
 
       puts format(
-        '[Native] Solid ID=%d, Volume=%.9f m³',
-        solid_id,
+        '[Native] Solid IDs=%d, %d, Intersection Volume=%.9f m³',
+        first_payload[0],
+        second_payload[0],
         volume_m3
       )
     rescue LoadError, StandardError => e
@@ -73,12 +72,12 @@ module SeoulSpaceVerify
             point.y.to_f,
             point.z.to_f
           ]
-          
+
           # https://ruby-doc.org/3.2.5/packed_data_rdoc.html
-          # ruby3.2 데이터 packing/unpacking specifier
+          # Ruby 3.2 Array#pack specifier
           # E3  : little-endian double 3개
           # E*  : little-endian double n개
-          # Q<* : little-endian uint64 n개 (q는 int64, i는 int I는 uint)
+          # Q<* : little-endian uint64 n개
           key = coordinates.pack('E3')
           global_index = vertex_indices[key]
 
