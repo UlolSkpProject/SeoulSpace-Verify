@@ -9,13 +9,21 @@ project(SeoulSpaceVerifyNative LANGUAGES CXX)
 add_library(seoulspace_verify_native MODULE)
 
 target_sources(seoulspace_verify_native PRIVATE
-    src/get_intersect.h
-    src/get_volume.h
-    src/get_intersect.cpp
-    src/get_volume.cpp
+    include/native_api.h
+    include/inspection_session.h
+    include/solid_data.h
+    include/overlap_result.h
+    include/manifold_adapter.h
+    src/native_entry.cpp
+    src/native_api.cpp
+    src/inspection_session.cpp
+    src/solid_data.cpp
+    src/overlap_result.cpp
+    src/manifold_adapter.cpp
 )
 
 target_include_directories(seoulspace_verify_native PRIVATE
+    "${CMAKE_CURRENT_LIST_DIR}/include"
     "${RUBY_ROOT}/include"
     "${MANIFOLD_ROOT}/include"
 )
@@ -34,6 +42,9 @@ target_compile_features(seoulspace_verify_native PRIVATE
 )
 
 if(MSVC)
+    target_compile_options(seoulspace_verify_native PRIVATE
+        "/EHsc"
+    )
     target_link_options(seoulspace_verify_native PRIVATE
         "/NOIMPLIB"
         "/NOEXP"
@@ -45,3 +56,28 @@ set_target_properties(seoulspace_verify_native PROPERTIES
     SUFFIX ".so"
     LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}"
 )
+
+include(CTest)
+
+if(BUILD_TESTING)
+    add_executable(seoulspace_verify_native_test
+        test/inspection_session_test.cpp
+        src/inspection_session.cpp
+        src/solid_data.cpp
+        src/overlap_result.cpp
+        src/manifold_adapter.cpp
+    )
+    target_include_directories(seoulspace_verify_native_test PRIVATE
+        "${CMAKE_CURRENT_LIST_DIR}/include"
+        "${MANIFOLD_ROOT}/include"
+    )
+    target_link_libraries(seoulspace_verify_native_test PRIVATE
+        "${MANIFOLD_ROOT}/lib/manifold.lib"
+    )
+    target_compile_definitions(seoulspace_verify_native_test PRIVATE NOMINMAX)
+    target_compile_features(seoulspace_verify_native_test PRIVATE cxx_std_17)
+    if(MSVC)
+        target_compile_options(seoulspace_verify_native_test PRIVATE "/EHsc")
+    endif()
+    add_test(NAME native_inspection_session COMMAND seoulspace_verify_native_test)
+endif()

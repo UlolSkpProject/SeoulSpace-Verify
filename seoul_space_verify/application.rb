@@ -249,6 +249,7 @@ module SeoulSpaceVerify
                             Array(rule_ids).map(&:to_s).reject(&:empty?)
                           end
       return selection_error('점검할 항목을 하나 이상 선택하세요.') if selected_rule_ids.empty?
+      @inspector.clear_overlap_session if @inspector.respond_to?(:clear_overlap_session)
       if @inspection_type == 'unused'
         unless selected_rule_ids == ['unused_items']
           return selection_error('미사용 항목 확인 규칙을 확인할 수 없습니다.')
@@ -341,7 +342,8 @@ module SeoulSpaceVerify
         building_type: building_type,
         selections: selection_state[:selections]
       }
-    rescue StandardError => e
+    rescue LoadError, StandardError => e
+      @inspector.clear_overlap_session if @inspector.respond_to?(:clear_overlap_session)
       @inspection_session = nil
       @inspected_root = nil
       @inspected_modeling_root = nil
@@ -371,7 +373,10 @@ module SeoulSpaceVerify
 
     def cancel_modeling_inspection
       session = @inspection_session
-      return selection_error("진행 중인 #{inspection_label} 점검이 없습니다.") unless session
+      unless session
+        @inspector.clear_overlap_session if @inspector.respond_to?(:clear_overlap_session)
+        return selection_error("진행 중인 #{inspection_label} 점검이 없습니다.")
+      end
 
       begin
         payload = session.cancel if session.respond_to?(:cancel)

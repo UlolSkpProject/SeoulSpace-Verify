@@ -3,194 +3,139 @@
 
 module SeoulSpaceVerify
   module NativeBridge
-    NATIVE_EXTENSION_PATH = File.join(
-      __dir__,
-      'native',
-      'seoulspace_verify_native.so'
-    ).freeze
+    NATIVE_EXTENSION_PATH = File.join(__dir__, 'native', 'seoulspace_verify_native.so').freeze
+    CHECK_METHODS = {
+      'modeling' => :check_modeling_overlap,
+      'rm' => :check_rm_overlap,
+      'modeling_rm' => :check_modeling_rm_overlap
+    }.freeze
 
     module_function
 
-    def call
-      model = Sketchup.active_model
-      selection = model ? model.selection.to_a : []
-
-      unless selection.length == 2
-        puts 'Solid Group 또는 Component를 두 개 선택하세요.'
-        return
-      end
-
-      unless selection.all? { |entity| solid?(entity) }
-        puts '선택한 Entity 중 Solid가 아닌 항목이 있습니다.'
-        return
-      end
-
-      first_payload = native_payload(selection[0], model)
-      second_payload = native_payload(selection[1], model)
-
-      require NATIVE_EXTENSION_PATH
-
-      volume_m3, vertex_buffer, triangle_buffer =
-        SeoulSpaceVerify::Native.intersect_geometry(
-          *first_payload,
-          *second_payload
-        )
-
-      if volume_m3 <= 0.0 || vertex_buffer.empty? || triangle_buffer.empty?
-        overlay_service.clear
-        puts format(
-          '[Native] Solid IDs=%d, %d, Intersection Volume=0.000000000 m³',
-          first_payload[0],
-          second_payload[0]
-        )
-        return
-      end
-
-      geometry = overlay_geometry(vertex_buffer, triangle_buffer)
-      result = overlay_service.show(model, geometry)
-
-      unless result[:ok]
-        raise result[:message] || '3D Overlay 표시 실패'
-      end
-
-      puts format(
-        '[Native] Solid IDs=%d, %d, Intersection Volume=%.9f m³',
-        first_payload[0],
-        second_payload[0],
-        volume_m3
-      )
-    rescue LoadError, StandardError => e
-      puts "Native 호출 실패: #{e.class}: #{e.message}"
+    def load_modeling_batch(contexts)
+      native.load_modeling_batch(solid_batch(contexts))
     end
 
-    def solid?(entity)
-      return false unless %w[Group ComponentInstance].include?(entity.typename.to_s)
-
-      definition = entity.definition if entity.respond_to?(:definition)
-      return definition.manifold? if definition&.respond_to?(:manifold?)
-
-      entity.respond_to?(:manifold?) && entity.manifold?
-    rescue StandardError
-      false
+    def load_rm_batch(contexts)
+      native.load_rm_batch(solid_batch(contexts))
     end
 
-    def native_payload(entity, model)
-      entities = source_entities(entity)
-      vertices = []
-      triangles = []
-      vertex_indices = {}
-
-      entities.grep(Sketchup::Face).each do |face|
-        mesh = face.mesh(0)
-        local_to_global = Array.new(mesh.count_points + 1)
-
-        mesh.points.each_with_index do |point, zero_based_index|
-          coordinates = [
-            point.x.to_f,
-            point.y.to_f,
-            point.z.to_f
-          ]
-
-          # https://ruby-doc.org/3.2.5/packed_data_rdoc.html
-          # Ruby 3.2 Array#pack specifier
-          # E3  : little-endian double 3개
-          # E*  : little-endian double n개
-          # Q<* : little-endian uint64 n개
-          key = coordinates.pack('E3')
-          global_index = vertex_indices[key]
-
-          unless global_index
-            global_index = vertices.length / 3
-            vertex_indices[key] = global_index
-            vertices.concat(coordinates)
-          end
-
-          local_to_global[zero_based_index + 1] = global_index
-        end
-
-        mesh.polygons.each do |polygon|
-          unless polygon.length == 3
-            raise "Face mesh returned a non-triangle polygon (#{polygon.length} vertices)."
-          end
-
-          triangle = polygon.map do |encoded_index|
-            local_index = encoded_index.abs
-            global_index = local_to_global[local_index]
-            raise "Invalid PolygonMesh vertex index: #{encoded_index}" unless global_index
-
-            global_index
-          end
-
-          triangles.concat(triangle)
-        end
-      end
-
-      raise 'Solid에 전달할 Face/Triangle이 없습니다.' if triangles.empty?
-
-      transform = model.edit_transform * entity.transformation
-
-      [
-        entity.persistent_id,
-        vertices.pack('E*'),
-        triangles.pack('Q<*'),
-        transform.to_a.map(&:to_f).pack('E*')
-      ]
+    def start_check(type)
+      native.public_send(CHECK_METHODS.fetch(type.to_s))
     end
 
-    def source_entities(entity)
-      if entity.respond_to?(:definition) && entity.definition
-        entity.definition.entities
-      else
-        entity.entities
-      end
+    def get_progress
+      native.get_progress
+    end
+
+    def release_solid_pools
+      native.release_solid_pools
+    end
+
+    def get_overlap(type, pair_key)
+      native.get_overlap(type.to_s, pair_key.to_s)
+    end
+
+    def clear_session
+      return false unless native_loaded?
+
+      native.clear_session
+    end
+
+    def solid_batch(contexts)
+      records = Array(contexts).map { |context| solid_record(context) }
+      [records.length].pack('Q<') + records.join
+    end
+
+    def pair_key(paths)
+      Array(paths).map(&:to_s).sort.join(':')
     end
 
     def overlay_geometry(vertex_buffer, triangle_buffer)
       coordinates = vertex_buffer.unpack('E*')
       indices = triangle_buffer.unpack('Q<*')
+      raise 'Native overlap vertex buffer is invalid.' unless (coordinates.length % 3).zero?
+      raise 'Native overlap triangle buffer is invalid.' unless (indices.length % 3).zero?
 
-      unless coordinates.length % 3 == 0
-        raise 'Native intersection vertex buffer is invalid.'
-      end
+      points = coordinates.each_slice(3).map { |x, y, z| Geom::Point3d.new(x, y, z) }
+      triangles = indices.map { |index| points.fetch(index) }
+      raise 'Native overlap geometry has no triangles.' if triangles.empty?
 
-      unless indices.length % 3 == 0
-        raise 'Native intersection triangle buffer is invalid.'
-      end
-
-      points = coordinates.each_slice(3).map do |x, y, z|
-        Geom::Point3d.new(x, y, z)
-      end
-
-      triangles = indices.map do |index|
-        points.fetch(index)
-      end
-
-      {
-        triangles: triangles,
-        lines: [],
-        bounds: point_bounds(points)
-      }
+      { triangles: triangles, lines: [], bounds: point_bounds(points) }
     end
+
+    def native
+      require NATIVE_EXTENSION_PATH unless native_loaded?
+      SeoulSpaceVerify::Native
+    end
+
+    def native_loaded?
+      defined?(SeoulSpaceVerify::Native) && SeoulSpaceVerify::Native.respond_to?(:load_modeling_batch)
+    end
+
+    def solid_record(context)
+      key = context.fetch(:persistent_id_path).to_s.b
+      vertices, triangles = mesh_buffers(context)
+      transform = context.fetch(:transformation).to_a.map(&:to_f)
+      raise 'Solid transform must contain exactly 16 values.' unless transform.length == 16
+
+      padding = "\0".b * ((8 - (key.bytesize % 8)) % 8)
+      body = key + padding + transform.pack('E*') + vertices.pack('E*') + triangles.pack('Q<*')
+      record_size = 32 + body.bytesize
+      [record_size, key.bytesize, vertices.length / 3, triangles.length / 3].pack('Q<4') + body
+    end
+    private_class_method :solid_record
+
+    def mesh_buffers(context)
+      vertices = []
+      triangles = []
+      vertex_indices = {}
+      source_entities(context).grep(Sketchup::Face).each do |face|
+        mesh = face.mesh(0)
+        local_to_global = Array.new(mesh.count_points + 1)
+        mesh.points.each_with_index do |point, zero_based_index|
+          coordinates = [point.x.to_f, point.y.to_f, point.z.to_f]
+          packed = coordinates.pack('E3')
+          global_index = vertex_indices[packed]
+          unless global_index
+            global_index = vertices.length / 3
+            vertex_indices[packed] = global_index
+            vertices.concat(coordinates)
+          end
+          local_to_global[zero_based_index + 1] = global_index
+        end
+        mesh.polygons.each do |polygon|
+          raise "Face mesh returned a non-triangle polygon (#{polygon.length} vertices)." unless polygon.length == 3
+
+          triangles.concat(polygon.map { |encoded_index| local_to_global.fetch(encoded_index.abs) })
+        end
+      end
+      raise 'Solid has no Face/Triangle geometry.' if triangles.empty?
+
+      [vertices, triangles]
+    end
+    private_class_method :mesh_buffers
+
+    def source_entities(context)
+      entities = context[:entities]
+      return entities.to_a if entities.respond_to?(:to_a)
+
+      group = context.fetch(:group)
+      definition = group.definition if group.respond_to?(:definition)
+      source = definition&.respond_to?(:entities) ? definition.entities : group.entities
+      source.to_a
+    end
+    private_class_method :source_entities
 
     def point_bounds(points)
-      raise 'Native intersection geometry has no vertices.' if points.empty?
+      raise 'Native overlap geometry has no vertices.' if points.empty?
 
+      coordinates = points.map { |point| [point.x.to_f, point.y.to_f, point.z.to_f] }
       {
-        min: [
-          points.map { |point| point.x.to_f }.min,
-          points.map { |point| point.y.to_f }.min,
-          points.map { |point| point.z.to_f }.min
-        ],
-        max: [
-          points.map { |point| point.x.to_f }.max,
-          points.map { |point| point.y.to_f }.max,
-          points.map { |point| point.z.to_f }.max
-        ]
+        min: 3.times.map { |axis| coordinates.map { |row| row[axis] }.min },
+        max: 3.times.map { |axis| coordinates.map { |row| row[axis] }.max }
       }
     end
-
-    def overlay_service
-      @overlay_service ||= SeoulSpaceVerify::OverlapOverlayService.new
-    end
+    private_class_method :point_bounds
   end
 end

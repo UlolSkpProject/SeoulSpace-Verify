@@ -44,6 +44,8 @@ module SeoulSpaceVerify
         rm_modeling_pairs_by_kind,
         door_adjacency_entries,
         enabled_rule_ids,
+        native_overlap_types = {},
+        native_pair_counts = {},
         on_finish = nil
       )
         @inspector = inspector
@@ -51,6 +53,7 @@ module SeoulSpaceVerify
         @on_finish = on_finish
         @finished = false
         @current_step = 0
+        @completed_work = 0
         # Face winding is Definition-local. Mirrored placements are allowed,
         # so a shared solid geometry is checked only once without applying its
         # instance transformation.
@@ -72,8 +75,16 @@ module SeoulSpaceVerify
                             overlap_step(pair, index, overlap_pairs.length)
                           end
                         end
-        @overlap_pair_count = overlap_pairs.length
-        @rm_modeling_overlap_pair_count = rm_modeling_pairs_by_kind.values.sum(&:length)
+        @overlap_pair_count = if native_overlap_types[:solid_overlap]
+                                native_pair_counts.fetch(:solid_overlap, 0)
+                              else
+                                overlap_pairs.length
+                              end
+        @rm_modeling_overlap_pair_count = if native_overlap_types[:rm_modeling_overlap]
+                                            native_pair_counts.fetch(:rm_modeling_overlap, 0)
+                                          else
+                                            rm_modeling_pairs_by_kind.values.sum(&:length)
+                                          end
         @steps = []
         @steps << {
           rule_id: :solid_leaf,
@@ -112,11 +123,29 @@ module SeoulSpaceVerify
         } if enabled_rule_ids.include?(:tag)
         @steps.concat(door_adjacency_steps(door_adjacency_entries)) if enabled_rule_ids.include?(:door_contact)
         @steps.concat(reversed_steps) if enabled_rule_ids.include?(:reversed_face)
-        @steps.concat(overlap_steps) if enabled_rule_ids.include?(:solid_overlap)
-        if enabled_rule_ids.include?(:rm_modeling_overlap)
-          @steps.concat(rm_modeling_overlap_steps(rm_modeling_pairs_by_kind))
+        if enabled_rule_ids.include?(:solid_overlap)
+          if native_overlap_types[:solid_overlap]
+            @steps << native_overlap_step(
+              :solid_overlap,
+              native_overlap_types[:solid_overlap],
+              native_pair_counts.fetch(:solid_overlap, 0)
+            )
+          else
+            @steps.concat(overlap_steps)
+          end
         end
-        @total_steps = @steps.length
+        if enabled_rule_ids.include?(:rm_modeling_overlap)
+          if native_overlap_types[:rm_modeling_overlap]
+            @steps << native_overlap_step(
+              :rm_modeling_overlap,
+              native_overlap_types[:rm_modeling_overlap],
+              native_pair_counts.fetch(:rm_modeling_overlap, 0)
+            )
+          else
+            @steps.concat(rm_modeling_overlap_steps(rm_modeling_pairs_by_kind))
+          end
+        end
+        @total_steps = @steps.sum { |step| step.fetch(:weight, 1) }
       end
 
       def advance
@@ -125,20 +154,39 @@ module SeoulSpaceVerify
         step = @steps.fetch(@current_step)
         rule = @inspector.send(:rule_result, step[:rule_id])
         rule[:status] = 'running'
-        step[:action].call
+        action_result = step[:action].call
+        if action_result.is_a?(Hash) && action_result[:pending]
+          native_current = [action_result[:current].to_i, step[:weight]].min
+          current = @completed_work + native_current
+          return {
+            ok: true,
+            completed: false,
+            current: current,
+            total: total_steps,
+            percent: total_steps.zero? ? 0 : ((current.to_f / total_steps) * 100).round,
+            label: action_result[:label] || step[:label],
+            rule_id: step[:rule_id].to_s,
+            rule_current: action_result[:current].to_i,
+            rule_total: action_result[:total].to_i,
+            issue_count: @inspector.send(:current_issue_count),
+            rule: nil
+          }
+        end
         @current_step += 1
+        @completed_work += step.fetch(:weight, 1)
         rule[:status] = 'completed' if step[:rule_current] >= step[:rule_total]
+        action_result = {} unless action_result.is_a?(Hash)
 
         payload = {
           ok: true,
           completed: complete?,
-          current: @current_step,
+          current: @completed_work,
           total: total_steps,
-          percent: ((@current_step.to_f / total_steps) * 100).round,
-          label: step[:label],
+          percent: total_steps.zero? ? 100 : ((@completed_work.to_f / total_steps) * 100).round,
+          label: action_result[:label] || step[:label],
           rule_id: step[:rule_id].to_s,
-          rule_current: step[:rule_current],
-          rule_total: step[:rule_total],
+          rule_current: action_result[:current] || step[:rule_current],
+          rule_total: action_result[:total] || step[:rule_total],
           issue_count: @inspector.send(:current_issue_count),
           rule: step[:publish] ? @inspector.send(:rule_result, step[:rule_id]) : nil
         }
@@ -159,6 +207,7 @@ module SeoulSpaceVerify
 
         @cancelled = true
         @inspector.send(:cancel_incomplete_rules)
+        @inspector.send(:cancel_overlap_session)
         finish
         cancelled_payload
       end
@@ -206,6 +255,20 @@ module SeoulSpaceVerify
           label: 'Solid 겹침 검사 0 / 0 Pair',
           publish: true,
           action: -> {}
+        }
+      end
+
+      def native_overlap_step(rule_id, type, pair_count)
+        count = [pair_count.to_i, 1].max
+        label = rule_id == :rm_modeling_overlap ? 'Modeling과 겹침 검사' : 'Solid 겹침 검사'
+        {
+          rule_id: rule_id,
+          rule_current: count,
+          rule_total: count,
+          weight: count,
+          label: "#{label} 0 / #{pair_count} Pair",
+          publish: true,
+          action: -> { @inspector.send(:advance_native_overlap, rule_id, type, pair_count) }
         }
       end
 
@@ -270,9 +333,9 @@ module SeoulSpaceVerify
           ok: true,
           completed: true,
           cancelled: true,
-          current: @current_step,
+          current: @completed_work,
           total: total_steps,
-          percent: total_steps.zero? ? 0 : ((@current_step.to_f / total_steps) * 100).round,
+          percent: total_steps.zero? ? 0 : ((@completed_work.to_f / total_steps) * 100).round,
           label: '점검 취소됨',
           issue_count: @inspector.send(:current_issue_count),
           inspection: @inspector.send(:inspection_result, @root)
@@ -441,6 +504,9 @@ module SeoulSpaceVerify
       )
       session.advance until session.complete?
       inspection_result(root)
+    rescue LoadError, StandardError
+      session.cancel if session && !session.complete?
+      raise
     end
 
     def begin_inspection(
@@ -467,6 +533,10 @@ module SeoulSpaceVerify
       @overlap_parent_transformation = path_transformation(ancestor_path)
       @overlap_session_started = false
       @overlap_session_contexts = []
+      @native_overlap_types = {}
+      @native_pair_counts = {}
+      @native_contexts_by_pool = { modeling: {}, rm: {} }
+      @native_overlap_types_by_pair = {}
       @rm_modeling_pairs_by_kind = empty_rm_modeling_pairs
       contexts = []
       @overlap_target_entities = parent_entities(root)
@@ -475,7 +545,7 @@ module SeoulSpaceVerify
         [entity_name(root)],
         Array(ancestor_path) + [root],
         nil,
-        entity_transformation(root),
+        compose_transformation(path_transformation(ancestor_path), entity_transformation(root)),
         contexts,
         Array(ancestor_path).all? { |entity| entity_visible_state?(entity) },
         nil
@@ -510,28 +580,29 @@ module SeoulSpaceVerify
                                else
                                  []
                                end
-      overlap_contexts = []
-      overlap_pairs = if @active_rule_ids.include?(:solid_overlap)
-                        overlap_contexts = if @overlap_scope == 'visible'
-                                             contexts.select { |context| context[:visible] }
-                                           else
-                                             contexts
-                                           end
+      native_overlap = @solid_overlap_inspector.respond_to?(:load_session)
+      overlap_contexts = @active_rule_ids.include?(:solid_overlap) ? scoped_overlap_contexts(contexts) : []
+      overlap_pairs = if @active_rule_ids.include?(:solid_overlap) && !native_overlap
                         @solid_overlap_inspector.candidate_pairs(overlap_contexts)
                       else
                         []
                       end
+      reference_contexts = []
+      scoped_rm_contexts = []
+      scoped_modeling_contexts = []
       if @active_rule_ids.include?(:rm_modeling_overlap)
         raise ArgumentError, 'Modeling과 겹침 검사에는 RM 검사가 필요합니다.' unless rm_inspection?
         raise ArgumentError, 'Modeling Group을 지정하세요.' unless reference_root
 
-        reference_contexts = []
         collect_group_contexts(
           reference_root,
           [entity_name(reference_root)],
           Array(reference_ancestor_path) + [reference_root],
           nil,
-          entity_transformation(reference_root),
+          compose_transformation(
+            path_transformation(reference_ancestor_path),
+            entity_transformation(reference_root)
+          ),
           reference_contexts,
           Array(reference_ancestor_path).all? { |entity| entity_visible_state?(entity) },
           nil
@@ -544,6 +615,7 @@ module SeoulSpaceVerify
           next unless context[:leaf] && context[:solid]
 
           kind = catalog.rm_kind(context[:effective_tag_name], building_type: @building_type)
+          context[:rm_overlap_kind] = kind if kind
           rm_contexts_by_kind[kind] << context if kind
         end
         modeling_contexts = scoped_modeling_contexts.select do |context|
@@ -556,11 +628,38 @@ module SeoulSpaceVerify
           context[:rm_modeling_obstacle_kind] = obstacle_kind if obstacle_kind
           !obstacle_kind.nil?
         end
-        RmModelingTagCatalog::RM_KIND_ORDER.each do |kind|
-          @rm_modeling_pairs_by_kind[kind] = @solid_overlap_inspector.candidate_cross_pairs(
-            rm_contexts_by_kind[kind],
-            modeling_contexts
-          )
+        unless native_overlap
+          RmModelingTagCatalog::RM_KIND_ORDER.each do |kind|
+            @rm_modeling_pairs_by_kind[kind] = @solid_overlap_inspector.candidate_cross_pairs(
+              rm_contexts_by_kind[kind],
+              modeling_contexts
+            )
+          end
+        end
+      end
+      if native_overlap && (@active_rule_ids & %i[solid_overlap rm_modeling_overlap]).any?
+        modeling_pool_contexts = if rm_inspection?
+                                   scoped_modeling_contexts
+                                 else
+                                   scoped_overlap_contexts(contexts)
+                                 end
+        rm_pool_contexts = rm_inspection? ? scoped_overlap_contexts(contexts) : []
+        counts = @solid_overlap_inspector.load_session(
+          modeling_contexts: modeling_pool_contexts,
+          rm_contexts: rm_pool_contexts
+        )
+        @overlap_session_started = true
+        index_native_pool(:modeling, modeling_pool_contexts)
+        index_native_pool(:rm, rm_pool_contexts)
+        if @active_rule_ids.include?(:solid_overlap)
+          type = rm_inspection? ? 'rm' : 'modeling'
+          pool_count = counts.fetch(type.to_sym, 0).to_i
+          @native_overlap_types[:solid_overlap] = type
+          @native_pair_counts[:solid_overlap] = pool_count * (pool_count - 1) / 2
+        end
+        if @active_rule_ids.include?(:rm_modeling_overlap)
+          @native_overlap_types[:rm_modeling_overlap] = 'modeling_rm'
+          @native_pair_counts[:rm_modeling_overlap] = counts.fetch(:modeling, 0).to_i * counts.fetch(:rm, 0).to_i
         end
       end
       candidate_contexts = overlap_pairs.flatten + @rm_modeling_pairs_by_kind.values.flatten
@@ -576,17 +675,31 @@ module SeoulSpaceVerify
         @rm_modeling_pairs_by_kind,
         door_adjacency_entries,
         @active_rule_ids,
+        @native_overlap_types,
+        @native_pair_counts,
         -> { finish_overlap_session }
       )
     end
 
     def overlap_geometry(persistent_id_paths, inspection_type = nil)
+      pair_key = overlap_cache_key(persistent_id_paths)
+      native_type = (@native_overlap_types_by_pair || {})[pair_key]
+      if native_type && @solid_overlap_inspector.respond_to?(:overlap_geometry)
+        return @solid_overlap_inspector.overlap_geometry(native_type, pair_key)
+      end
+
       cache = if inspection_type
                 (@overlap_geometry_cache_by_type || {})[inspection_type.to_s]
               else
                 @overlap_geometry_cache
               end
-      (cache || {})[overlap_cache_key(persistent_id_paths)]
+      (cache || {})[pair_key]
+    end
+
+    def clear_overlap_session
+      @solid_overlap_inspector.clear_session if @solid_overlap_inspector.respond_to?(:clear_session)
+      @native_overlap_types_by_pair = {}
+      true
     end
 
     def disable_all_soft_edges(root)
@@ -873,6 +986,7 @@ module SeoulSpaceVerify
           context[:geometry_key] = key
           context[:definition_primary] = index.zero?
           context[:definition_placements] = placements
+          context[:persistent_id_path] = persistent_id_path(context[:instance_path])
         end
       end
     end
@@ -956,6 +1070,94 @@ module SeoulSpaceVerify
       end
     end
 
+    def advance_native_overlap(rule_id, type, pair_count)
+      unless @active_native_check == type
+        @solid_overlap_inspector.start_check(type)
+        @active_native_check = type
+      end
+      progress = @solid_overlap_inspector.progress
+      current = progress.fetch(:current, 0).to_i
+      total = progress.fetch(:total, pair_count).to_i
+      label = rule_id == :rm_modeling_overlap ? 'Modeling과 겹침 검사' : 'Solid 겹침 검사'
+      unless progress[:completed]
+        return {
+          pending: true,
+          current: current,
+          total: total,
+          label: "#{label} #{current} / #{total} Pair"
+        }
+      end
+
+      complete_native_overlap(rule_id, type, Array(progress[:overlap_keys]))
+      @active_native_check = nil
+      { pending: false, current: total, total: total, label: "#{label} #{total} / #{total} Pair" }
+    end
+
+    def complete_native_overlap(rule_id, type, overlap_keys)
+      if rule_id == :rm_modeling_overlap
+        order = RmModelingTagCatalog::RM_KIND_ORDER
+        overlap_keys.sort_by do |key|
+          _modeling, rm = native_cross_contexts(key)
+          [order.index(rm&.dig(:rm_overlap_kind)) || order.length, key]
+        end.each { |key| add_native_rm_modeling_overlap(key, type) }
+        return
+      end
+
+      pool = type == 'rm' ? :rm : :modeling
+      overlap_keys.each do |key|
+        first, second = native_same_pool_contexts(pool, key)
+        next unless first && second
+
+        displayed = add_overlap_issue(first, second)
+        @native_overlap_types_by_pair[key] = type if displayed
+      end
+    end
+
+    def add_native_rm_modeling_overlap(key, type)
+      modeling_context, rm_context = native_cross_contexts(key)
+      return unless modeling_context && rm_context
+
+      kind = rm_context[:rm_overlap_kind]
+      obstacle_kind = modeling_context[:rm_modeling_obstacle_kind]
+      return unless kind && obstacle_kind
+
+      disposition = rm_modeling_overlap_disposition(kind, obstacle_kind)
+      return if disposition == :normal
+
+      displayed = add_rm_modeling_overlap_issue(
+        rm_context,
+        modeling_context,
+        kind,
+        disposition
+      )
+      @native_overlap_types_by_pair[key] = type if displayed
+    end
+
+    def native_same_pool_contexts(pool, key)
+      first_key, second_key = key.to_s.split(':', 2)
+      contexts = @native_contexts_by_pool.fetch(pool)
+      [contexts[first_key], contexts[second_key]]
+    end
+
+    def native_cross_contexts(key)
+      first_key, second_key = key.to_s.split(':', 2)
+      modeling = @native_contexts_by_pool.fetch(:modeling)
+      rm = @native_contexts_by_pool.fetch(:rm)
+      if modeling[first_key] && rm[second_key]
+        [modeling[first_key], rm[second_key]]
+      else
+        [modeling[second_key], rm[first_key]]
+      end
+    end
+
+    def index_native_pool(pool, contexts)
+      @native_contexts_by_pool[pool] = Array(contexts).each_with_object({}) do |context, index|
+        next unless context[:leaf] && context[:solid]
+
+        index[context[:persistent_id_path].to_s] = context
+      end
+    end
+
     def inspect_door_contact(entry)
       contact_count = @rm_door_adjacency_inspector.adjacent_count(entry)
       return if contact_count == 2
@@ -996,19 +1198,38 @@ module SeoulSpaceVerify
     def finish_overlap_session
       return unless @overlap_session_started
 
-      @solid_overlap_inspector.end_session if @solid_overlap_inspector.respond_to?(:end_session)
+      if @solid_overlap_inspector.respond_to?(:release_solid_pools)
+        @solid_overlap_inspector.release_solid_pools
+      elsif @solid_overlap_inspector.respond_to?(:end_session)
+        @solid_overlap_inspector.end_session
+      end
     ensure
       @overlap_session_started = false
     end
 
-    def add_overlap_issue(first, second, result)
-      volume = result[:volume_mm3].to_f
+    def cancel_overlap_session
+      @overlap_session_cancelled = true
+      if @solid_overlap_inspector.respond_to?(:clear_session)
+        @solid_overlap_inspector.clear_session
+        @overlap_session_started = false
+        @native_overlap_types_by_pair = {}
+      else
+        finish_overlap_session
+      end
+    end
+
+    def add_overlap_issue(first, second, result = nil)
+      message = if result
+                  format('두 Solid Entity가 약 %.3f mm³ 겹칩니다.', result[:volume_mm3].to_f)
+                else
+                  '두 Solid Entity가 체적으로 겹칩니다.'
+                end
       add_pair_issue(
         :solid_overlap,
         'solid_overlap',
         first,
         second,
-        format('두 Solid Entity가 약 %.3f mm³ 겹칩니다.', volume)
+        message
       )
     end
 
@@ -1022,16 +1243,25 @@ module SeoulSpaceVerify
       )
     end
 
-    def add_rm_modeling_overlap_issue(rm_context, modeling_context, kind, severity, result)
-      volume = result[:volume_mm3].to_f
+    def add_rm_modeling_overlap_issue(rm_context, modeling_context, kind, severity, result = nil)
       label = InspectionSession::RM_KIND_LABELS.fetch(kind)
       modeling_label = rm_modeling_obstacle_label(modeling_context[:rm_modeling_obstacle_kind])
+      message = if result
+                  format(
+                    '%s Solid가 %s Modeling Solid와 약 %.3f mm³ 겹칩니다.',
+                    label,
+                    modeling_label,
+                    result[:volume_mm3].to_f
+                  )
+                else
+                  "#{label} Solid가 #{modeling_label} Modeling Solid와 체적으로 겹칩니다."
+                end
       add_pair_issue(
         :rm_modeling_overlap,
         "rm_modeling_overlap_#{severity}",
         rm_context,
         modeling_context,
-        format('%s Solid가 %s Modeling Solid와 약 %.3f mm³ 겹칩니다.', label, modeling_label, volume),
+        message,
         severity: severity
       )
     end
@@ -1090,8 +1320,6 @@ module SeoulSpaceVerify
     end
 
     def overlap_cache_key(persistent_id_paths)
-      Array(persistent_id_paths).map { |path| Integer(path) }.sort.join(':')
-    rescue ArgumentError, TypeError
       Array(persistent_id_paths).map(&:to_s).sort.join(':')
     end
 

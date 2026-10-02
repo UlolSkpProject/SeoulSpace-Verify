@@ -3,6 +3,52 @@
 require 'minitest/autorun'
 require_relative '../seoul_space_verify/modeling_inspector'
 
+module SeoulSpaceVerify
+  module NativeBridge
+    class << self
+      def load_modeling_batch(contexts)
+        @test_modeling_count = Array(contexts).length
+      end
+
+      def load_rm_batch(contexts)
+        @test_rm_count = Array(contexts).length
+      end
+
+      def start_check(type)
+        @test_check_type = type.to_s
+        true
+      end
+
+      def get_progress
+        total = case @test_check_type
+                when 'modeling'
+                  @test_modeling_count.to_i * (@test_modeling_count.to_i - 1) / 2
+                when 'rm'
+                  @test_rm_count.to_i * (@test_rm_count.to_i - 1) / 2
+                else
+                  @test_modeling_count.to_i * @test_rm_count.to_i
+                end
+        { current: total, total: total, running: false, completed: true, overlap_keys: [] }
+      end
+
+      def release_solid_pools
+        true
+      end
+
+      def get_overlap(_type, _pair_key)
+        nil
+      end
+
+      def clear_session
+        @test_modeling_count = 0
+        @test_rm_count = 0
+        @test_check_type = nil
+        true
+      end
+    end
+  end
+end
+
 class ModelingInspectorTest < Minitest::Test
   FakeEntity = Struct.new(
     :typename,
@@ -2015,6 +2061,53 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'door_contact_count', check[:items].first[:code]
     assert_equal 'Door(Door 확인)가 RM 1개와 접하고 있습니다.', check[:items].first[:message]
     assert_equal invalid_door.persistent_id, check[:items].first[:entity_id]
+  end
+
+  def test_native_overlap_is_polled_and_geometry_is_loaded_only_when_requested
+    calls = []
+    progress_calls = 0
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      modeling_solids = modeling_contexts.select { |context| context[:leaf] && context[:solid] }
+      rm_solids = rm_contexts.select { |context| context[:leaf] && context[:solid] }
+      calls << [:load, modeling_solids.length, rm_solids.length]
+      @test_overlap_key = modeling_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
+      { modeling: modeling_solids.length, rm: rm_solids.length }
+    end
+    overlap_inspector.define_singleton_method(:start_check) { |type| calls << [:start, type] }
+    overlap_inspector.define_singleton_method(:progress) do
+      progress_calls += 1
+      if progress_calls == 1
+        { current: 0, total: 1, running: true, completed: false }
+      else
+        { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
+      end
+    end
+    overlap_inspector.define_singleton_method(:release_solid_pools) do
+      calls << [:release]
+      true
+    end
+    overlap_inspector.define_singleton_method(:overlap_geometry) do |type, key|
+      calls << [:geometry, type, key]
+      { triangles: [:native_triangle], lines: [] }
+    end
+    overlap_inspector.define_singleton_method(:clear_session) { calls << [:clear] }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
+    first = group('First', entities: [entity('Face')], solid: true)
+    second = group('Second', entities: [entity('Face')], solid: true)
+    root = group('Modeling', entities: [first, second])
+
+    session = inspector.begin_inspection(root, [], ['solid_overlap'])
+    pending = session.advance
+    completed = session.advance
+    paths = completed[:inspection][:rules].first[:items].first[:focus_pid_paths]
+
+    refute pending[:completed]
+    assert completed[:completed]
+    assert_equal 1, completed[:inspection][:rules].first[:count]
+    assert_equal [[:load, 2, 0], [:start, 'modeling'], [:release]], calls
+    assert_equal({ triangles: [:native_triangle], lines: [] }, inspector.overlap_geometry(paths.reverse))
+    assert_equal :geometry, calls.last.first
   end
 
   private

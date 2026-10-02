@@ -184,3 +184,9 @@ module SeoulSpaceVerify
 end
 
 SeoulSpaceVerify.register_ui
+
+at_exit do
+  SeoulSpaceVerify::NativeBridge.clear_session
+rescue StandardError
+  nil
+end
