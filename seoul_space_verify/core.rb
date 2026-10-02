@@ -3,6 +3,7 @@
 
 require 'sketchup.rb'
 require_relative 'seoul_space_toolbar'
+require_relative 'native_bridge'
 
 module SeoulSpacePluginsMenu
   desired_groups = %i[tag rm verify indoorgml obj manager].freeze
@@ -148,13 +149,22 @@ module SeoulSpaceVerify
       @command.tooltip = SeoulSpacePluginsMenu.text('Model Check', '모델 점검')
       @command.status_bar_text = description
 
+      @native_command = ::UI::Command.new(
+        SeoulSpacePluginsMenu.text('Native Call', 'Native 호출')
+      ) do
+        NativeBridge.call
+      end
+
       icon_path = File.join(ROOT_PATH, 'icons', 'verify.svg')
       if File.file?(icon_path)
         @command.small_icon = icon_path
         @command.large_icon = icon_path
       end
 
-      SeoulSpacePluginsMenu.register(:verify, order: 30) { |menu| menu.add_item(@command) }
+      SeoulSpacePluginsMenu.register(:verify, order: 30) do |menu|
+        menu.add_item(@command)
+      end
+      ::UI.menu('Extensions').add_item(@native_command)
 
       SeoulSpaceToolbar.register(:verify, order: 30, items: [@command])
 
