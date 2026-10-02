@@ -274,4 +274,10 @@ void Init_seoulspace_verify_native()
         "intersect_volume_m3",
         native_intersect_volume_m3,
         8);
+
+    rb_define_singleton_method(
+        native_module,
+        "intersect_geometry",
+        native_intersect_geometry,
+        8);
 }

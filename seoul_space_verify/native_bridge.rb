@@ -30,10 +30,28 @@ module SeoulSpaceVerify
 
       require NATIVE_EXTENSION_PATH
 
-      volume_m3 = SeoulSpaceVerify::Native.intersect_volume_m3(
-        *first_payload,
-        *second_payload
-      )
+      volume_m3, vertex_buffer, triangle_buffer =
+        SeoulSpaceVerify::Native.intersect_geometry(
+          *first_payload,
+          *second_payload
+        )
+
+      if volume_m3 <= 0.0 || vertex_buffer.empty? || triangle_buffer.empty?
+        overlay_service.clear
+        puts format(
+          '[Native] Solid IDs=%d, %d, Intersection Volume=0.000000000 m³',
+          first_payload[0],
+          second_payload[0]
+        )
+        return
+      end
+
+      geometry = overlay_geometry(vertex_buffer, triangle_buffer)
+      result = overlay_service.show(model, geometry)
+
+      unless result[:ok]
+        raise result[:message] || '3D Overlay 표시 실패'
+      end
 
       puts format(
         '[Native] Solid IDs=%d, %d, Intersection Volume=%.9f m³',
@@ -125,6 +143,54 @@ module SeoulSpaceVerify
       else
         entity.entities
       end
+    end
+
+    def overlay_geometry(vertex_buffer, triangle_buffer)
+      coordinates = vertex_buffer.unpack('E*')
+      indices = triangle_buffer.unpack('Q<*')
+
+      unless coordinates.length % 3 == 0
+        raise 'Native intersection vertex buffer is invalid.'
+      end
+
+      unless indices.length % 3 == 0
+        raise 'Native intersection triangle buffer is invalid.'
+      end
+
+      points = coordinates.each_slice(3).map do |x, y, z|
+        Geom::Point3d.new(x, y, z)
+      end
+
+      triangles = indices.map do |index|
+        points.fetch(index)
+      end
+
+      {
+        triangles: triangles,
+        lines: [],
+        bounds: point_bounds(points)
+      }
+    end
+
+    def point_bounds(points)
+      raise 'Native intersection geometry has no vertices.' if points.empty?
+
+      {
+        min: [
+          points.map { |point| point.x.to_f }.min,
+          points.map { |point| point.y.to_f }.min,
+          points.map { |point| point.z.to_f }.min
+        ],
+        max: [
+          points.map { |point| point.x.to_f }.max,
+          points.map { |point| point.y.to_f }.max,
+          points.map { |point| point.z.to_f }.max
+        ]
+      }
+    end
+
+    def overlay_service
+      @overlay_service ||= SeoulSpaceVerify::OverlapOverlayService.new
     end
   end
 end
