@@ -37,8 +37,17 @@ endif()
 set_target_properties(seoulspace_verify_orientation_native PROPERTIES
     PREFIX ""
     SUFFIX ".so"
-    LIBRARY_OUTPUT_DIRECTORY_RELEASE "${CMAKE_CURRENT_SOURCE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
 )
+
+foreach(CONFIGURATION Debug Release RelWithDebInfo MinSizeRel)
+    string(TOUPPER "${CONFIGURATION}" CONFIGURATION_UPPER)
+    set_target_properties(seoulspace_verify_orientation_native PROPERTIES
+        "LIBRARY_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${CMAKE_CURRENT_SOURCE_DIR}"
+        "RUNTIME_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${CMAKE_CURRENT_SOURCE_DIR}"
+    )
+endforeach()
 
 include(CTest)
 

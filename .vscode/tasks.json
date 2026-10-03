@@ -1,0 +1,98 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Native Overlap: Configure",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "-S", "${workspaceFolder}/seoul_space_verify/native/overlap",
+                "-B", "${workspaceFolder}/seoul_space_verify/native/overlap/build",
+                "-A", "x64",
+                "-DBUILD_TESTING=ON"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "Native Orientation: Configure",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "-S", "${workspaceFolder}/seoul_space_verify/native/orientation",
+                "-B", "${workspaceFolder}/seoul_space_verify/native/orientation/build",
+                "-A", "x64",
+                "-DBUILD_TESTING=ON"
+            ],
+            "problemMatcher": []
+        },
+        {
+            "label": "Native Overlap: Build",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "--build", "${workspaceFolder}/seoul_space_verify/native/overlap/build",
+                "--config", "Release"
+            ],
+            "dependsOn": "Native Overlap: Configure",
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Native Orientation: Build",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "--build", "${workspaceFolder}/seoul_space_verify/native/orientation/build",
+                "--config", "Release"
+            ],
+            "dependsOn": "Native Orientation: Configure",
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Native: Build All",
+            "dependsOn": [
+                "Native Overlap: Build",
+                "Native Orientation: Build"
+            ],
+            "dependsOrder": "parallel",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": []
+        },
+        {
+            "label": "Native Overlap: Test",
+            "type": "process",
+            "command": "ctest",
+            "args": [
+                "--test-dir", "${workspaceFolder}/seoul_space_verify/native/overlap/build",
+                "-C", "Release",
+                "--output-on-failure"
+            ],
+            "dependsOn": "Native Overlap: Build",
+            "problemMatcher": []
+        },
+        {
+            "label": "Native Orientation: Test",
+            "type": "process",
+            "command": "ctest",
+            "args": [
+                "--test-dir", "${workspaceFolder}/seoul_space_verify/native/orientation/build",
+                "-C", "Release",
+                "--output-on-failure"
+            ],
+            "dependsOn": "Native Orientation: Build",
+            "problemMatcher": []
+        },
+        {
+            "label": "Native: Test All",
+            "dependsOn": [
+                "Native Overlap: Test",
+                "Native Orientation: Test"
+            ],
+            "dependsOrder": "parallel",
+            "group": "test",
+            "problemMatcher": []
+        }
+    ]
+}

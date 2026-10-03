@@ -1,5 +1,11 @@
 {
-    "cmake.sourceDirectory": "C:/ProgramData/SketchUp/SketchUp 2026/SketchUp/Devs/SeoulSpace-Verify/seoul_space_verify/native/overlap",
-    "cmake.buildDirectory": "C:/ProgramData/SketchUp/SketchUp 2026/SketchUp/Devs/SeoulSpace-Verify/seoul_space_verify/native/overlap/build",
-    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
+    "cmake.sourceDirectory": "${workspaceFolder}/seoul_space_verify/native/overlap",
+    "cmake.buildDirectory": "${workspaceFolder}/seoul_space_verify/native/overlap/build",
+    "cmake.configureOnOpen": false,
+    "cmake.buildBeforeRun": true,
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+    "files.exclude": {
+        "**/native/overlap/build": true,
+        "**/native/orientation/build": true
+    }
 }

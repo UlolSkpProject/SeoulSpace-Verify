@@ -3,9 +3,11 @@
         {
             "name": "x64",
             "includePath": [
-                "${workspaceFolder}/**",
+                "${workspaceFolder}/seoul_space_verify/native/overlap/include",
+                "${workspaceFolder}/seoul_space_verify/native/orientation/include",
                 "${workspaceFolder}/seoul_space_verify/native/shared/third_party/ruby/include",
-                "${workspaceFolder}/seoul_space_verify/native/shared/third_party/manifold/include"
+                "${workspaceFolder}/seoul_space_verify/native/shared/third_party/manifold/include",
+                "${workspaceFolder}/**"
             ],
             "defines": [
                 "_DEBUG",
