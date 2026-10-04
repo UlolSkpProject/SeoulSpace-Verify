@@ -127,11 +127,8 @@ void InspectionSession::start_check(CheckType type)
     state_.type = type;
     state_.current.store(0, std::memory_order_relaxed);
     state_.next_pair.store(0, std::memory_order_relaxed);
-    state_.elapsed_ms.store(0, std::memory_order_relaxed);
-    state_.worker_count.store(0, std::memory_order_relaxed);
     state_.cancel_requested.store(false, std::memory_order_relaxed);
     state_.completed.store(false, std::memory_order_relaxed);
-    state_.diagnostics_reported.store(false, std::memory_order_relaxed);
     state_.total = type == CheckType::ModelingRM
         ? cross_pool_pair_count(first_pool->size(), second_pool->size())
         : same_pool_pair_count(first_pool->size());
@@ -164,8 +161,6 @@ void InspectionSession::start_check(CheckType type)
     const unsigned int hardware_threads = std::max(1u, std::thread::hardware_concurrency());
     const std::uint64_t desired_workers = std::min<std::uint64_t>(hardware_threads, 8);
     const std::size_t worker_count = static_cast<std::size_t>(std::min(state_.total, desired_workers));
-    started_at_ = std::chrono::steady_clock::now();
-    state_.worker_count.store(static_cast<std::uint32_t>(worker_count), std::memory_order_relaxed);
     state_.active_workers.store(static_cast<std::uint32_t>(worker_count), std::memory_order_relaxed);
     state_.running.store(true, std::memory_order_release);
     workers_.reserve(worker_count);
@@ -236,10 +231,6 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
     }
     if (state_.active_workers.fetch_sub(1, std::memory_order_acq_rel) == 1)
     {
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - started_at_
-        );
-        state_.elapsed_ms.store(static_cast<std::uint64_t>(elapsed.count()), std::memory_order_relaxed);
         state_.running.store(false, std::memory_order_release);
         state_.completed.store(true, std::memory_order_release);
     }
@@ -248,11 +239,8 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
 ProgressSnapshot InspectionSession::get_progress()
 {
     ProgressSnapshot snapshot;
-    snapshot.type = state_.type;
     snapshot.current = state_.current.load(std::memory_order_acquire);
     snapshot.total = state_.total;
-    snapshot.elapsed_ms = state_.elapsed_ms.load(std::memory_order_acquire);
-    snapshot.worker_count = state_.worker_count.load(std::memory_order_acquire);
     snapshot.running = state_.running.load(std::memory_order_acquire);
     snapshot.completed = state_.completed.load(std::memory_order_acquire);
     if (snapshot.completed)
@@ -261,14 +249,12 @@ ProgressSnapshot InspectionSession::get_progress()
         std::lock_guard<std::mutex> lock(result_mutex_);
         const ResultTable& table = result_table(state_.type);
         snapshot.overlap_count = static_cast<std::uint64_t>(table.size());
-        snapshot.failed_count = static_cast<std::uint64_t>(failed_pairs_.size());
         snapshot.overlap_keys.reserve(table.size());
         for (const auto& entry : table)
         {
             snapshot.overlap_keys.push_back(entry.first);
         }
         std::sort(snapshot.overlap_keys.begin(), snapshot.overlap_keys.end());
-        snapshot.diagnostics_pending = !state_.diagnostics_reported.exchange(true, std::memory_order_acq_rel);
     }
     return snapshot;
 }
@@ -314,13 +300,10 @@ void InspectionSession::clear()
     pair_row_offsets_.clear();
     state_.current.store(0, std::memory_order_relaxed);
     state_.next_pair.store(0, std::memory_order_relaxed);
-    state_.elapsed_ms.store(0, std::memory_order_relaxed);
     state_.active_workers.store(0, std::memory_order_relaxed);
-    state_.worker_count.store(0, std::memory_order_relaxed);
     state_.running.store(false, std::memory_order_relaxed);
     state_.completed.store(false, std::memory_order_relaxed);
     state_.cancel_requested.store(false, std::memory_order_relaxed);
-    state_.diagnostics_reported.store(false, std::memory_order_relaxed);
     state_.total = 0;
     state_.type = CheckType::Modeling;
 }

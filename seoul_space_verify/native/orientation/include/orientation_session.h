@@ -4,7 +4,6 @@
 #include "orientation_data.h"
 
 #include <atomic>
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
@@ -19,8 +18,6 @@ struct ProgressSnapshot
 {
     std::uint64_t current = 0;
     std::uint64_t total = 0;
-    std::uint64_t elapsed_ms = 0;
-    std::uint32_t worker_count = 0;
     bool running = false;
     bool completed = false;
 };
@@ -50,12 +47,9 @@ private:
     ResultTable results_;
     mutable std::mutex result_mutex_;
     std::vector<std::thread> workers_;
-    std::chrono::steady_clock::time_point started_at_;
     std::atomic<std::uint64_t> current_{0};
     std::atomic<std::uint64_t> next_solid_{0};
-    std::atomic<std::uint64_t> elapsed_ms_{0};
     std::atomic<std::uint32_t> active_workers_{0};
-    std::atomic<std::uint32_t> worker_count_{0};
     std::atomic<bool> running_{false};
     std::atomic<bool> completed_{false};
     std::atomic<bool> cancel_requested_{false};

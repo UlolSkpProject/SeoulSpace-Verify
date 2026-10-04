@@ -2,13 +2,11 @@
 # encoding: UTF-8
 
 require_relative '../services/material_transparency_cache'
-require_relative 'face_orientation_inspector'
 require_relative '../bridges/orientation_native_bridge'
 require_relative '../bridges/edge_native_bridge'
 require_relative 'solid_overlap_inspector'
 require_relative '../domain/rm_modeling_tag_catalog'
 require_relative 'rm_door_adjacency_inspector'
-require_relative 'modeling_edge_inspector'
 
 tag_catalog_api = %i[catalog_error? parse_tag valid_tag?]
 unless tag_catalog_api.all? { |method_name| SeoulSpaceVerify::RmModelingTagCatalog.method_defined?(method_name) }
@@ -42,8 +40,6 @@ module SeoulSpaceVerify
         root,
         contexts,
         tag_contexts,
-        overlap_pairs,
-        rm_modeling_pairs_by_kind,
         door_adjacency_entries,
         enabled_rule_ids,
         native_overlap_types = {},
@@ -60,37 +56,11 @@ module SeoulSpaceVerify
         @finished = false
         @current_step = 0
         @completed_work = 0
-        # Face winding is Definition-local. Mirrored placements are allowed,
-        # so a shared solid geometry is checked only once without applying its
-        # instance transformation.
-        solid_contexts = contexts.select do |context|
+        @solid_count = contexts.count do |context|
           context[:leaf] && context[:solid] && context[:definition_primary]
         end
-        reversed_steps = if solid_contexts.empty?
-                           [empty_reversed_step]
-                         else
-                           solid_contexts.each_with_index.map do |context, index|
-                             reversed_step(context, index, solid_contexts.length)
-                           end
-                         end
-        @solid_count = solid_contexts.length
-        overlap_steps = if overlap_pairs.empty?
-                          [empty_overlap_step]
-                        else
-                          overlap_pairs.each_with_index.map do |pair, index|
-                            overlap_step(pair, index, overlap_pairs.length)
-                          end
-                        end
-        @overlap_pair_count = if native_overlap_types[:solid_overlap]
-                                native_pair_counts.fetch(:solid_overlap, 0)
-                              else
-                                overlap_pairs.length
-                              end
-        @rm_modeling_overlap_pair_count = if native_overlap_types[:rm_modeling_overlap]
-                                            native_pair_counts.fetch(:rm_modeling_overlap, 0)
-                                          else
-                                            rm_modeling_pairs_by_kind.values.sum(&:length)
-                                          end
+        @overlap_pair_count = native_pair_counts.fetch(:solid_overlap, 0)
+        @rm_modeling_overlap_pair_count = native_pair_counts.fetch(:rm_modeling_overlap, 0)
         @steps = []
         @steps << {
           rule_id: :solid_leaf,
@@ -112,18 +82,9 @@ module SeoulSpaceVerify
           action: -> { inspector.send(:inspect_material_contexts, contexts) }
         } if enabled_rule_ids.include?(:material)
         if enabled_rule_ids.include?(:edge)
-          if native_edge
-            @steps << native_edge_step(native_edge_count)
-          else
-            @steps << {
-              rule_id: :edge,
-              rule_current: 1,
-              rule_total: 1,
-              label: 'Edge 검사',
-              publish: true,
-              action: -> { inspector.send(:inspect_edge_contexts, contexts) }
-            }
-          end
+          raise 'Native Edge 검사를 준비하지 못했습니다.' unless native_edge
+
+          @steps << native_edge_step(native_edge_count)
         end
         @steps << {
           rule_id: :tag,
@@ -135,33 +96,27 @@ module SeoulSpaceVerify
         } if enabled_rule_ids.include?(:tag)
         @steps.concat(door_adjacency_steps(door_adjacency_entries)) if enabled_rule_ids.include?(:door_contact)
         if enabled_rule_ids.include?(:reversed_face)
-          if native_orientation
-            @steps << native_orientation_step(native_orientation_count)
-          else
-            @steps.concat(reversed_steps)
-          end
+          raise 'Native Face 방향 검사를 준비하지 못했습니다.' unless native_orientation
+
+          @steps << native_orientation_step(native_orientation_count)
         end
         if enabled_rule_ids.include?(:solid_overlap)
-          if native_overlap_types[:solid_overlap]
-            @steps << native_overlap_step(
-              :solid_overlap,
-              native_overlap_types[:solid_overlap],
-              native_pair_counts.fetch(:solid_overlap, 0)
-            )
-          else
-            @steps.concat(overlap_steps)
-          end
+          raise 'Native Solid Overlap 검사를 준비하지 못했습니다.' unless native_overlap_types[:solid_overlap]
+
+          @steps << native_overlap_step(
+            :solid_overlap,
+            native_overlap_types[:solid_overlap],
+            native_pair_counts.fetch(:solid_overlap, 0)
+          )
         end
         if enabled_rule_ids.include?(:rm_modeling_overlap)
-          if native_overlap_types[:rm_modeling_overlap]
-            @steps << native_overlap_step(
-              :rm_modeling_overlap,
-              native_overlap_types[:rm_modeling_overlap],
-              native_pair_counts.fetch(:rm_modeling_overlap, 0)
-            )
-          else
-            @steps.concat(rm_modeling_overlap_steps(rm_modeling_pairs_by_kind))
-          end
+          raise 'Native Modeling-RM Overlap 검사를 준비하지 못했습니다.' unless native_overlap_types[:rm_modeling_overlap]
+
+          @steps << native_overlap_step(
+            :rm_modeling_overlap,
+            native_overlap_types[:rm_modeling_overlap],
+            native_pair_counts.fetch(:rm_modeling_overlap, 0)
+          )
         end
         @total_steps = @steps.sum { |step| step.fetch(:weight, 1) }
       end
@@ -234,50 +189,6 @@ module SeoulSpaceVerify
 
       private
 
-      def reversed_step(context, index, count)
-        {
-          rule_id: :reversed_face,
-          rule_current: index + 1,
-          rule_total: count,
-          label: "Face 방향 검사 #{index + 1} / #{count} Solid",
-          publish: index == count - 1,
-          action: -> { @inspector.send(:inspect_reversed_context, context) }
-        }
-      end
-
-      def empty_reversed_step
-        {
-          rule_id: :reversed_face,
-          rule_current: 1,
-          rule_total: 1,
-          label: 'Face 방향 검사 0 / 0 Solid',
-          publish: true,
-          action: -> {}
-        }
-      end
-
-      def overlap_step(pair, index, count)
-        {
-          rule_id: :solid_overlap,
-          rule_current: index + 1,
-          rule_total: count,
-          label: "Solid 겹침 검사 #{index + 1} / #{count} Pair",
-          publish: index == count - 1,
-          action: -> { @inspector.send(:inspect_overlap_pair, pair) }
-        }
-      end
-
-      def empty_overlap_step
-        {
-          rule_id: :solid_overlap,
-          rule_current: 1,
-          rule_total: 1,
-          label: 'Solid 겹침 검사 0 / 0 Pair',
-          publish: true,
-          action: -> {}
-        }
-      end
-
       def native_orientation_step(solid_count)
         count = [solid_count.to_i, 1].max
         {
@@ -316,33 +227,6 @@ module SeoulSpaceVerify
           publish: true,
           action: -> { @inspector.send(:advance_native_overlap, rule_id, type, pair_count) }
         }
-      end
-
-      def rm_modeling_overlap_steps(pairs_by_kind)
-        steps = RmModelingTagCatalog::RM_KIND_ORDER.flat_map do |kind|
-          pairs = Array(pairs_by_kind[kind])
-          entries = pairs.empty? ? [nil] : pairs
-          entries.each_with_index.map do |pair, index|
-            last_in_kind = index == entries.length - 1
-            {
-              rule_id: :rm_modeling_overlap,
-              kind: kind,
-              label: "#{RM_KIND_LABELS.fetch(kind)} 검사 #{pairs.empty? ? 0 : index + 1} / #{pairs.length} Pair",
-              publish: false,
-              action: lambda {
-                @inspector.send(:inspect_rm_modeling_overlap_pair, pair, kind) if pair
-                @inspector.send(:finish_rm_modeling_category, kind) if last_in_kind
-              }
-            }
-          end
-        end
-        total = steps.length
-        steps.each_with_index do |step, index|
-          step[:rule_current] = index + 1
-          step[:rule_total] = total
-        end
-        steps.last[:publish] = true unless steps.empty?
-        steps
       end
 
       def door_adjacency_steps(entries)
@@ -515,24 +399,18 @@ module SeoulSpaceVerify
     }.freeze
 
     def initialize(
-      face_orientation_inspector = FaceOrientationInspector.new,
       solid_overlap_inspector = SolidOverlapInspector.new,
       tag_catalog_provider = nil,
       rm_door_adjacency_inspector = RmDoorAdjacencyInspector.new,
-      modeling_edge_inspector = ModelingEdgeInspector.new,
       orientation_native_bridge: OrientationNativeBridge,
       edge_native_bridge: EdgeNativeBridge
     )
-      @face_orientation_inspector = face_orientation_inspector
       @solid_overlap_inspector = solid_overlap_inspector
       @tag_catalog_provider = tag_catalog_provider || -> { RmModelingTagCatalog.load }
       @rm_door_adjacency_inspector = rm_door_adjacency_inspector
-      @modeling_edge_inspector = modeling_edge_inspector
       @orientation_native_bridge = orientation_native_bridge
       @edge_native_bridge = edge_native_bridge
     end
-
-    attr_reader :last_edge_backend, :edge_native_timings
 
     def inspect(
       root,
@@ -577,15 +455,9 @@ module SeoulSpaceVerify
       @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
-      @modeling_edge_inspector.reset if @modeling_edge_inspector.respond_to?(:reset)
       @edge_fix_entity_ids = nil
-      @overlap_geometry_cache = {}
       @grouped_issue_items = {}
-      @overlap_geometry_cache_by_type ||= {}
-      @overlap_geometry_cache_by_type[@inspection_type] = @overlap_geometry_cache
-      @overlap_parent_transformation = path_transformation(ancestor_path)
       @overlap_session_started = false
-      @overlap_session_contexts = []
       @native_overlap_types = {}
       @native_pair_counts = {}
       @native_contexts_by_pool = { modeling: {}, rm: {} }
@@ -597,11 +469,7 @@ module SeoulSpaceVerify
       @active_edge_check = false
       @native_unnecessary_results_available = false
       @edge_contexts = []
-      @last_edge_backend = nil
-      @edge_native_timings = {}
-      @rm_modeling_pairs_by_kind = empty_rm_modeling_pairs
       contexts = []
-      @overlap_target_entities = parent_entities(root)
       collect_group_contexts(
         root,
         [entity_name(root)],
@@ -648,13 +516,7 @@ module SeoulSpaceVerify
                                else
                                  []
                                end
-      native_overlap = @solid_overlap_inspector.respond_to?(:load_session)
       overlap_contexts = @active_rule_ids.include?(:solid_overlap) ? scoped_overlap_contexts(contexts) : []
-      overlap_pairs = if @active_rule_ids.include?(:solid_overlap) && !native_overlap
-                        @solid_overlap_inspector.candidate_pairs(overlap_contexts)
-                      else
-                        []
-                      end
       reference_contexts = []
       scoped_rm_contexts = []
       scoped_modeling_contexts = []
@@ -678,34 +540,25 @@ module SeoulSpaceVerify
         index_geometry_contexts(reference_contexts)
         scoped_rm_contexts = scoped_overlap_contexts(contexts)
         scoped_modeling_contexts = scoped_overlap_contexts(reference_contexts)
-        rm_contexts_by_kind = empty_rm_modeling_pairs
         scoped_rm_contexts.each do |context|
           next unless context[:leaf] && context[:solid]
 
           kind = catalog.rm_kind(context[:effective_tag_name], building_type: @building_type)
           context[:rm_overlap_kind] = kind if kind
-          rm_contexts_by_kind[kind] << context if kind
         end
-        modeling_contexts = scoped_modeling_contexts.select do |context|
-          next false unless context[:leaf] && context[:solid]
+        scoped_modeling_contexts.each do |context|
+          next unless context[:leaf] && context[:solid]
 
           obstacle_kind = catalog.modeling_kind(
             context[:effective_tag_name],
             building_type: @building_type
           )
           context[:rm_modeling_obstacle_kind] = obstacle_kind if obstacle_kind
-          !obstacle_kind.nil?
-        end
-        unless native_overlap
-          RmModelingTagCatalog::RM_KIND_ORDER.each do |kind|
-            @rm_modeling_pairs_by_kind[kind] = @solid_overlap_inspector.candidate_cross_pairs(
-              rm_contexts_by_kind[kind],
-              modeling_contexts
-            )
-          end
         end
       end
-      if native_overlap && (@active_rule_ids & %i[solid_overlap rm_modeling_overlap]).any?
+      if (@active_rule_ids & %i[solid_overlap rm_modeling_overlap]).any?
+        raise 'Solid Overlap Native Inspector를 사용할 수 없습니다.' unless @solid_overlap_inspector.respond_to?(:load_session)
+
         modeling_pool_contexts = if rm_inspection?
                                    scoped_modeling_contexts
                                  else
@@ -730,10 +583,6 @@ module SeoulSpaceVerify
           @native_pair_counts[:rm_modeling_overlap] = counts.fetch(:modeling, 0).to_i * counts.fetch(:rm, 0).to_i
         end
       end
-      candidate_contexts = overlap_pairs.flatten + @rm_modeling_pairs_by_kind.values.flatten
-      @overlap_session_contexts = candidate_contexts.compact.uniq.select do |context|
-        context[:leaf] && context[:solid]
-      end
       if @active_rule_ids.include?(:reversed_face)
         native_orientation = prepare_native_orientation(@orientation_contexts)
       end
@@ -741,15 +590,12 @@ module SeoulSpaceVerify
       if @active_rule_ids.include?(:edge)
         native_edge_count = @edge_contexts.group_by { |context| context[:geometry_key] }.length
         native_edge = prepare_native_edge(@edge_contexts)
-        @last_edge_backend = :ruby unless native_edge
       end
       InspectionSession.new(
         self,
         root,
         contexts,
         tag_contexts,
-        overlap_pairs,
-        @rm_modeling_pairs_by_kind,
         door_adjacency_entries,
         @active_rule_ids,
         @native_overlap_types,
@@ -762,19 +608,12 @@ module SeoulSpaceVerify
       )
     end
 
-    def overlap_geometry(persistent_id_paths, inspection_type = nil)
+    def overlap_geometry(persistent_id_paths, _inspection_type = nil)
       pair_key = overlap_cache_key(persistent_id_paths)
       native_type = (@native_overlap_types_by_pair || {})[pair_key]
-      if native_type && @solid_overlap_inspector.respond_to?(:overlap_geometry)
-        return @solid_overlap_inspector.overlap_geometry(native_type, pair_key)
-      end
+      return nil unless native_type
 
-      cache = if inspection_type
-                (@overlap_geometry_cache_by_type || {})[inspection_type.to_s]
-              else
-                @overlap_geometry_cache
-              end
-      (cache || {})[pair_key]
+      @solid_overlap_inspector.overlap_geometry(native_type, pair_key)
     end
 
     def clear_overlap_session
@@ -792,15 +631,13 @@ module SeoulSpaceVerify
 
     def disable_all_soft_edges(root)
       target_ids = edge_fix_targets('soft_edge')
+      raise 'Native Edge 검사 결과가 없습니다.' unless target_ids
+
       mutate_terminal_solid_edges(root, nil, {}) do |entities, effective_material|
         count = 0
         entities.to_a.each do |entity|
           next unless entity_type(entity) == 'Edge'
-          if target_ids
-            next unless target_ids[entity_identifier(entity).to_s]
-          else
-            next unless @modeling_edge_inspector.classification(entity, effective_material) == :soft_edge
-          end
+          next unless target_ids[entity_identifier(entity).to_s]
           raise 'Soft Edge 설정을 변경할 수 없습니다.' unless entity.respond_to?(:soft=)
 
           entity.soft = false
@@ -812,15 +649,13 @@ module SeoulSpaceVerify
 
     def remove_all_unnecessary_edges(root)
       target_ids = native_unnecessary_edge_targets || edge_fix_targets('unnecessary_edge')
+      raise 'Native Edge 검사 결과가 없습니다.' unless target_ids
+
       mutate_terminal_solid_edges(root, nil, {}) do |entities, effective_material|
         unnecessary_edges = entities.to_a.select do |entity|
           next false unless entity_type(entity) == 'Edge'
 
-          if target_ids
-            target_ids[entity_identifier(entity).to_s]
-          else
-            @modeling_edge_inspector.classification(entity, effective_material) == :unnecessary_edge
-          end
+          target_ids[entity_identifier(entity).to_s]
         end
         next 0 if unnecessary_edges.empty?
 
@@ -1118,13 +953,9 @@ module SeoulSpaceVerify
       end
     end
 
-    def inspect_reversed_context(context)
-      inspect_reversed_faces(context)
-    end
-
     def prepare_native_orientation(contexts)
-      return false unless @orientation_native_bridge.respond_to?(:available?)
-      return false unless @orientation_native_bridge.available?
+      raise 'Orientation Native Bridge를 사용할 수 없습니다.' unless @orientation_native_bridge.respond_to?(:available?)
+      raise 'Orientation Native Extension을 불러올 수 없습니다.' unless @orientation_native_bridge.available?
 
       @orientation_native_bridge.clear_session
       loaded_count = @orientation_native_bridge.load_batch(contexts).to_i
@@ -1135,7 +966,7 @@ module SeoulSpaceVerify
     rescue LoadError, StandardError
       @orientation_native_bridge.clear_session if @orientation_native_bridge.respond_to?(:clear_session)
       @orientation_session_started = false
-      false
+      raise
     end
 
     def advance_native_orientation(solid_count)
@@ -1156,16 +987,11 @@ module SeoulSpaceVerify
       end
 
       complete_native_orientation(@orientation_native_bridge.get_results)
-      puts "[NativeOrientation] total=#{total} processed=#{current} " \
-           "workers=#{progress.fetch(:worker_count, 0)} elapsed_ms=#{progress.fetch(:elapsed_ms, 0)}"
       finish_orientation_session
       { pending: false, current: total, total: total, label: "Face 방향 검사 #{total} / #{total} Solid" }
-    rescue LoadError, StandardError => error
-      puts "[NativeOrientation] Native 검사 실패, Ruby fallback 사용: #{error.class}: #{error.message}"
-      @orientation_contexts.each { |context| inspect_reversed_context(context) }
+    rescue LoadError, StandardError
       finish_orientation_session
-      count = solid_count.to_i
-      { pending: false, current: count, total: count, label: "Face 방향 검사 #{count} / #{count} Solid" }
+      raise
     ensure
       @active_orientation_check = false unless @orientation_session_started
     end
@@ -1177,16 +1003,12 @@ module SeoulSpaceVerify
       @orientation_contexts.each do |context|
         key = context[:persistent_id_path].to_s
         face_ids = result_table[key]
-        if face_ids.nil?
-          inspect_reversed_context(context)
-          next
-        end
+        raise "Native orientation result is missing for #{key}." if face_ids.nil?
+
         faces_by_id = orientation_faces(context).to_h { |face| [entity_identifier(face).to_i, face] }
         reversed_faces = face_ids.uniq.map { |face_id| faces_by_id[face_id] }
-        if reversed_faces.any?(&:nil?)
-          inspect_reversed_context(context)
-          next
-        end
+        raise "Native orientation result contains an unknown Face for #{key}." if reversed_faces.any?(&:nil?)
+
         reversed_faces.each { |face| add_reversed_face_issue(context, face) }
       end
     end
@@ -1196,52 +1018,6 @@ module SeoulSpaceVerify
       source = entities.respond_to?(:to_a) ? entities.to_a : Array(entities)
       source.select do |entity|
         entity_type(entity) == 'Face' && (!entity.respond_to?(:valid?) || entity.valid?)
-      end
-    end
-
-    def inspect_overlap_pair(pair)
-      prepare_overlap_session
-      first, second = pair
-      result = @solid_overlap_inspector.inspect_pair(
-        first,
-        second,
-        @overlap_target_entities,
-        @overlap_parent_transformation
-      )
-      if result[:ok] && result[:overlap]
-        displayed = add_overlap_issue(first, second, result)
-        cache_overlap_geometry(first, second, result[:overlay_geometry]) if displayed
-      elsif !result[:ok]
-        add_overlap_failure(first, second, result[:message])
-      end
-    end
-
-    def inspect_rm_modeling_overlap_pair(pair, kind)
-      prepare_overlap_session
-      rm_context, modeling_context = pair
-      result = @solid_overlap_inspector.inspect_pair(
-        rm_context,
-        modeling_context,
-        @overlap_target_entities,
-        @overlap_parent_transformation
-      )
-      if result[:ok] && result[:overlap]
-        disposition = rm_modeling_overlap_disposition(
-          kind,
-          modeling_context[:rm_modeling_obstacle_kind]
-        )
-        return if disposition == :normal
-
-        displayed = add_rm_modeling_overlap_issue(
-          rm_context,
-          modeling_context,
-          kind,
-          disposition,
-          result
-        )
-        cache_overlap_geometry(rm_context, modeling_context, result[:overlay_geometry]) if displayed
-      elsif !result[:ok]
-        add_rm_modeling_overlap_failure(rm_context, modeling_context, kind, result[:message])
       end
     end
 
@@ -1350,34 +1126,10 @@ module SeoulSpaceVerify
       )
     end
 
-    def finish_rm_modeling_category(kind)
-      return unless @overlap_session_started
-      return unless @solid_overlap_inspector.respond_to?(:release_contexts)
-
-      contexts = Array(@rm_modeling_pairs_by_kind[kind]).flatten.compact.uniq
-      @solid_overlap_inspector.release_contexts(contexts)
-    end
-
-    def prepare_overlap_session
-      return if @overlap_session_started
-
-      if @solid_overlap_inspector.respond_to?(:begin_session)
-        @solid_overlap_inspector.begin_session(
-          @overlap_session_contexts,
-          @overlap_target_entities
-        )
-      end
-      @overlap_session_started = true
-    end
-
     def finish_overlap_session
       return unless @overlap_session_started
 
-      if @solid_overlap_inspector.respond_to?(:release_solid_pools)
-        @solid_overlap_inspector.release_solid_pools
-      elsif @solid_overlap_inspector.respond_to?(:end_session)
-        @solid_overlap_inspector.end_session
-      end
+      @solid_overlap_inspector.release_solid_pools
     ensure
       @overlap_session_started = false
     end
@@ -1399,13 +1151,9 @@ module SeoulSpaceVerify
 
     def cancel_overlap_session
       @overlap_session_cancelled = true
-      if @solid_overlap_inspector.respond_to?(:clear_session)
-        @solid_overlap_inspector.clear_session
-        @overlap_session_started = false
-        @native_overlap_types_by_pair = {}
-      else
-        finish_overlap_session
-      end
+      @solid_overlap_inspector.clear_session
+      @overlap_session_started = false
+      @native_overlap_types_by_pair = {}
     end
 
     def cancel_orientation_session
@@ -1426,63 +1174,26 @@ module SeoulSpaceVerify
       finish_edge_session
     end
 
-    def add_overlap_issue(first, second, result = nil)
-      message = if result
-                  format('두 Solid Entity가 약 %.3f mm³ 겹칩니다.', result[:volume_mm3].to_f)
-                else
-                  '두 Solid Entity가 체적으로 겹칩니다.'
-                end
+    def add_overlap_issue(first, second)
       add_pair_issue(
         :solid_overlap,
         'solid_overlap',
         first,
         second,
-        message
+        '두 Solid Entity가 체적으로 겹칩니다.'
       )
     end
 
-    def add_overlap_failure(first, second, message)
-      add_pair_issue(
-        :solid_overlap,
-        'solid_overlap_check_failed',
-        first,
-        second,
-        "Solid 교차 검사를 완료하지 못했습니다: #{message}"
-      )
-    end
-
-    def add_rm_modeling_overlap_issue(rm_context, modeling_context, kind, severity, result = nil)
+    def add_rm_modeling_overlap_issue(rm_context, modeling_context, kind, severity)
       label = InspectionSession::RM_KIND_LABELS.fetch(kind)
       modeling_label = rm_modeling_obstacle_label(modeling_context[:rm_modeling_obstacle_kind])
-      message = if result
-                  format(
-                    '%s Solid가 %s Modeling Solid와 약 %.3f mm³ 겹칩니다.',
-                    label,
-                    modeling_label,
-                    result[:volume_mm3].to_f
-                  )
-                else
-                  "#{label} Solid가 #{modeling_label} Modeling Solid와 체적으로 겹칩니다."
-                end
       add_pair_issue(
         :rm_modeling_overlap,
         "rm_modeling_overlap_#{severity}",
         rm_context,
         modeling_context,
-        message,
+        "#{label} Solid가 #{modeling_label} Modeling Solid와 체적으로 겹칩니다.",
         severity: severity
-      )
-    end
-
-    def add_rm_modeling_overlap_failure(rm_context, modeling_context, kind, message)
-      label = InspectionSession::RM_KIND_LABELS.fetch(kind)
-      add_pair_issue(
-        :rm_modeling_overlap,
-        'rm_modeling_overlap_check_failed',
-        rm_context,
-        modeling_context,
-        "#{label}과 Modeling의 교차 검사를 완료하지 못했습니다: #{message}",
-        severity: :error
       )
     end
 
@@ -1516,15 +1227,6 @@ module SeoulSpaceVerify
       rule[:items] << item
       severity_group[:items] << item if severity_group
       true
-    end
-
-    def cache_overlap_geometry(first, second, geometry)
-      return unless geometry
-
-      paths = [first, second].map do |context|
-        persistent_id_path(context[:instance_path])
-      end
-      @overlap_geometry_cache[overlap_cache_key(paths)] = geometry
     end
 
     def overlap_cache_key(persistent_id_paths)
@@ -1575,96 +1277,21 @@ module SeoulSpaceVerify
       end
     end
 
-    def inspect_edge_contexts(contexts)
-      findings = {}
-      contexts.each do |context|
-        next unless context[:leaf] && context[:solid]
-
-        context[:entities].each do |edge|
-          next unless entity_type(edge) == 'Edge'
-
-          key = entity_identifier(edge).to_s
-          finding = findings[key] ||= {
-            edge: edge,
-            contexts: [],
-            classifications: []
-          }
-          finding[:contexts] << context
-          finding[:classifications] << @modeling_edge_inspector.classification(
-            edge,
-            context[:effective_material]
-          )
-        end
-      end
-
-      @edge_fix_entity_ids = {
-        'edge_material' => [],
-        'soft_edge' => [],
-        'unnecessary_edge' => []
-      }
-      findings.each_value do |finding|
-        edge = finding[:edge]
-        occurrences = finding[:contexts]
-        primary = occurrences.first
-        placements = placements_for_contexts(occurrences)
-
-        if material?(edge)
-          add_issue(
-            :edge,
-            'edge_material',
-            edge,
-            primary[:path],
-            'Edge 단위에 Material이 적용되어 있습니다.',
-            focus_path: primary[:instance_path],
-            placements: placements
-          )
-          @edge_fix_entity_ids['edge_material'] << entity_identifier(edge).to_s
-        end
-
-        classifications = finding[:classifications]
-        if !classifications.empty? && classifications.all? { |value| value == :unnecessary_edge }
-          add_issue(
-            :edge,
-            'unnecessary_edge',
-            edge,
-            primary[:path],
-            '모든 배치에서 동일한 재질과 동등한 Texture Mapping 사이에 있는 불필요한 Edge입니다.',
-            focus_path: primary[:instance_path],
-            placements: placements
-          )
-          @edge_fix_entity_ids['unnecessary_edge'] << entity_identifier(edge).to_s
-        elsif classifications.include?(:soft_edge)
-          add_issue(
-            :edge,
-            'soft_edge',
-            edge,
-            primary[:path],
-            '일부 배치에서 재질 또는 Texture Mapping 경계 Edge에 Soft가 적용되어 있습니다.',
-            focus_path: primary[:instance_path],
-            placements: placements
-          )
-          @edge_fix_entity_ids['soft_edge'] << entity_identifier(edge).to_s
-        end
-      end
-    end
-
     def prepare_native_edge(contexts)
-      return false unless @edge_native_bridge.respond_to?(:available?)
-      return false unless @edge_native_bridge.available?
+      raise 'Edge Native Bridge를 사용할 수 없습니다.' unless @edge_native_bridge.respond_to?(:available?)
+      raise 'Edge Native Extension을 불러올 수 없습니다.' unless @edge_native_bridge.available?
 
       @edge_native_bridge.clear_session
       expected_count = contexts.group_by { |context| context[:geometry_key] }.length
       loaded_count = @edge_native_bridge.load_batch(contexts).to_i
       raise 'Native edge geometry count does not match the requested batch.' unless loaded_count == expected_count
 
-      @edge_native_timings = @edge_native_bridge.last_timings
       @edge_session_started = true
       true
-    rescue LoadError, StandardError => error
-      puts "[NativeEdge] 준비 실패, Ruby fallback 사용: #{error.class}: #{error.message}"
+    rescue LoadError, StandardError
       @edge_native_bridge.clear_session if @edge_native_bridge.respond_to?(:clear_session)
       @edge_session_started = false
-      false
+      raise
     end
 
     def advance_native_edge(geometry_count)
@@ -1684,24 +1311,13 @@ module SeoulSpaceVerify
         }
       end
 
-      processing_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       complete_native_edges(@edge_native_bridge.get_results, @edge_contexts)
-      @edge_native_timings[:native_calculation] = progress.fetch(:elapsed_us, 0).to_f / 1_000_000.0
-      @edge_native_timings[:result_processing] = Process.clock_gettime(Process::CLOCK_MONOTONIC) - processing_started
-      @edge_native_timings[:worker_count] = progress.fetch(:worker_count, 0).to_i
-      @last_edge_backend = :native
       @native_unnecessary_results_available = true
       @active_edge_check = false
-      puts "[NativeEdge] total=#{total} processed=#{current} workers=#{@edge_native_timings[:worker_count]} " \
-           "elapsed_us=#{progress.fetch(:elapsed_us, 0)}"
       { pending: false, current: total, total: total, label: "Edge 검사 #{total} / #{total} Geometry" }
-    rescue LoadError, StandardError => error
-      puts "[NativeEdge] Native 검사 실패, Ruby fallback 사용: #{error.class}: #{error.message}"
-      inspect_edge_contexts(@edge_contexts)
-      @last_edge_backend = :ruby_fallback
+    rescue LoadError, StandardError
       finish_edge_session
-      count = geometry_count.to_i
-      { pending: false, current: count, total: count, label: "Edge 검사 #{count} / #{count} Geometry" }
+      raise
     ensure
       @active_edge_check = false unless @edge_session_started
     end
@@ -2325,13 +1941,6 @@ module SeoulSpaceVerify
       )
     end
 
-    def inspect_reversed_faces(context)
-      group = context[:group]
-      @face_orientation_inspector.reversed_faces(group).each do |face|
-        add_reversed_face_issue(context, face)
-      end
-    end
-
     def add_reversed_face_issue(context, face)
       add_grouped_entity_issue(
         :reversed_face,
@@ -2628,10 +2237,6 @@ module SeoulSpaceVerify
 
     def rm_inspection?
       @inspection_type == 'rm'
-    end
-
-    def empty_rm_modeling_pairs
-      RmModelingTagCatalog::RM_KIND_ORDER.to_h { |kind| [kind, []] }
     end
 
     def scoped_overlap_contexts(contexts)

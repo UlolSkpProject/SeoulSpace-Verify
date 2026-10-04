@@ -71,8 +71,6 @@ VALUE orientation_native_get_progress(VALUE self)
         rb_hash_aset(result, ID2SYM(rb_intern("total")), ULL2NUM(progress.total));
         rb_hash_aset(result, ID2SYM(rb_intern("running")), progress.running ? Qtrue : Qfalse);
         rb_hash_aset(result, ID2SYM(rb_intern("completed")), progress.completed ? Qtrue : Qfalse);
-        rb_hash_aset(result, ID2SYM(rb_intern("worker_count")), UINT2NUM(progress.worker_count));
-        rb_hash_aset(result, ID2SYM(rb_intern("elapsed_ms")), ULL2NUM(progress.elapsed_ms));
         return result;
     });
 }

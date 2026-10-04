@@ -36,9 +36,7 @@ void OrientationSession::start_check()
     }
     current_.store(0, std::memory_order_relaxed);
     next_solid_.store(0, std::memory_order_relaxed);
-    elapsed_ms_.store(0, std::memory_order_relaxed);
     active_workers_.store(0, std::memory_order_relaxed);
-    worker_count_.store(0, std::memory_order_relaxed);
     cancel_requested_.store(false, std::memory_order_relaxed);
     completed_.store(false, std::memory_order_relaxed);
     if (solids_.empty())
@@ -50,9 +48,7 @@ void OrientationSession::start_check()
 
     const unsigned int hardware_threads = std::max(1u, std::thread::hardware_concurrency());
     const std::size_t worker_count = std::min<std::size_t>(solids_.size(), std::min(hardware_threads, 8u));
-    started_at_ = std::chrono::steady_clock::now();
     active_workers_.store(static_cast<std::uint32_t>(worker_count), std::memory_order_relaxed);
-    worker_count_.store(static_cast<std::uint32_t>(worker_count), std::memory_order_relaxed);
     running_.store(true, std::memory_order_release);
     workers_.reserve(worker_count);
     for (std::size_t index = 0; index < worker_count; ++index)
@@ -94,10 +90,6 @@ void OrientationSession::worker_loop()
     }
     if (active_workers_.fetch_sub(1, std::memory_order_acq_rel) == 1)
     {
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - started_at_
-        );
-        elapsed_ms_.store(static_cast<std::uint64_t>(elapsed.count()), std::memory_order_relaxed);
         running_.store(false, std::memory_order_release);
         completed_.store(true, std::memory_order_release);
     }
@@ -108,8 +100,6 @@ ProgressSnapshot OrientationSession::get_progress() const
     ProgressSnapshot snapshot;
     snapshot.current = current_.load(std::memory_order_acquire);
     snapshot.total = static_cast<std::uint64_t>(solids_.size());
-    snapshot.elapsed_ms = elapsed_ms_.load(std::memory_order_acquire);
-    snapshot.worker_count = worker_count_.load(std::memory_order_acquire);
     snapshot.running = running_.load(std::memory_order_acquire);
     snapshot.completed = completed_.load(std::memory_order_acquire);
     return snapshot;
@@ -137,9 +127,7 @@ void OrientationSession::clear()
     }
     current_.store(0, std::memory_order_relaxed);
     next_solid_.store(0, std::memory_order_relaxed);
-    elapsed_ms_.store(0, std::memory_order_relaxed);
     active_workers_.store(0, std::memory_order_relaxed);
-    worker_count_.store(0, std::memory_order_relaxed);
     running_.store(false, std::memory_order_relaxed);
     completed_.store(false, std::memory_order_relaxed);
     cancel_requested_.store(false, std::memory_order_relaxed);

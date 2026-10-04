@@ -122,7 +122,6 @@ module SeoulSpaceVerify
   ROOT_PATH = __dir__ unless const_defined?(:ROOT_PATH, false)
 
   require_relative 'services/material_transparency_cache'
-  require_relative 'inspectors/face_orientation_inspector'
   require_relative 'inspectors/solid_overlap_inspector'
   require_relative 'inspectors/bounding_box_inspector'
   require_relative 'inspectors/unused_items_inspector'
@@ -151,12 +150,6 @@ module SeoulSpaceVerify
       @command.tooltip = SeoulSpacePluginsMenu.text('Model Check', '모델 점검')
       @command.status_bar_text = description
 
-      @native_command = ::UI::Command.new(
-        SeoulSpacePluginsMenu.text('Native Call', 'Native 호출')
-      ) do
-        NativeBridge.call
-      end
-
       icon_path = File.join(ROOT_PATH, 'icons', 'verify.svg')
       if File.file?(icon_path)
         @command.small_icon = icon_path
@@ -166,8 +159,6 @@ module SeoulSpaceVerify
       SeoulSpacePluginsMenu.register(:verify, order: 30) do |menu|
         menu.add_item(@command)
       end
-      ::UI.menu('Extensions').add_item(@native_command)
-
       SeoulSpaceToolbar.register(:verify, order: 30, items: [@command])
 
       @ui_registered = true

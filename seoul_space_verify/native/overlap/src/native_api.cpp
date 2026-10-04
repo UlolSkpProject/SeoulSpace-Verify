@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <exception>
 #include <limits>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -37,19 +36,6 @@ CheckType check_type_from_value(VALUE value)
     }
     rb_raise(rb_eArgError, "overlap type must be modeling, rm, or modeling_rm");
     return CheckType::Modeling;
-}
-
-const char* check_type_name(CheckType type)
-{
-    if (type == CheckType::Modeling)
-    {
-        return "modeling";
-    }
-    if (type == CheckType::RM)
-    {
-        return "rm";
-    }
-    return "modeling_rm";
 }
 
 template <typename Function>
@@ -154,27 +140,12 @@ VALUE native_get_progress(VALUE self)
         if (progress.completed)
         {
             rb_hash_aset(result, ID2SYM(rb_intern("overlap_count")), ULL2NUM(progress.overlap_count));
-            rb_hash_aset(result, ID2SYM(rb_intern("failed_count")), ULL2NUM(progress.failed_count));
-            rb_hash_aset(result, ID2SYM(rb_intern("worker_count")), UINT2NUM(progress.worker_count));
-            rb_hash_aset(result, ID2SYM(rb_intern("elapsed_ms")), ULL2NUM(progress.elapsed_ms));
             VALUE keys = rb_ary_new_capa(static_cast<long>(progress.overlap_keys.size()));
             for (const std::string& key : progress.overlap_keys)
             {
                 rb_ary_push(keys, rb_str_new(key.data(), static_cast<long>(key.size())));
             }
             rb_hash_aset(result, ID2SYM(rb_intern("overlap_keys")), keys);
-            if (progress.diagnostics_pending)
-            {
-                std::ostringstream output;
-                output << "[NativeOverlap] type=" << check_type_name(progress.type)
-                       << " total=" << progress.total
-                       << " processed=" << progress.current
-                       << " overlap=" << progress.overlap_count
-                       << " failed=" << progress.failed_count
-                       << " workers=" << progress.worker_count
-                       << " elapsed_ms=" << progress.elapsed_ms;
-                rb_warn("%s", output.str().c_str());
-            }
         }
         return result;
     });

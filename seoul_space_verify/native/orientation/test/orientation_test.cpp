@@ -264,26 +264,17 @@ int main()
         require(empty_progress.completed && empty_progress.current == 0 && empty_progress.total == 0,
                 "empty orientation progress failed");
 
-        std::vector<SolidData> performance_solids;
-        performance_solids.reserve(512);
-        for (std::size_t index = 0; index < 512; ++index)
-        {
-            performance_solids.push_back(cube("solid-" + std::to_string(index)));
-        }
-        const std::vector<std::uint8_t> performance_batch = batch(performance_solids);
+        const std::vector<SolidData> session_solids = { cube("solid-0"), cube("solid-1") };
+        const std::vector<std::uint8_t> session_batch = batch(session_solids);
         OrientationSession session;
-        require(session.load_batch(performance_batch.data(), performance_batch.size()) == 512, "session load failed");
+        require(session.load_batch(session_batch.data(), session_batch.size()) == 2, "session load failed");
         session.start_check();
         const ProgressSnapshot progress = wait_for_completion(session);
         const OrientationSession::ResultTable results = session.get_results();
-        require(progress.current == 512 && progress.total == 512, "orientation progress failed");
-        require(results.size() == 512, "orientation results are incomplete");
+        require(progress.current == 2 && progress.total == 2, "orientation progress failed");
+        require(results.size() == 2, "orientation results are incomplete");
         require(std::all_of(results.begin(), results.end(), [](const auto& entry) { return entry.second.empty(); }),
-                "normal cube result mismatch");
-        std::cout << "[NativeOrientationTest] solids=512 faces=3072 triangles=6144"
-                  << " workers=" << progress.worker_count
-                  << " elapsed_ms=" << progress.elapsed_ms
-                  << " result_match=true\n";
+                 "normal cube result mismatch");
 
         session.start_check();
         session.clear();

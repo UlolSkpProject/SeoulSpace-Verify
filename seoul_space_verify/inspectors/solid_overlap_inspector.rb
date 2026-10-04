@@ -9,17 +9,6 @@ module SeoulSpaceVerify
       @native_bridge = native_bridge
     end
 
-    def candidate_pairs(contexts)
-      solids = solid_contexts(contexts)
-      solids.each_with_index.flat_map do |first, index|
-        solids.drop(index + 1).map { |second| [first, second] }
-      end
-    end
-
-    def candidate_cross_pairs(first_contexts, second_contexts)
-      solid_contexts(first_contexts).product(solid_contexts(second_contexts))
-    end
-
     def load_session(modeling_contexts:, rm_contexts:)
       clear_session
       modeling_count = @native_bridge.load_modeling_batch(solid_contexts(modeling_contexts))

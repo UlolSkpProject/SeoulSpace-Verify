@@ -36,9 +36,7 @@ void EdgeSession::start_check()
     }
     current_.store(0, std::memory_order_relaxed);
     next_geometry_.store(0, std::memory_order_relaxed);
-    elapsed_us_.store(0, std::memory_order_relaxed);
     active_workers_.store(0, std::memory_order_relaxed);
-    worker_count_.store(0, std::memory_order_relaxed);
     cancel_requested_.store(false, std::memory_order_relaxed);
     completed_.store(false, std::memory_order_relaxed);
     if (geometries_.empty())
@@ -50,9 +48,7 @@ void EdgeSession::start_check()
 
     const unsigned int hardware_threads = std::max(1u, std::thread::hardware_concurrency());
     const std::size_t worker_count = std::min<std::size_t>(geometries_.size(), std::min(hardware_threads, 8u));
-    started_at_ = std::chrono::steady_clock::now();
     active_workers_.store(static_cast<std::uint32_t>(worker_count), std::memory_order_relaxed);
-    worker_count_.store(static_cast<std::uint32_t>(worker_count), std::memory_order_relaxed);
     running_.store(true, std::memory_order_release);
     workers_.reserve(worker_count);
     for (std::size_t index = 0; index < worker_count; ++index)
@@ -93,10 +89,6 @@ void EdgeSession::worker_loop()
     }
     if (active_workers_.fetch_sub(1, std::memory_order_acq_rel) == 1)
     {
-        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - started_at_
-        );
-        elapsed_us_.store(static_cast<std::uint64_t>(elapsed.count()), std::memory_order_relaxed);
         running_.store(false, std::memory_order_release);
         completed_.store(true, std::memory_order_release);
     }
@@ -107,8 +99,6 @@ ProgressSnapshot EdgeSession::get_progress() const
     ProgressSnapshot snapshot;
     snapshot.current = current_.load(std::memory_order_acquire);
     snapshot.total = static_cast<std::uint64_t>(geometries_.size());
-    snapshot.elapsed_us = elapsed_us_.load(std::memory_order_acquire);
-    snapshot.worker_count = worker_count_.load(std::memory_order_acquire);
     snapshot.running = running_.load(std::memory_order_acquire);
     snapshot.completed = completed_.load(std::memory_order_acquire);
     return snapshot;
@@ -165,9 +155,7 @@ void EdgeSession::clear()
     }
     current_.store(0, std::memory_order_relaxed);
     next_geometry_.store(0, std::memory_order_relaxed);
-    elapsed_us_.store(0, std::memory_order_relaxed);
     active_workers_.store(0, std::memory_order_relaxed);
-    worker_count_.store(0, std::memory_order_relaxed);
     running_.store(false, std::memory_order_relaxed);
     completed_.store(false, std::memory_order_relaxed);
     cancel_requested_.store(false, std::memory_order_relaxed);

@@ -83,9 +83,7 @@ SeoulSpaceVerify/
 │   │   ├── modeling_inspector.rb
 │   │   ├── bounding_box_inspector.rb
 │   │   ├── unused_items_inspector.rb
-│   │   ├── face_orientation_inspector.rb
 │   │   ├── solid_overlap_inspector.rb
-│   │   ├── modeling_edge_inspector.rb
 │   │   └── rm_door_adjacency_inspector.rb
 │   ├── services/
 │   │   ├── material_transparency_cache.rb

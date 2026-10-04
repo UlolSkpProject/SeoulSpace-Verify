@@ -101,12 +101,6 @@ class ModelingInspectorTest < Minitest::Test
     end
   end
 
-  FakeNormal = Struct.new(:axis) do
-    def parallel?(other)
-      axis.abs == other.axis.abs
-    end
-  end
-
   FakeColor = Struct.new(:red, :green, :blue)
 
   FakeLayer = Struct.new(:visible, :name, :color) do
@@ -140,7 +134,10 @@ class ModelingInspectorTest < Minitest::Test
 
   def setup
     @next_id = 0
-    @inspector = SeoulSpaceVerify::ModelingInspector.new
+    @inspector = SeoulSpaceVerify::ModelingInspector.new(
+      orientation_native_bridge: FakeOrientationNativeBridge.new,
+      edge_native_bridge: FakeEdgeNativeBridge.new
+    )
   end
 
   class FakeOrientationNativeBridge
@@ -149,7 +146,9 @@ class ModelingInspectorTest < Minitest::Test
     def initialize(available: true, progresses: nil, &result_provider)
       @available = available
       @progresses = progresses
-      @result_provider = result_provider || ->(_contexts) { {} }
+      @result_provider = result_provider || lambda do |contexts|
+        Array(contexts).to_h { |context| [context[:persistent_id_path].to_s, []] }
+      end
       @clear_count = 0
     end
 
@@ -173,9 +172,7 @@ class ModelingInspectorTest < Minitest::Test
         current: @contexts.length,
         total: @contexts.length,
         running: false,
-        completed: true,
-        worker_count: 1,
-        elapsed_ms: 1
+        completed: true
       }
     end
 
@@ -189,18 +186,43 @@ class ModelingInspectorTest < Minitest::Test
     end
   end
 
-  FakeUVPoint = Struct.new(:x, :y, :z)
-  FakeUVVertex = Struct.new(:position)
-  FakeUVLoop = Struct.new(:vertices)
+  class FakeEdgeNativeBridge
+    attr_reader :contexts
 
-  class FakeUVHelper
-    def initialize(mapping)
-      @mapping = mapping
+    def available?
+      true
     end
 
-    def get_front_UVQ(point)
-      u, v = @mapping.call(point)
-      FakeUVPoint.new(u, v, 1.0)
+    def geometry_key(context)
+      Array(context.fetch(:geometry_key)).map(&:to_s).join("\0")
+    end
+
+    def load_batch(contexts)
+      @contexts = Array(contexts)
+      @contexts.group_by { |context| geometry_key(context) }.length
+    end
+
+    def start_check
+      true
+    end
+
+    def get_progress
+      total = @contexts.group_by { |context| geometry_key(context) }.length
+      { current: total, total: total, running: false, completed: true }
+    end
+
+    def get_results
+      @contexts.group_by { |context| geometry_key(context) }.to_h do |key, _contexts|
+        [key, { unnecessary_edge_count: 0, soft_edge: [] }]
+      end
+    end
+
+    def get_edge_ids(_type)
+      []
+    end
+
+    def clear_session
+      true
     end
   end
 
@@ -219,25 +241,6 @@ class ModelingInspectorTest < Minitest::Test
       batch.each(&:erase!)
       delete_if { |entity| batch.include?(entity) }
       nil
-    end
-  end
-
-  class FakeUVFace
-    attr_reader :material, :normal, :outer_loop
-
-    def initialize(material, normal, &mapping)
-      @material = material
-      @normal = normal
-      @mapping = mapping
-      @outer_loop = FakeUVLoop.new([
-        FakeUVVertex.new(FakeUVPoint.new(0.0, 0.0, 0.0)),
-        FakeUVVertex.new(FakeUVPoint.new(2.0, 0.0, 0.0)),
-        FakeUVVertex.new(FakeUVPoint.new(0.0, 3.0, 0.0))
-      ])
-    end
-
-    def get_UVHelper(_front, _back, *_writer)
-      FakeUVHelper.new(@mapping)
     end
   end
 
@@ -665,46 +668,6 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, result[:issue_count]
   end
 
-  def test_overlap_overlay_cache_is_kept_separately_for_modeling_and_rm
-    root = group('Root', entities: [])
-    @inspector.begin_inspection(root, [], ['material'], 'modeling')
-    @inspector.instance_variable_get(:@overlap_geometry_cache)['1:2'] = :modeling_geometry
-    @inspector.begin_inspection(root, [], ['material'], 'rm')
-    @inspector.instance_variable_get(:@overlap_geometry_cache)['1:2'] = :rm_geometry
-
-    assert_equal :modeling_geometry, @inspector.overlap_geometry(%w[2 1], 'modeling')
-    assert_equal :rm_geometry, @inspector.overlap_geometry(%w[1 2], 'rm')
-  end
-
-  def test_overlap_overlay_cache_distinguishes_shared_definition_placements
-    root = group('Root', entities: [])
-    first_instance = entity('ComponentInstance', name: 'First placement')
-    second_instance = entity('ComponentInstance', name: 'Second placement')
-    shared_first = group('Shared A', entities: [])
-    shared_second = group('Shared B', entities: [])
-    @inspector.begin_inspection(root, [], ['material'], 'modeling')
-
-    first_pair = [
-      { group: shared_first, instance_path: [root, first_instance, shared_first] },
-      { group: shared_second, instance_path: [root, first_instance, shared_second] }
-    ]
-    second_pair = [
-      { group: shared_first, instance_path: [root, second_instance, shared_first] },
-      { group: shared_second, instance_path: [root, second_instance, shared_second] }
-    ]
-    @inspector.send(:cache_overlap_geometry, *first_pair, :first_geometry)
-    @inspector.send(:cache_overlap_geometry, *second_pair, :second_geometry)
-
-    first_paths = first_pair.map do |context|
-      context[:instance_path].map(&:persistent_id).join('.')
-    end
-    second_paths = second_pair.map do |context|
-      context[:instance_path].map(&:persistent_id).join('.')
-    end
-    assert_equal :first_geometry, @inspector.overlap_geometry(first_paths, 'modeling')
-    assert_equal :second_geometry, @inspector.overlap_geometry(second_paths, 'modeling')
-  end
-
   def test_valid_group_hierarchy_passes
     face = entity('Face', material: :front)
     edge = entity('Edge')
@@ -946,89 +909,6 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal '앞면 재질이 누락된 Face 2개가 있습니다.', first[:message]
   end
 
-  def test_reversed_faces_are_grouped_by_solid_leaf
-    reversed_faces = [
-      entity('Face', material: :front),
-      entity('Face', material: :front)
-    ]
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) { |_group| reversed_faces }
-    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
-    leaf = group('Leaf', entities: reversed_faces, solid: true)
-    root = group('Modeling', entities: [leaf])
-
-    result = inspector.inspect(root)
-    rule = result[:rules].find { |candidate| candidate[:id] == 'reversed_face' }
-
-    assert_equal 1, rule[:count]
-    assert_equal 'reversed_face', rule[:items].first[:code]
-    assert_equal leaf.persistent_id, rule[:items].first[:entity_id]
-    assert_equal reversed_faces.map(&:persistent_id), rule[:items].first[:entity_ids]
-    assert_equal '뒤집힌 Face 2개가 있습니다.', rule[:items].first[:message]
-    assert_equal [root, leaf].map(&:persistent_id).join('.'), rule[:items].first[:focus_pid_path]
-  end
-
-  def test_reversed_faces_are_checked_once_per_solid_component_definition
-    reversed_face = entity('Face')
-    definition = FakeDefinition.new(
-      name: 'Shared Solid Definition',
-      persistent_id: 940,
-      entities: FakeEntities.new([reversed_face])
-    )
-    first = entity('ComponentInstance', name: 'First', definition: definition, manifold: true)
-    second = entity('ComponentInstance', name: 'Mirrored', definition: definition, manifold: true)
-    second.define_singleton_method(:transformation) { :mirrored_transform }
-    root = group('Modeling', entities: [first, second])
-    inspected = []
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) do |entity|
-      inspected << entity
-      [reversed_face]
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
-
-    result = inspector.inspect(root, [], ['reversed_face'])
-    rule = result[:rules].first
-    issue = rule[:items].first
-
-    assert_equal [first], inspected
-    assert_equal 1, rule[:count]
-    assert_equal first.persistent_id, issue[:entity_id]
-    assert_equal [root, first].map(&:persistent_id).join('.'), issue[:focus_pid_path]
-    assert_equal [reversed_face.persistent_id], issue[:entity_ids]
-    assert_equal 2, issue[:instance_count]
-    assert_equal ['Modeling / First', 'Modeling / Mirrored'],
-                 issue[:placements].map { |placement| placement[:path] }
-  end
-
-  def test_face_direction_only_inspects_solid_groups_and_solid_component_definitions
-    open_definition = FakeDefinition.new(
-      name: 'Open Definition',
-      persistent_id: 943,
-      entities: FakeEntities.new([entity('Face')])
-    )
-    open_component = entity('ComponentInstance', definition: open_definition)
-    nested_solid = group('Nested Solid', entities: [entity('Face')], solid: true)
-    assembly_definition = FakeDefinition.new(
-      name: 'Assembly Definition',
-      persistent_id: 944,
-      entities: FakeEntities.new([nested_solid])
-    )
-    assembly = entity('ComponentInstance', definition: assembly_definition)
-    root = group('Modeling', entities: [open_component, assembly])
-    inspected = []
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) do |entity|
-      inspected << entity
-      []
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
-
-    inspector.inspect(root, [], ['reversed_face'])
-
-    assert_equal [nested_solid], inspected
-  end
-
   def test_face_material_findings_are_grouped_by_component_definition
     missing_front = entity('Face')
     unnecessary_back = entity('Face', material: :front, back_material: :back)
@@ -1082,537 +962,6 @@ class ModelingInspectorTest < Minitest::Test
 
     assert_equal 0, checks.fetch('back_face_material')[:count]
     assert_equal 0, checks.fetch('group_material')[:count]
-  end
-
-  def test_modeling_edge_rule_reports_all_three_edge_checks_without_duplicates
-    material_edge = entity('Edge', material: :edge)
-    boundary_faces = [
-      entity('Face', material: :first, normal: FakeNormal.new(1)),
-      entity('Face', material: :second, normal: FakeNormal.new(-1))
-    ]
-    same_material_faces = [
-      entity('Face', material: :same, normal: FakeNormal.new(1)),
-      entity('Face', material: :same, normal: FakeNormal.new(-1))
-    ]
-    soft_edge = entity('Edge', softened: true, smoothed: true, faces: boundary_faces)
-    unnecessary_edge = entity('Edge', softened: true, faces: same_material_faces)
-    leaf = group(
-      'Leaf',
-      entities: [entity('Face', material: :front), material_edge, soft_edge, unnecessary_edge],
-      solid: true
-    )
-    root = group('Modeling', entities: [leaf])
-
-    result = @inspector.inspect(root, [], ['edge'], 'modeling')
-    rule = result[:rules].fetch(0)
-    checks = rule[:checks].to_h { |check| [check[:id], check] }
-
-    refute result[:passed]
-    assert_equal 'edge', rule[:id]
-    assert_equal 3, rule[:count]
-    assert_equal 1, checks.fetch('edge_material')[:count]
-    assert_equal 1, checks.fetch('soft_edge')[:count]
-    assert_equal 1, checks.fetch('unnecessary_edge')[:count]
-    assert_equal 'Edge 단위에 적용된 Material을 확인합니다.', checks.fetch('edge_material')[:description]
-    assert_equal '재질 또는 Texture Mapping 경계 역할을 하는 coplanar Edge에 Soft가 적용되어 있는지 확인합니다.',
-                 checks.fetch('soft_edge')[:description]
-    assert_equal '동일한 재질과 동등한 Texture Mapping을 가진 coplanar Face 사이의 불필요한 Edge를 확인합니다.',
-                 checks.fetch('unnecessary_edge')[:description]
-    assert_empty checks.fetch('edge_material')[:items]
-    assert_empty checks.fetch('soft_edge')[:items]
-    assert_empty checks.fetch('unnecessary_edge')[:items]
-  end
-
-  def test_edge_rule_only_inspects_leaf_solid_groups
-    solid_edge = entity('Edge', material: :edge)
-    non_solid_edge = entity('Edge', material: :edge)
-    parent_raw_edge = entity('Edge', material: :edge)
-
-    solid_leaf = group('Solid Leaf', entities: [solid_edge], solid: true)
-    non_solid_leaf = group('Non Solid Leaf', entities: [non_solid_edge])
-    parent = group('Parent', entities: [parent_raw_edge, solid_leaf])
-    root = group('Modeling', entities: [parent, non_solid_leaf])
-
-    result = @inspector.inspect(root, [], ['edge'], 'modeling')
-    rule = result[:rules].fetch(0)
-    checks = rule[:checks].to_h { |check| [check[:id], check] }
-
-    assert_equal 1, rule[:count]
-    assert_equal 1, checks.fetch('edge_material')[:count]
-    assert_equal 0, checks.fetch('soft_edge')[:count]
-    assert_equal 0, checks.fetch('unnecessary_edge')[:count]
-  end
-
-  def test_edge_rule_inspects_each_solid_component_definition_only_once
-    shared_edge = entity('Edge', material: :edge)
-    shared_definition = FakeDefinition.new(
-      name: 'Shared Solid Component',
-      persistent_id: 950,
-      entities: FakeEntities.new([shared_edge])
-    )
-    first = entity('ComponentInstance', definition: shared_definition, manifold: true)
-    second = entity('ComponentInstance', definition: shared_definition, manifold: true)
-
-    ignored_edge = entity('Edge', material: :edge)
-    non_solid_definition = FakeDefinition.new(
-      name: 'Non Solid Component',
-      persistent_id: 951,
-      entities: FakeEntities.new([ignored_edge])
-    )
-    non_solid = entity('ComponentInstance', definition: non_solid_definition, manifold: false)
-
-    first_owner = group('First owner', entities: [first])
-    second_owner = group('Second owner', entities: [second])
-    ignored_owner = group('Ignored owner', entities: [non_solid])
-    root = group('Modeling', entities: [first_owner, second_owner, ignored_owner])
-
-    result = @inspector.inspect(root, [], ['edge'], 'modeling')
-    rule = result[:rules].fetch(0)
-    checks = rule[:checks].to_h { |check| [check[:id], check] }
-
-    assert_equal 1, rule[:count]
-    assert_equal 1, checks.fetch('edge_material')[:count]
-    assert_equal 0, checks.fetch('soft_edge')[:count]
-    assert_equal 0, checks.fetch('unnecessary_edge')[:count]
-  end
-
-  def test_shared_definition_edge_is_not_removed_when_instance_material_variants_disagree
-    textured_material = FakeMaterial.new(texture: Object.new)
-    faces = [
-      FakeUVFace.new(nil, FakeNormal.new(1)) { |point| [point.x, point.y] },
-      FakeUVFace.new(nil, FakeNormal.new(-1)) { |point| [point.x + 0.25, point.y] }
-    ]
-    edge = entity('Edge', softened: true, faces: faces)
-    definition = FakeDefinition.new(
-      name: 'Material Variant Definition',
-      persistent_id: 954,
-      entities: FakeEntities.new([edge])
-    )
-    plain = entity(
-      'ComponentInstance',
-      name: 'Plain',
-      definition: definition,
-      manifold: true,
-      material: :plain
-    )
-    textured = entity(
-      'ComponentInstance',
-      name: 'Textured',
-      definition: definition,
-      manifold: true,
-      material: textured_material
-    )
-    root = group('Modeling', entities: [plain, textured])
-
-    inspection = @inspector.inspect(root, [], ['edge'])
-    checks = inspection[:rules].first[:checks].to_h { |check| [check[:id], check] }
-    changed_count = @inspector.disable_all_soft_edges(root)
-    removed_count = @inspector.remove_all_unnecessary_edges(root)
-
-    assert_equal 1, checks.fetch('soft_edge')[:count]
-    assert_equal 0, checks.fetch('unnecessary_edge')[:count]
-    assert_equal 1, changed_count
-    assert_equal 0, removed_count
-    assert edge.valid?
-  end
-
-  def test_component_definition_edge_fixes_run_once_for_shared_solid_definition
-    material_boundary_faces = [
-      entity('Face', material: :first, normal: FakeNormal.new(1)),
-      entity('Face', material: :second, normal: FakeNormal.new(-1))
-    ]
-    unnecessary_faces = [
-      entity('Face', material: :same, normal: FakeNormal.new(1)),
-      entity('Face', material: :same, normal: FakeNormal.new(-1))
-    ]
-
-    soft_edge = entity(
-      'Edge',
-      softened: true,
-      smoothed: true,
-      faces: material_boundary_faces
-    )
-    unnecessary_edge = entity('Edge', faces: unnecessary_faces)
-    definition_entities = FakeEntities.new([soft_edge, unnecessary_edge])
-    definition = FakeDefinition.new(
-      name: 'Shared Solid Component',
-      persistent_id: 952,
-      entities: definition_entities
-    )
-    first = entity('ComponentInstance', definition: definition, manifold: true)
-    second = entity('ComponentInstance', definition: definition, manifold: true)
-    root = group('Modeling', entities: [first, second])
-
-    changed_count = @inspector.disable_all_soft_edges(root)
-    removed_count = @inspector.remove_all_unnecessary_edges(root)
-
-    assert_equal 1, changed_count
-    refute soft_edge.soft?
-    assert soft_edge.smooth?
-    assert_equal 1, removed_count
-    refute unnecessary_edge.valid?
-    assert_equal [[unnecessary_edge]], definition_entities.erase_batches
-  end
-
-  def test_edge_fixes_descend_into_solid_group_inside_shared_non_solid_component_definition
-    material_boundary_faces = [
-      entity('Face', material: :first, normal: FakeNormal.new(1)),
-      entity('Face', material: :second, normal: FakeNormal.new(-1))
-    ]
-    unnecessary_faces = [
-      entity('Face', material: :same, normal: FakeNormal.new(1)),
-      entity('Face', material: :same, normal: FakeNormal.new(-1))
-    ]
-    material_edge = entity('Edge', material: :edge)
-    soft_edge = entity('Edge', softened: true, faces: material_boundary_faces)
-    unnecessary_edge = entity('Edge', faces: unnecessary_faces)
-    solid_group = group(
-      'Nested Solid',
-      entities: [material_edge, soft_edge, unnecessary_edge],
-      solid: true
-    )
-    definition = FakeDefinition.new(
-      name: 'Shared Non-Solid Assembly',
-      persistent_id: 953,
-      entities: FakeEntities.new([solid_group])
-    )
-    first = entity('ComponentInstance', definition: definition)
-    second = entity('ComponentInstance', definition: definition)
-    root = group('Modeling', entities: [first, second])
-
-    inspection = @inspector.inspect(root, [], ['edge'])
-    checks = inspection[:rules].first[:checks].to_h { |check| [check[:id], check] }
-    changed_count = @inspector.disable_all_soft_edges(root)
-    removed_count = @inspector.remove_all_unnecessary_edges(root)
-
-    assert_equal 1, checks.fetch('edge_material')[:count]
-    assert_equal 1, checks.fetch('soft_edge')[:count]
-    assert_equal 1, checks.fetch('unnecessary_edge')[:count]
-    assert_equal 1, changed_count
-    refute soft_edge.soft?
-    assert_equal 1, removed_count
-    refute unnecessary_edge.valid?
-    assert_equal [[unnecessary_edge]], solid_group.entities.erase_batches
-  end
-
-  def test_disable_all_soft_edges_only_updates_leaf_solid_groups
-    material_boundary_faces = [
-      entity('Face', material: :first, normal: FakeNormal.new(1)),
-      entity('Face', material: :second, normal: FakeNormal.new(-1))
-    ]
-    unnecessary_faces = [
-      entity('Face', material: :same, normal: FakeNormal.new(1)),
-      entity('Face', material: :same, normal: FakeNormal.new(-1))
-    ]
-    angled_faces = [
-      entity('Face', normal: FakeNormal.new(1)),
-      entity('Face', normal: FakeNormal.new(2))
-    ]
-
-    parent_raw_soft = entity(
-      'Edge',
-      softened: true,
-      smoothed: true,
-      faces: material_boundary_faces
-    )
-    solid_soft = entity(
-      'Edge',
-      softened: true,
-      smoothed: false,
-      faces: material_boundary_faces
-    )
-    non_solid_soft = entity(
-      'Edge',
-      softened: true,
-      smoothed: true,
-      faces: material_boundary_faces
-    )
-    unnecessary_soft = entity('Edge', softened: true, smoothed: true, faces: unnecessary_faces)
-    angled_soft = entity('Edge', softened: true, smoothed: true, faces: angled_faces)
-
-    solid_leaf = group(
-      'Solid Leaf',
-      entities: [solid_soft, unnecessary_soft, angled_soft],
-      solid: true
-    )
-    non_solid_leaf = group('Non Solid Leaf', entities: [non_solid_soft])
-    root = group('Modeling', entities: [parent_raw_soft, solid_leaf, non_solid_leaf])
-
-    count = @inspector.disable_all_soft_edges(root)
-
-    assert_equal 1, count
-    assert parent_raw_soft.soft?
-    refute solid_soft.soft?
-    refute solid_soft.smooth?
-    assert non_solid_soft.soft?
-    assert unnecessary_soft.soft?
-    assert unnecessary_soft.smooth?
-    assert angled_soft.soft?
-    assert angled_soft.smooth?
-  end
-
-  def test_rm_edge_rule_uses_the_same_three_edge_checks
-    material_boundary_faces = [
-      entity('Face', material: :first, normal: FakeNormal.new(1)),
-      entity('Face', material: :second, normal: FakeNormal.new(-1))
-    ]
-    unnecessary_faces = [
-      entity('Face', material: :same, normal: FakeNormal.new(1)),
-      entity('Face', material: :same, normal: FakeNormal.new(-1))
-    ]
-    material_edge = entity('Edge', material: :edge)
-    soft_edge = entity('Edge', softened: true, smoothed: true, faces: material_boundary_faces)
-    unnecessary_edge = entity('Edge', faces: unnecessary_faces)
-    leaf = group(
-      'Leaf',
-      entities: [
-        entity('Face', material: :front, back_material: :back),
-        material_edge,
-        soft_edge,
-        unnecessary_edge
-      ],
-      solid: true
-    )
-    root = group('RM', entities: [leaf])
-
-    result = @inspector.inspect(root, [], ['edge'], 'rm')
-    rule = result[:rules].first
-    checks = rule[:checks].to_h { |check| [check[:id], check] }
-
-    assert_equal 'edge', rule[:id]
-    assert_equal 3, rule[:count]
-    assert_equal 1, checks.fetch('edge_material')[:count]
-    assert_equal 1, checks.fetch('soft_edge')[:count]
-    assert_equal 1, checks.fetch('unnecessary_edge')[:count]
-    assert_equal SeoulSpaceVerify::ModelingInspector::EDGE_CHECK_DEFINITIONS.keys.map(&:to_s), checks.keys
-  end
-
-  def test_remove_all_unnecessary_edges_only_erases_leaf_solid_candidates
-    unnecessary_faces = [
-      entity('Face', material: :same, normal: FakeNormal.new(1)),
-      entity('Face', material: :same, normal: FakeNormal.new(-1))
-    ]
-    boundary_faces = [
-      entity('Face', material: :first, normal: FakeNormal.new(1)),
-      entity('Face', material: :second, normal: FakeNormal.new(-1))
-    ]
-    angled_faces = [
-      entity('Face', material: :same, normal: FakeNormal.new(1)),
-      entity('Face', material: :same, normal: FakeNormal.new(2))
-    ]
-    textured_material = FakeMaterial.new(texture: Object.new)
-    uv_boundary_faces = [
-      FakeUVFace.new(textured_material, FakeNormal.new(1)) { |point| [point.x, point.y] },
-      FakeUVFace.new(textured_material, FakeNormal.new(-1)) { |point| [point.x + 0.25, point.y] }
-    ]
-
-    parent_raw_unnecessary = entity('Edge', faces: unnecessary_faces)
-    solid_unnecessary = entity('Edge', faces: unnecessary_faces)
-    non_solid_unnecessary = entity('Edge', faces: unnecessary_faces)
-    material_boundary = entity('Edge', faces: boundary_faces)
-    uv_boundary = entity('Edge', faces: uv_boundary_faces)
-    outer_edge = entity('Edge', faces: [unnecessary_faces.first])
-    non_coplanar = entity('Edge', faces: angled_faces)
-
-    solid_leaf = group(
-      'Solid Leaf',
-      entities: [
-        solid_unnecessary,
-        material_boundary,
-        uv_boundary,
-        outer_edge,
-        non_coplanar
-      ],
-      solid: true
-    )
-    non_solid_leaf = group('Non Solid Leaf', entities: [non_solid_unnecessary])
-    root = group(
-      'Modeling',
-      entities: [parent_raw_unnecessary, solid_leaf, non_solid_leaf]
-    )
-
-    count = @inspector.remove_all_unnecessary_edges(root)
-
-    assert_equal 1, count
-    assert parent_raw_unnecessary.valid?
-    refute solid_unnecessary.valid?
-    assert non_solid_unnecessary.valid?
-    assert material_boundary.valid?
-    assert uv_boundary.valid?
-    assert outer_edge.valid?
-    assert non_coplanar.valid?
-    assert_empty root.entities.erase_batches
-    assert_equal [[solid_unnecessary]], solid_leaf.entities.erase_batches
-    assert_empty non_solid_leaf.entities.erase_batches
-  end
-
-  def test_incremental_inspection_advances_once_per_solid_for_reversed_faces
-    inspected_groups = []
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) do |group|
-      inspected_groups << group
-      []
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_inspector)
-    solid_a = group('Solid A', entities: [entity('Face', material: :front)], solid: true)
-    solid_b = group('Solid B', entities: [entity('Face', material: :front)], solid: true)
-    non_solid = group('Open', entities: [entity('Face', material: :front)], solid: false)
-    root = group('Modeling', entities: [solid_a, solid_b, non_solid])
-
-    session = inspector.begin_inspection(root)
-    events = []
-    events << session.advance until session.complete?
-
-    assert_equal 2, session.solid_count
-    assert_equal 7, session.total_steps
-    assert_equal [1, 2, 3, 4, 5, 6, 7], events.map { |event| event[:current] }
-    assert_equal %w[solid_leaf material edge tag reversed_face reversed_face solid_overlap],
-                 events.map { |event| event[:rule_id] }
-    assert_equal [1, 1, 1, 1, 1, 2, 1], events.map { |event| event[:rule_current] }
-    assert_equal [1, 1, 1, 1, 2, 2, 1], events.map { |event| event[:rule_total] }
-    assert_equal [
-      'solid_leaf',
-      'material',
-      'edge',
-      'tag',
-      nil,
-      'reversed_face',
-      'solid_overlap'
-    ], events.map { |event| event[:rule]&.fetch(:id) }
-    assert_equal [solid_a, solid_b], inspected_groups
-    assert events.last[:completed]
-    assert_equal 4, events.last[:inspection][:issue_count]
-  end
-
-  def test_rm_inspection_steps_follow_the_rm_card_order
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) { |_group| [] }
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_pairs) { |_contexts| [] }
-    inspector = SeoulSpaceVerify::ModelingInspector.new(
-      orientation_inspector,
-      overlap_inspector,
-      -> { format_only_tag_catalog }
-    )
-    leaf = group('RM Solid', entities: [entity('Face')], solid: true)
-    root = group('RM', entities: [leaf])
-    rule_ids = %w[solid_leaf material edge tag door_contact reversed_face solid_overlap]
-
-    session = inspector.begin_inspection(root, [], rule_ids, 'rm')
-    events = []
-    events << session.advance until session.complete?
-
-    assert_equal %w[solid_leaf material edge tag door_contact reversed_face solid_overlap],
-                 events.map { |event| event[:rule_id] }
-    assert_equal rule_ids, events.last[:inspection][:rules].map { |rule| rule[:id] }
-  end
-
-  def test_solid_overlap_pair_is_reported
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) { |_group| [] }
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
-      solids = contexts.select { |context| context[:leaf] && context[:solid] }
-      [[solids[0], solids[1]]]
-    end
-    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities, _parent_transform|
-      {
-        ok: true,
-        overlap: true,
-        volume_mm3: 125.5,
-        overlay_geometry: { triangles: [:triangle], lines: [:line] }
-      }
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(
-      orientation_inspector,
-      overlap_inspector
-    )
-    first = group('First', entities: [entity('Face', material: :front)], solid: true)
-    second = group('Second', entities: [entity('Face', material: :front)], solid: true)
-    root = group('Modeling', entities: [first, second])
-
-    result = inspector.inspect(root)
-    rule = result[:rules].find { |candidate| candidate[:id] == 'solid_overlap' }
-
-    assert_equal 1, rule[:count]
-    assert_equal 'solid_overlap', rule[:items].first[:code]
-    assert_equal "#{first.persistent_id}, #{second.persistent_id}", rule[:items].first[:entity_id]
-    assert_includes rule[:items].first[:message], '125.500 mm³'
-    assert_equal [
-      [root, first].map(&:persistent_id).join('.'),
-      [root, second].map(&:persistent_id).join('.')
-    ], rule[:items].first[:focus_pid_paths]
-    assert_equal(
-      { triangles: [:triangle], lines: [:line] },
-      inspector.overlap_geometry([
-        [root, second].map(&:persistent_id).join('.'),
-        [root, first].map(&:persistent_id).join('.')
-      ])
-    )
-  end
-
-  def test_overlap_workspace_session_is_opened_once_and_closed_after_last_pair
-    calls = []
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
-      solids = contexts.select { |context| context[:leaf] && context[:solid] }
-      [[solids[0], solids[1]]]
-    end
-    overlap_inspector.define_singleton_method(:begin_session) do |contexts, target_entities|
-      calls << [:begin, contexts.map { |context| context[:group] }, target_entities]
-    end
-    overlap_inspector.define_singleton_method(:inspect_pair) do |first, second, _entities, _transform|
-      calls << [:inspect, first[:group], second[:group]]
-      { ok: true, overlap: false, volume_mm3: 0.0 }
-    end
-    overlap_inspector.define_singleton_method(:end_session) { calls << [:end] }
-    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
-    first = group('First', entities: [entity('Face')], solid: true)
-    second = group('Second', entities: [entity('Face')], solid: true)
-    root = group('Modeling', entities: [first, second])
-
-    session = inspector.begin_inspection(root, [], ['solid_overlap'])
-    event = session.advance
-
-    assert event[:completed]
-    assert_equal :begin, calls[0][0]
-    assert_equal [first, second], calls[0][1]
-    assert_equal [:inspect, first, second], calls[1]
-    assert_equal [:end], calls[2]
-  end
-
-  def test_cancelling_overlap_inspection_closes_workspace_session
-    calls = []
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
-      solids = contexts.select { |context| context[:leaf] && context[:solid] }
-      [[solids[0], solids[1]], [solids[0], solids[2]]]
-    end
-    overlap_inspector.define_singleton_method(:begin_session) do |_contexts, _target_entities|
-      calls << :begin
-    end
-    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities, _transform|
-      calls << :inspect
-      { ok: true, overlap: false, volume_mm3: 0.0 }
-    end
-    overlap_inspector.define_singleton_method(:end_session) { calls << :end }
-    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
-    solids = 3.times.map do |index|
-      group("Solid #{index}", entities: [entity('Face')], solid: true)
-    end
-    root = group('Modeling', entities: solids)
-
-    session = inspector.begin_inspection(root, [], ['solid_overlap'])
-    session.advance
-    cancelled = session.cancel
-
-    assert_equal %i[begin inspect end], calls
-    assert cancelled[:cancelled]
-    assert_equal 1, cancelled[:current]
-    assert_equal 2, cancelled[:total]
-    assert cancelled[:inspection][:cancelled]
-    refute cancelled[:inspection][:passed]
-    assert_equal 'cancelled', cancelled[:inspection][:rules].first[:status]
   end
 
   def test_solid_component_instance_is_allowed_for_modeling_and_rm
@@ -1737,28 +1086,6 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal [first.persistent_id, second.persistent_id], check[:entity_ids]
   end
 
-  def test_solid_overlap_keeps_every_instance_of_a_shared_component_definition
-    definition = FakeDefinition.new(
-      name: 'Shared Solid Definition',
-      persistent_id: 912,
-      entities: FakeEntities.new([entity('Face')])
-    )
-    first = entity('ComponentInstance', name: 'First Solid', definition: definition, manifold: true)
-    second = entity('ComponentInstance', name: 'Second Solid', definition: definition, manifold: true)
-    root = group('Modeling', entities: [first, second])
-    candidates = []
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
-      candidates.concat(contexts.select { |context| context[:leaf] && context[:solid] })
-      []
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
-
-    inspector.begin_inspection(root, [], ['solid_overlap'])
-
-    assert_equal [first, second], candidates.map { |context| context[:group] }
-  end
-
   def test_non_solid_component_reports_only_its_non_solid_terminal_group
     broken_group = group('Broken Solid', entities: [entity('Face')])
     definition = FakeDefinition.new(
@@ -1822,235 +1149,8 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, result[:issue_count]
   end
 
-  def test_visible_overlap_scope_excludes_hidden_solids_and_hidden_ancestors
-    candidates = []
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_pairs) do |contexts|
-      candidates.concat(contexts.select { |context| context[:leaf] && context[:solid] })
-      []
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
-    visible = group('Visible', entities: [entity('Face')], solid: true)
-    hidden = group('Hidden', entities: [entity('Face')], solid: true, hidden: true)
-    tagged_off = group(
-      'Tag off',
-      entities: [entity('Face')],
-      solid: true,
-      layer: FakeLayer.new(false)
-    )
-    nested = group('Nested', entities: [entity('Face')], solid: true)
-    hidden_parent = group('Hidden parent', entities: [nested], hidden: true)
-    root = group('Modeling', entities: [visible, hidden, tagged_off, hidden_parent])
-
-    inspector.begin_inspection(root, [], ['solid_overlap'], 'modeling', 'visible')
-
-    assert_equal [visible], candidates.map { |context| context[:group] }
-  end
-
-  def test_rm_modeling_overlap_runs_in_requested_rm_category_order_and_inherits_tags
-    calls = []
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_cross_pairs) do |first, second|
-      calls << [:candidates, first.map { |item| item[:effective_tag_name] }]
-      first.product(second)
-    end
-    overlap_inspector.define_singleton_method(:begin_session) do |contexts, _target_entities|
-      calls << [:begin, contexts.map { |item| item[:effective_tag_name] }]
-    end
-    overlap_inspector.define_singleton_method(:inspect_pair) do |first, second, _entities, _transform|
-      calls << [:inspect, first[:effective_tag_name], second[:effective_tag_name]]
-      overlap = first[:effective_tag_name] == 'F01F01_RM_DR'
-      {
-        ok: true,
-        overlap: overlap,
-        volume_mm3: overlap ? 12.5 : 0.0,
-        overlay_geometry: overlap ? { triangles: [:triangle], lines: [:line] } : nil
-      }
-    end
-    overlap_inspector.define_singleton_method(:release_contexts) do |contexts|
-      calls << [:release, contexts.map { |item| item[:effective_tag_name] }.uniq]
-    end
-    overlap_inspector.define_singleton_method(:end_session) { calls << [:end] }
-
-    catalog = Object.new
-    catalog.define_singleton_method(:normalize_building_type) { |value| value.to_s }
-    catalog.define_singleton_method(:rm_kind) do |tag, building_type:|
-      raise 'wrong building' unless building_type == 'subway'
-      {
-        'F01F01_IP_RM_23' => :other,
-        'F01F01_RM_DR' => :door,
-        'F01F01_RM_WD' => :window,
-        'F01F02_IP_RM_05' => :stair
-      }[tag]
-    end
-    catalog.define_singleton_method(:modeling_kind) do |tag, building_type:|
-      :structure if building_type == 'subway' && tag == 'F01F01_IS_WL'
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(
-      Object.new,
-      overlap_inspector,
-      -> { catalog }
-    )
-    rm_children = [
-      tagged_leaf_container('기타공간 RM', 'F01F01_IP_RM_23'),
-      tagged_leaf_container('문 RM', 'F01F01_RM_DR'),
-      tagged_leaf_container('창문 RM', 'F01F01_RM_WD'),
-      tagged_leaf_container('계단 RM', 'F01F02_IP_RM_05')
-    ]
-    modeling = group(
-      'Modeling',
-      entities: [tagged_leaf_container('벽', 'F01F01_IS_WL')]
-    )
-    rm = group('RM', entities: rm_children)
-
-    session = inspector.begin_inspection(
-      rm,
-      [],
-      ['rm_modeling_overlap'],
-      'rm',
-      'all',
-      modeling,
-      [],
-      'subway'
-    )
-    events = []
-    events << session.advance until session.complete?
-
-    assert_equal 4, session.rm_modeling_overlap_pair_count
-    assert_equal [
-      '기타공간 RM 검사 1 / 1 Pair',
-      '문 RM 검사 1 / 1 Pair',
-      '창문 RM 검사 1 / 1 Pair',
-      '계단 RM 검사 1 / 1 Pair'
-    ], events.map { |event| event[:label] }
-    assert_equal %w[
-      F01F01_IP_RM_23 F01F01_RM_DR F01F01_RM_WD F01F02_IP_RM_05
-    ], calls.select { |call| call[0] == :inspect }.map { |call| call[1] }
-    assert_equal 4, calls.count { |call| call[0] == :release }
-    assert_equal :end, calls.last.first
-    rule = events.last[:inspection][:rules].first
-    assert_equal 'rm_modeling_overlap', rule[:id]
-    assert_equal 1, rule[:count]
-    assert_equal 'rm_modeling_overlap_error', rule[:items].first[:code]
-    assert_equal %w[error warning], rule[:severity_groups].map { |group| group[:severity] }
-    assert_equal [1, 0], rule[:severity_groups].map { |group| group[:count] }
-    assert_includes rule[:items].first[:message], '문 RM'
-  end
-
-  def test_rm_modeling_overlap_classifies_normal_error_and_warning_pairs
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_cross_pairs) { |first, second| first.product(second) }
-    overlap_inspector.define_singleton_method(:begin_session) { |_contexts, _entities| true }
-    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities, _transform|
-      { ok: true, overlap: true, volume_mm3: 5.0 }
-    end
-    overlap_inspector.define_singleton_method(:release_contexts) { |_contexts| true }
-    overlap_inspector.define_singleton_method(:end_session) { true }
-
-    catalog = Object.new
-    catalog.define_singleton_method(:normalize_building_type) { |_value| 'subway' }
-    catalog.define_singleton_method(:rm_kind) do |tag, building_type:|
-      raise 'wrong building' unless building_type == 'subway'
-      {
-        'F01F01_IP_RM_23' => :other,
-        'F01F01_RM_DR' => :door,
-        'F01F01_RM_WD' => :window
-      }[tag]
-    end
-    catalog.define_singleton_method(:modeling_kind) do |tag, building_type:|
-      raise 'wrong building' unless building_type == 'subway'
-      {
-        'F01F01_IS_WL' => :structure,
-        'F01F01_IS_DR' => :door,
-        'F01F01_IS_WD' => :window
-      }[tag]
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(
-      Object.new,
-      overlap_inspector,
-      -> { catalog }
-    )
-    rm = group('RM', entities: [
-      tagged_leaf_container('기타공간 RM', 'F01F01_IP_RM_23'),
-      tagged_leaf_container('문 RM', 'F01F01_RM_DR'),
-      tagged_leaf_container('창문 RM', 'F01F01_RM_WD')
-    ])
-    modeling = group('Modeling', entities: [
-      tagged_leaf_container('구조 벽', 'F01F01_IS_WL'),
-      tagged_leaf_container('구조 문', 'F01F01_IS_DR'),
-      tagged_leaf_container('구조 창문', 'F01F01_IS_WD')
-    ])
-
-    session = inspector.begin_inspection(
-      rm, [], ['rm_modeling_overlap'], 'rm', 'all', modeling, [], 'subway'
-    )
-    event = session.advance until session.complete?
-    result = event[:inspection]
-    rule = result[:rules].first
-
-    assert_equal 9, session.rm_modeling_overlap_pair_count
-    assert_equal 7, rule[:count]
-    assert_equal [6, 1], rule[:severity_groups].map { |group| group[:count] }
-    assert_equal 6, result[:error_count]
-    assert_equal 1, result[:warning_count]
-    refute result[:passed]
-    refute rule[:items].any? { |item| item[:message].start_with?('문 RM Solid가 구조/문 ') }
-    refute rule[:items].any? { |item| item[:message].start_with?('창문 RM Solid가 구조/창문 ') }
-  end
-
-  def test_other_and_stair_rm_with_structural_window_are_warning_only
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_cross_pairs) { |first, second| first.product(second) }
-    overlap_inspector.define_singleton_method(:begin_session) { |_contexts, _entities| true }
-    overlap_inspector.define_singleton_method(:inspect_pair) do |_first, _second, _entities, _transform|
-      { ok: true, overlap: true, volume_mm3: 2.0 }
-    end
-    overlap_inspector.define_singleton_method(:release_contexts) { |_contexts| true }
-    overlap_inspector.define_singleton_method(:end_session) { true }
-    catalog = Object.new
-    catalog.define_singleton_method(:normalize_building_type) { |_value| 'subway' }
-    catalog.define_singleton_method(:rm_kind) do |tag, building_type:|
-      next unless building_type == 'subway'
-
-      {
-        'F01F01_IP_RM_23' => :other,
-        'F01F02_IP_RM_05' => :stair
-      }[tag]
-    end
-    catalog.define_singleton_method(:modeling_kind) { |_tag, building_type:| building_type == 'subway' ? :window : nil }
-    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector, -> { catalog })
-    rm = group('RM', entities: [
-      tagged_leaf_container('기타공간 RM', 'F01F01_IP_RM_23'),
-      tagged_leaf_container('계단 RM', 'F01F02_IP_RM_05')
-    ])
-    modeling = group('Modeling', entities: [tagged_leaf_container('구조 창문', 'F01F01_IS_WD')])
-
-    session = inspector.begin_inspection(
-      rm, [], ['rm_modeling_overlap'], 'rm', 'all', modeling, [], 'subway'
-    )
-    event = session.advance until session.complete?
-    result = event[:inspection]
-
-    assert result[:passed]
-    assert_equal 0, result[:error_count]
-    assert_equal 2, result[:warning_count]
-    assert result[:rules].first[:items].all? { |item| item[:code] == 'rm_modeling_overlap_warning' }
-    assert result[:rules].first[:items].any? { |item| item[:message].start_with?('계단 RM Solid가 구조/창문 ') }
-  end
-
   def test_only_selected_rules_are_run_and_returned
-    orientation_inspector = Object.new
-    orientation_inspector.define_singleton_method(:reversed_faces) do |_group|
-      raise 'Reversed Face should not run'
-    end
-    overlap_inspector = Object.new
-    overlap_inspector.define_singleton_method(:candidate_pairs) do |_contexts|
-      raise 'Overlap candidate scan should not run'
-    end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(
-      orientation_inspector,
-      overlap_inspector
-    )
+    inspector = SeoulSpaceVerify::ModelingInspector.new
     leaf = group('Leaf', entities: [entity('Face', material: :front)], solid: true)
     root = group('Modeling', entities: [leaf])
 
@@ -2063,17 +1163,23 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal ['solid_leaf'], event[:inspection][:rules].map { |rule| rule[:id] }
   end
 
+  def test_solid_overlap_requires_the_native_session_api
+    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new)
+    root = group('Modeling', entities: [group('Solid', entities: [entity('Face')], solid: true)])
+
+    error = assert_raises(RuntimeError) { inspector.begin_inspection(root, [], ['solid_overlap']) }
+
+    assert_equal 'Solid Overlap Native Inspector를 사용할 수 없습니다.', error.message
+  end
+
   def test_native_orientation_is_the_default_and_reuses_existing_issue_path
     reversed_face = entity('Face', material: :front)
     leaf = group('Leaf', entities: [reversed_face], solid: true)
     root = group('Modeling', entities: [leaf])
-    ruby_inspector = Object.new
-    ruby_inspector.define_singleton_method(:reversed_faces) { |_group| raise 'Ruby fallback should not run' }
     bridge = FakeOrientationNativeBridge.new do |contexts|
       { contexts.first[:persistent_id_path] => [reversed_face.persistent_id] }
     end
     inspector = SeoulSpaceVerify::ModelingInspector.new(
-      ruby_inspector,
       orientation_native_bridge: bridge
     )
 
@@ -2093,11 +1199,10 @@ class ModelingInspectorTest < Minitest::Test
     bridge = FakeOrientationNativeBridge.new(
       progresses: [
         { current: 0, total: 1, running: true, completed: false },
-        { current: 1, total: 1, running: false, completed: true, worker_count: 1, elapsed_ms: 1 }
+        { current: 1, total: 1, running: false, completed: true }
       ]
     ) { |contexts| { contexts.first[:persistent_id_path] => [] } }
     inspector = SeoulSpaceVerify::ModelingInspector.new(
-      Object.new,
       orientation_native_bridge: bridge
     )
     session = inspector.begin_inspection(root, [], ['reversed_face'])
@@ -2111,53 +1216,33 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'completed', completed[:inspection][:rules].first[:status]
   end
 
-  def test_native_orientation_unavailable_uses_ruby_fallback
+  def test_native_orientation_unavailable_fails_the_inspection
     face = entity('Face')
     leaf = group('Leaf', entities: [face], solid: true)
     root = group('Modeling', entities: [leaf])
-    inspected = []
-    ruby_inspector = Object.new
-    ruby_inspector.define_singleton_method(:reversed_faces) do |group|
-      inspected << group
-      [face]
-    end
     bridge = FakeOrientationNativeBridge.new(available: false)
-    inspector = SeoulSpaceVerify::ModelingInspector.new(
-      ruby_inspector,
-      orientation_native_bridge: bridge
-    )
+    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_native_bridge: bridge)
 
-    result = inspector.inspect(root, [], ['reversed_face'])
+    error = assert_raises(RuntimeError) { inspector.inspect(root, [], ['reversed_face']) }
 
-    assert_equal [leaf], inspected
-    assert_equal [face.persistent_id], result[:rules].first[:items].first[:entity_ids]
+    assert_equal 'Orientation Native Extension을 불러올 수 없습니다.', error.message
     refute bridge.started
   end
 
-  def test_missing_native_solid_result_falls_back_only_for_that_solid
+  def test_missing_native_solid_result_fails_the_inspection
     first_face = entity('Face')
     second_face = entity('Face')
     first = group('First', entities: [first_face], solid: true)
     second = group('Second', entities: [second_face], solid: true)
     root = group('Modeling', entities: [first, second])
-    fallback_groups = []
-    ruby_inspector = Object.new
-    ruby_inspector.define_singleton_method(:reversed_faces) do |group|
-      fallback_groups << group
-      group == second ? [second_face] : []
-    end
     bridge = FakeOrientationNativeBridge.new do |contexts|
       { contexts.first[:persistent_id_path] => [] }
     end
-    inspector = SeoulSpaceVerify::ModelingInspector.new(
-      ruby_inspector,
-      orientation_native_bridge: bridge
-    )
+    inspector = SeoulSpaceVerify::ModelingInspector.new(orientation_native_bridge: bridge)
 
-    result = inspector.inspect(root, [], ['reversed_face'])
+    error = assert_raises(RuntimeError) { inspector.inspect(root, [], ['reversed_face']) }
 
-    assert_equal [second], fallback_groups
-    assert_equal [second_face.persistent_id], result[:rules].first[:items].first[:entity_ids]
+    assert_includes error.message, 'Native orientation result is missing for'
   end
 
   def test_native_orientation_checks_a_mirrored_shared_definition_once_without_transform
@@ -2171,13 +1256,10 @@ class ModelingInspectorTest < Minitest::Test
     mirrored = entity('ComponentInstance', name: 'Mirrored', definition: definition, manifold: true)
     mirrored.define_singleton_method(:transformation) { :mirrored_transform }
     root = group('Modeling', entities: [first, mirrored])
-    ruby_inspector = Object.new
-    ruby_inspector.define_singleton_method(:reversed_faces) { |_group| raise 'Ruby fallback should not run' }
     bridge = FakeOrientationNativeBridge.new do |contexts|
       { contexts.first[:persistent_id_path] => [] }
     end
     inspector = SeoulSpaceVerify::ModelingInspector.new(
-      ruby_inspector,
       orientation_native_bridge: bridge
     )
 
@@ -2195,7 +1277,6 @@ class ModelingInspectorTest < Minitest::Test
       progresses: [{ current: 0, total: 1, running: true, completed: false }]
     )
     inspector = SeoulSpaceVerify::ModelingInspector.new(
-      Object.new,
       orientation_native_bridge: bridge
     )
     session = inspector.begin_inspection(root, [], ['reversed_face'])
@@ -2205,24 +1286,6 @@ class ModelingInspectorTest < Minitest::Test
 
     assert cancelled[:cancelled]
     assert_operator bridge.clear_count, :>=, 2
-  end
-
-  def test_native_overlap_weight_does_not_prevent_session_completion
-    solids = Array.new(317) do |index|
-      group("Solid #{index}", entities: [entity('Face')], solid: true)
-    end
-    root = group('Modeling', entities: solids)
-    session = @inspector.begin_inspection(root, [], %w[solid_leaf material solid_overlap])
-
-    events = 3.times.map { session.advance }
-
-    assert_equal 50_088, session.total_steps
-    assert_equal [1, 2, 50_088], events.map { |event| event[:current] }
-    refute events[0][:completed]
-    refute events[1][:completed]
-    assert events[2][:completed]
-    assert events[2][:inspection]
-    assert session.complete?
   end
 
   def test_door_contact_warns_unless_door_touches_exactly_two_non_door_window_rooms
@@ -2239,7 +1302,6 @@ class ModelingInspectorTest < Minitest::Test
     end
     door_inspector.define_singleton_method(:adjacent_count) { |entry| entry[:contact_count] }
     inspector = SeoulSpaceVerify::ModelingInspector.new(
-      SeoulSpaceVerify::FaceOrientationInspector.new,
       SeoulSpaceVerify::SolidOverlapInspector.new,
       -> { format_only_tag_catalog },
       door_inspector
@@ -2302,7 +1364,7 @@ class ModelingInspectorTest < Minitest::Test
       { triangles: [:native_triangle], lines: [] }
     end
     overlap_inspector.define_singleton_method(:clear_session) { calls << [:clear] }
-    inspector = SeoulSpaceVerify::ModelingInspector.new(Object.new, overlap_inspector)
+    inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
     first = group('First', entities: [entity('Face')], solid: true)
     second = group('Second', entities: [entity('Face')], solid: true)
     root = group('Modeling', entities: [first, second])
@@ -2328,7 +1390,6 @@ class ModelingInspectorTest < Minitest::Test
 
   def inspector_with_tag_catalog(catalog)
     SeoulSpaceVerify::ModelingInspector.new(
-      SeoulSpaceVerify::FaceOrientationInspector.new,
       SeoulSpaceVerify::SolidOverlapInspector.new,
       -> { catalog }
     )

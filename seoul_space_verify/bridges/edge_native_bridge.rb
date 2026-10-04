@@ -29,18 +29,8 @@ module SeoulSpaceVerify
     end
 
     def load_batch(contexts)
-      snapshot_started = monotonic_time
-      buffer, geometry_count = batch(contexts)
-      snapshot_elapsed = monotonic_time - snapshot_started
-      load_started = monotonic_time
-      loaded_count = native.load_batch(buffer)
-      @last_timings = {
-        ruby_snapshot: snapshot_elapsed,
-        load_batch: monotonic_time - load_started,
-        geometry_count: geometry_count,
-        buffer_bytes: buffer.bytesize
-      }
-      loaded_count
+      buffer, = batch(contexts)
+      native.load_batch(buffer)
     end
 
     def start_check
@@ -63,10 +53,6 @@ module SeoulSpaceVerify
       return false unless native_loaded?
 
       native.clear_session
-    end
-
-    def last_timings
-      (@last_timings || {}).dup
     end
 
     def geometry_key(context)
@@ -262,9 +248,5 @@ module SeoulSpaceVerify
     end
     private_class_method :valid_entity?
 
-    def monotonic_time
-      Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    end
-    private_class_method :monotonic_time
   end
 end

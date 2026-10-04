@@ -56,22 +56,6 @@ class SolidOverlapInspectorTest < Minitest::Test
     @inspector = SeoulSpaceVerify::SolidOverlapInspector.new(@bridge)
   end
 
-  def test_candidate_pairs_include_every_possible_pair_without_broad_phase
-    contexts = 4.times.map { |index| solid_context(index) }
-
-    pairs = @inspector.candidate_pairs(contexts)
-
-    assert_equal 6, pairs.length
-    assert_equal contexts.combination(2).to_a, pairs
-  end
-
-  def test_cross_pairs_are_the_complete_cartesian_product
-    modeling = 3.times.map { |index| solid_context("m#{index}") }
-    rm = 2.times.map { |index| solid_context("r#{index}") }
-
-    assert_equal modeling.product(rm), @inspector.candidate_cross_pairs(modeling, rm)
-  end
-
   def test_load_session_clears_then_loads_one_batch_per_pool
     modeling = [solid_context('m1')]
     rm = [solid_context('r1'), solid_context('r2')]
