@@ -769,7 +769,7 @@
     var rules = (ruleIds || []).map(function (ruleId) {
       var row = ruleProgressRow(type, ruleId);
       var title = row ? row.querySelector('strong') : null;
-      var description = row ? row.querySelector('small:not(.option-duration)') : null;
+      var description = row ? row.querySelector('small') : null;
       var rule = {
         id: ruleId,
         title: title ? title.textContent : ruleId,
