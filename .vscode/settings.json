@@ -6,6 +6,7 @@
     "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
     "files.exclude": {
         "**/native/overlap/build": true,
-        "**/native/orientation/build": true
+        "**/native/orientation/build": true,
+        "**/native/edge/build": true
     }
 }

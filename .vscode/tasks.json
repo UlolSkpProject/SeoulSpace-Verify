@@ -26,6 +26,18 @@
             "problemMatcher": []
         },
         {
+            "label": "Native Edge: Configure",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "-S", "${workspaceFolder}/seoul_space_verify/native/edge",
+                "-B", "${workspaceFolder}/seoul_space_verify/native/edge/build",
+                "-A", "x64",
+                "-DBUILD_TESTING=ON"
+            ],
+            "problemMatcher": []
+        },
+        {
             "label": "Native Overlap: Build",
             "type": "process",
             "command": "cmake",
@@ -48,10 +60,22 @@
             "problemMatcher": "$msCompile"
         },
         {
+            "label": "Native Edge: Build",
+            "type": "process",
+            "command": "cmake",
+            "args": [
+                "--build", "${workspaceFolder}/seoul_space_verify/native/edge/build",
+                "--config", "Release"
+            ],
+            "dependsOn": "Native Edge: Configure",
+            "problemMatcher": "$msCompile"
+        },
+        {
             "label": "Native: Build All",
             "dependsOn": [
                 "Native Overlap: Build",
-                "Native Orientation: Build"
+                "Native Orientation: Build",
+                "Native Edge: Build"
             ],
             "dependsOrder": "parallel",
             "group": {
@@ -85,10 +109,23 @@
             "problemMatcher": []
         },
         {
+            "label": "Native Edge: Test",
+            "type": "process",
+            "command": "ctest",
+            "args": [
+                "--test-dir", "${workspaceFolder}/seoul_space_verify/native/edge/build",
+                "-C", "Release",
+                "--output-on-failure"
+            ],
+            "dependsOn": "Native Edge: Build",
+            "problemMatcher": []
+        },
+        {
             "label": "Native: Test All",
             "dependsOn": [
                 "Native Overlap: Test",
-                "Native Orientation: Test"
+                "Native Orientation: Test",
+                "Native Edge: Test"
             ],
             "dependsOrder": "parallel",
             "group": "test",

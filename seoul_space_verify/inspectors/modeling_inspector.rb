@@ -4,6 +4,7 @@
 require_relative '../services/material_transparency_cache'
 require_relative 'face_orientation_inspector'
 require_relative '../bridges/orientation_native_bridge'
+require_relative '../bridges/edge_native_bridge'
 require_relative 'solid_overlap_inspector'
 require_relative '../domain/rm_modeling_tag_catalog'
 require_relative 'rm_door_adjacency_inspector'
@@ -47,6 +48,8 @@ module SeoulSpaceVerify
         enabled_rule_ids,
         native_overlap_types = {},
         native_pair_counts = {},
+        native_edge = false,
+        native_edge_count = 0,
         native_orientation = false,
         native_orientation_count = 0,
         on_finish = nil
@@ -108,14 +111,20 @@ module SeoulSpaceVerify
           publish: true,
           action: -> { inspector.send(:inspect_material_contexts, contexts) }
         } if enabled_rule_ids.include?(:material)
-        @steps << {
-          rule_id: :edge,
-          rule_current: 1,
-          rule_total: 1,
-          label: 'Edge 검사',
-          publish: true,
-          action: -> { inspector.send(:inspect_edge_contexts, contexts) }
-        } if enabled_rule_ids.include?(:edge)
+        if enabled_rule_ids.include?(:edge)
+          if native_edge
+            @steps << native_edge_step(native_edge_count)
+          else
+            @steps << {
+              rule_id: :edge,
+              rule_current: 1,
+              rule_total: 1,
+              label: 'Edge 검사',
+              publish: true,
+              action: -> { inspector.send(:inspect_edge_contexts, contexts) }
+            }
+          end
+        end
         @steps << {
           rule_id: :tag,
           rule_current: 1,
@@ -218,6 +227,7 @@ module SeoulSpaceVerify
         @inspector.send(:cancel_incomplete_rules)
         @inspector.send(:cancel_overlap_session)
         @inspector.send(:cancel_orientation_session)
+        @inspector.send(:cancel_edge_session)
         finish
         cancelled_payload
       end
@@ -278,6 +288,19 @@ module SeoulSpaceVerify
           label: "Face 방향 검사 0 / #{solid_count} Solid",
           publish: true,
           action: -> { @inspector.send(:advance_native_orientation, solid_count) }
+        }
+      end
+
+      def native_edge_step(geometry_count)
+        count = [geometry_count.to_i, 1].max
+        {
+          rule_id: :edge,
+          rule_current: count,
+          rule_total: count,
+          weight: count,
+          label: "Edge 검사 0 / #{geometry_count} Geometry",
+          publish: true,
+          action: -> { @inspector.send(:advance_native_edge, geometry_count) }
         }
       end
 
@@ -497,7 +520,8 @@ module SeoulSpaceVerify
       tag_catalog_provider = nil,
       rm_door_adjacency_inspector = RmDoorAdjacencyInspector.new,
       modeling_edge_inspector = ModelingEdgeInspector.new,
-      orientation_native_bridge: OrientationNativeBridge
+      orientation_native_bridge: OrientationNativeBridge,
+      edge_native_bridge: EdgeNativeBridge
     )
       @face_orientation_inspector = face_orientation_inspector
       @solid_overlap_inspector = solid_overlap_inspector
@@ -505,7 +529,10 @@ module SeoulSpaceVerify
       @rm_door_adjacency_inspector = rm_door_adjacency_inspector
       @modeling_edge_inspector = modeling_edge_inspector
       @orientation_native_bridge = orientation_native_bridge
+      @edge_native_bridge = edge_native_bridge
     end
+
+    attr_reader :last_edge_backend, :edge_native_timings
 
     def inspect(
       root,
@@ -544,6 +571,7 @@ module SeoulSpaceVerify
       reference_ancestor_path = [],
       building_type = 'subway'
     )
+      finish_edge_session if @edge_session_started
       @inspection_type = inspection_type.to_s == 'rm' ? 'rm' : 'modeling'
       @overlap_scope = overlap_scope.to_s == 'visible' ? 'visible' : 'all'
       @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
@@ -565,6 +593,12 @@ module SeoulSpaceVerify
       @orientation_session_started = false
       @active_orientation_check = false
       @orientation_contexts = []
+      @edge_session_started = false
+      @active_edge_check = false
+      @native_unnecessary_results_available = false
+      @edge_contexts = []
+      @last_edge_backend = nil
+      @edge_native_timings = {}
       @rm_modeling_pairs_by_kind = empty_rm_modeling_pairs
       contexts = []
       @overlap_target_entities = parent_entities(root)
@@ -582,7 +616,9 @@ module SeoulSpaceVerify
       @orientation_contexts = contexts.select do |context|
         context[:leaf] && context[:solid] && context[:definition_primary]
       end
+      @edge_contexts = contexts.select { |context| context[:leaf] && context[:solid] }
       native_orientation = false
+      native_edge = false
       tag_contexts = contexts
       if @active_rule_ids.include?(:tag)
         tag_contexts = []
@@ -701,6 +737,12 @@ module SeoulSpaceVerify
       if @active_rule_ids.include?(:reversed_face)
         native_orientation = prepare_native_orientation(@orientation_contexts)
       end
+      native_edge_count = 0
+      if @active_rule_ids.include?(:edge)
+        native_edge_count = @edge_contexts.group_by { |context| context[:geometry_key] }.length
+        native_edge = prepare_native_edge(@edge_contexts)
+        @last_edge_backend = :ruby unless native_edge
+      end
       InspectionSession.new(
         self,
         root,
@@ -712,6 +754,8 @@ module SeoulSpaceVerify
         @active_rule_ids,
         @native_overlap_types,
         @native_pair_counts,
+        native_edge,
+        native_edge_count,
         native_orientation,
         @orientation_contexts.length,
         -> { finish_inspection_sessions }
@@ -736,9 +780,13 @@ module SeoulSpaceVerify
     def clear_overlap_session
       @solid_overlap_inspector.clear_session if @solid_overlap_inspector.respond_to?(:clear_session)
       @orientation_native_bridge.clear_session if @orientation_native_bridge.respond_to?(:clear_session)
+      @edge_native_bridge.clear_session if @edge_native_bridge.respond_to?(:clear_session)
       @native_overlap_types_by_pair = {}
       @orientation_session_started = false
       @active_orientation_check = false
+      @edge_session_started = false
+      @active_edge_check = false
+      @native_unnecessary_results_available = false
       true
     end
 
@@ -763,7 +811,7 @@ module SeoulSpaceVerify
     end
 
     def remove_all_unnecessary_edges(root)
-      target_ids = edge_fix_targets('unnecessary_edge')
+      target_ids = native_unnecessary_edge_targets || edge_fix_targets('unnecessary_edge')
       mutate_terminal_solid_edges(root, nil, {}) do |entities, effective_material|
         unnecessary_edges = entities.to_a.select do |entity|
           next false unless entity_type(entity) == 'Edge'
@@ -789,6 +837,16 @@ module SeoulSpaceVerify
       return nil unless @edge_fix_entity_ids
 
       Array(@edge_fix_entity_ids[code]).to_h { |entity_id| [entity_id.to_s, true] }
+    end
+
+    def native_unnecessary_edge_targets
+      return nil unless @native_unnecessary_results_available
+
+      ids = Array(@edge_native_bridge.get_edge_ids('unnecessary_edge'))
+      ids.to_h { |entity_id| [entity_id.to_s, true] }
+    ensure
+      finish_edge_session if @native_unnecessary_results_available
+      @native_unnecessary_results_available = false
     end
 
     def mutate_terminal_solid_edges(container, inherited_material, seen_definitions, &block)
@@ -1354,6 +1412,20 @@ module SeoulSpaceVerify
       finish_orientation_session
     end
 
+    def finish_edge_session
+      return unless @edge_session_started
+
+      @edge_native_bridge.clear_session
+    ensure
+      @edge_session_started = false
+      @active_edge_check = false
+      @native_unnecessary_results_available = false
+    end
+
+    def cancel_edge_session
+      finish_edge_session
+    end
+
     def add_overlap_issue(first, second, result = nil)
       message = if result
                   format('두 Solid Entity가 약 %.3f mm³ 겹칩니다.', result[:volume_mm3].to_f)
@@ -1574,6 +1646,142 @@ module SeoulSpaceVerify
           @edge_fix_entity_ids['soft_edge'] << entity_identifier(edge).to_s
         end
       end
+    end
+
+    def prepare_native_edge(contexts)
+      return false unless @edge_native_bridge.respond_to?(:available?)
+      return false unless @edge_native_bridge.available?
+
+      @edge_native_bridge.clear_session
+      expected_count = contexts.group_by { |context| context[:geometry_key] }.length
+      loaded_count = @edge_native_bridge.load_batch(contexts).to_i
+      raise 'Native edge geometry count does not match the requested batch.' unless loaded_count == expected_count
+
+      @edge_native_timings = @edge_native_bridge.last_timings
+      @edge_session_started = true
+      true
+    rescue LoadError, StandardError => error
+      puts "[NativeEdge] 준비 실패, Ruby fallback 사용: #{error.class}: #{error.message}"
+      @edge_native_bridge.clear_session if @edge_native_bridge.respond_to?(:clear_session)
+      @edge_session_started = false
+      false
+    end
+
+    def advance_native_edge(geometry_count)
+      unless @active_edge_check
+        @edge_native_bridge.start_check
+        @active_edge_check = true
+      end
+      progress = @edge_native_bridge.get_progress
+      current = progress.fetch(:current, 0).to_i
+      total = progress.fetch(:total, geometry_count).to_i
+      unless progress[:completed]
+        return {
+          pending: true,
+          current: current,
+          total: total,
+          label: "Edge 검사 #{current} / #{total} Geometry"
+        }
+      end
+
+      processing_started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      complete_native_edges(@edge_native_bridge.get_results, @edge_contexts)
+      @edge_native_timings[:native_calculation] = progress.fetch(:elapsed_us, 0).to_f / 1_000_000.0
+      @edge_native_timings[:result_processing] = Process.clock_gettime(Process::CLOCK_MONOTONIC) - processing_started
+      @edge_native_timings[:worker_count] = progress.fetch(:worker_count, 0).to_i
+      @last_edge_backend = :native
+      @native_unnecessary_results_available = true
+      @active_edge_check = false
+      puts "[NativeEdge] total=#{total} processed=#{current} workers=#{@edge_native_timings[:worker_count]} " \
+           "elapsed_us=#{progress.fetch(:elapsed_us, 0)}"
+      { pending: false, current: total, total: total, label: "Edge 검사 #{total} / #{total} Geometry" }
+    rescue LoadError, StandardError => error
+      puts "[NativeEdge] Native 검사 실패, Ruby fallback 사용: #{error.class}: #{error.message}"
+      inspect_edge_contexts(@edge_contexts)
+      @last_edge_backend = :ruby_fallback
+      finish_edge_session
+      count = geometry_count.to_i
+      { pending: false, current: count, total: count, label: "Edge 검사 #{count} / #{count} Geometry" }
+    ensure
+      @active_edge_check = false unless @edge_session_started
+    end
+
+    def complete_native_edges(results, contexts)
+      result_table = results.each_with_object({}) do |(key, value), normalized|
+        normalized[key.to_s] = {
+          unnecessary_edge_count: (value[:unnecessary_edge_count] || value['unnecessary_edge_count']).to_i,
+          soft_edge: Array(value[:soft_edge] || value['soft_edge']).map(&:to_s)
+        }
+      end
+      geometry_keys = contexts.map { |context| @edge_native_bridge.geometry_key(context) }.uniq
+      missing_keys = geometry_keys.reject { |key| result_table.key?(key) }
+      raise "Native edge results are missing #{missing_keys.length} geometries." unless missing_keys.empty?
+
+      soft_ids = result_table.values.flat_map { |value| value[:soft_edge] }.uniq
+      unnecessary_count = result_table.values.sum { |value| value[:unnecessary_edge_count] }
+
+      findings = {}
+      contexts.each do |context|
+        context[:entities].each do |edge|
+          next unless entity_type(edge) == 'Edge'
+
+          key = entity_identifier(edge).to_s
+          finding = findings[key] ||= { edge: edge, contexts: [] }
+          finding[:contexts] << context
+        end
+      end
+      unknown_ids = soft_ids - findings.keys
+      raise "Native edge results contain #{unknown_ids.length} unknown Edges." unless unknown_ids.empty?
+
+      soft_lookup = soft_ids.to_h { |id| [id, true] }
+      @edge_fix_entity_ids = {
+        'edge_material' => [],
+        'soft_edge' => [],
+        'unnecessary_edge' => []
+      }
+      findings.each do |key, finding|
+        edge = finding[:edge]
+        occurrences = finding[:contexts]
+        primary = occurrences.first
+        placements = placements_for_contexts(occurrences)
+
+        if material?(edge)
+          add_issue(
+            :edge,
+            'edge_material',
+            edge,
+            primary[:path],
+            'Edge 단위에 Material이 적용되어 있습니다.',
+            focus_path: primary[:instance_path],
+            placements: placements
+          )
+          @edge_fix_entity_ids['edge_material'] << key
+        end
+        if soft_lookup[key]
+          add_issue(
+            :edge,
+            'soft_edge',
+            edge,
+            primary[:path],
+            '일부 배치에서 재질 또는 Texture Mapping 경계 Edge에 Soft가 적용되어 있습니다.',
+            focus_path: primary[:instance_path],
+            placements: placements
+          )
+          @edge_fix_entity_ids['soft_edge'] << key
+        end
+      end
+      add_edge_summary_count('unnecessary_edge', unnecessary_count)
+    end
+
+    def add_edge_summary_count(code, count)
+      return if count.to_i <= 0
+
+      rule = @rules.fetch(:edge)
+      check = Array(rule[:checks]).find { |entry| entry[:id] == code }
+      raise "Edge check #{code} is missing." unless check
+
+      rule[:count] += count.to_i
+      check[:count] += count.to_i
     end
 
     def collect_tag_contexts(

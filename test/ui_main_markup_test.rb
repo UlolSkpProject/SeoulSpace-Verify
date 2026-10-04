@@ -130,7 +130,7 @@ class UIMainMarkupTest < Minitest::Test
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
-    application = File.read(File.expand_path('../seoul_space_verify/application.rb', __dir__), encoding: 'UTF-8')
+    application = File.read(File.expand_path('../seoul_space_verify/app/application.rb', __dir__), encoding: 'UTF-8')
 
     refute_includes html, 'refresh-selection-button'
     refute_includes script, 'refreshSelection'
@@ -221,7 +221,10 @@ class UIMainMarkupTest < Minitest::Test
   end
 
   def test_user_facing_tag_copy_uses_group_roles_instead_of_depth_numbers
-    inspector = File.read(File.expand_path('../seoul_space_verify/modeling_inspector.rb', __dir__), encoding: 'UTF-8')
+    inspector = File.read(
+      File.expand_path('../seoul_space_verify/inspectors/modeling_inspector.rb', __dir__),
+      encoding: 'UTF-8'
+    )
     readme = File.read(File.expand_path('../README.md', __dir__), encoding: 'UTF-8')
 
     refute_includes inspector, 'Depth'
@@ -560,7 +563,10 @@ class UIMainMarkupTest < Minitest::Test
   end
 
   def test_group_material_description_explains_face_inheritance
-    inspector = File.read(File.expand_path('../seoul_space_verify/modeling_inspector.rb', __dir__), encoding: 'UTF-8')
+    inspector = File.read(
+      File.expand_path('../seoul_space_verify/inspectors/modeling_inspector.rb', __dir__),
+      encoding: 'UTF-8'
+    )
 
     assert_includes inspector, "description: 'Group단위에 적용된 재질을 Face단위로 상속합니다.'"
   end
