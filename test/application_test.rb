@@ -315,10 +315,21 @@ class ApplicationTest < Minitest::Test
   end
 
   class FakeFocusService
-    attr_reader :focused_options
+    attr_reader :focused_options, :framed_overlap
+
+    def initialize(events = nil)
+      @events = events
+    end
 
     def focus_entities(_model, options)
       @focused_options = options
+      @events << :focus if @events
+      { ok: true }
+    end
+
+    def frame_overlap(model, geometry, view:, projection:)
+      @framed_overlap = [model, geometry, view, projection]
+      @events << :frame_overlap if @events
       { ok: true }
     end
 
@@ -339,12 +350,14 @@ class ApplicationTest < Minitest::Test
   class FakeOverlayService
     attr_reader :shown, :clear_count
 
-    def initialize
+    def initialize(events = nil)
       @clear_count = 0
+      @events = events
     end
 
     def show(model, geometry)
       @shown = [model, geometry]
+      @events << :overlay if @events
       { ok: true, overlay: true }
     end
 
@@ -1758,8 +1771,9 @@ class ApplicationTest < Minitest::Test
 
   def test_focus_entities_displays_cached_overlap_geometry
     inspector = FakePairInspector.new
-    focus_service = FakeFocusService.new
-    overlay_service = FakeOverlayService.new
+    events = []
+    focus_service = FakeFocusService.new(events)
+    overlay_service = FakeOverlayService.new(events)
     application = SeoulSpaceVerify::Application.new(
       inspector,
       SeoulSpaceVerify::ModelingMaterialService.new,
@@ -1777,6 +1791,13 @@ class ApplicationTest < Minitest::Test
     assert result[:overlay]
     assert_equal ['10.20', '10.30'], inspector.requested_paths
     assert_equal [model, { triangles: [:triangle], lines: [:line] }], overlay_service.shown
+    assert_equal [
+      model,
+      { triangles: [:triangle], lines: [:line] },
+      :iso,
+      :parallel
+    ], focus_service.framed_overlap
+    assert_equal [:focus, :overlay, :frame_overlap], events
     assert_equal 1, overlay_service.clear_count
 
     application.restore_model_focus

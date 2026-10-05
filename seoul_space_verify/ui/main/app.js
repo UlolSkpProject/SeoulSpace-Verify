@@ -1314,11 +1314,10 @@
     if (pairPaths.length > 1) {
       return {
         visible_paths: pairPaths,
-        frame_paths: pairPaths,
         hide_others: true,
         active_path: 'keep',
         view: 'iso',
-        zoom: 'extents',
+        zoom: 'overlap',
         projection: 'parallel',
         xray: true,
         overlap: true
@@ -1330,11 +1329,10 @@
       return {
         visible_paths: [persistentIdPathAtDepth(path, 2)],
         selection_paths: [path],
-        frame_paths: [path],
         hide_others: true,
         active_path: 'selection_parent',
         view: 'top',
-        zoom: 'frame',
+        zoom: 'selection',
         projection: 'parallel',
         reveal_visible_subtrees: true
       };

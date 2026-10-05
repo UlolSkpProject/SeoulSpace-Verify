@@ -86,29 +86,45 @@ class ModelFocusServiceTest < Minitest::Test
   end
 
   class FakeView
-    FakeCamera = Struct.new(:perspective) do
+    FakeVector = Struct.new(:x, :y, :z)
+    FakeCamera = Struct.new(:perspective, :xaxis, :yaxis, :zaxis) do
       def perspective?
         perspective == true
       end
     end
 
-    attr_reader :zoomed, :invalidated, :zoom_extents_count, :camera
+    attr_reader :zoomed, :invalidated, :zoom_extents_count, :events
+    attr_accessor :camera
 
-    def initialize(perspective: true)
-      @camera = FakeCamera.new(perspective)
+    def initialize(perspective: true, events: nil)
+      @events = events || []
+      @camera = FakeCamera.new(
+        perspective,
+        FakeVector.new(1.0, 0.0, 0.0),
+        FakeVector.new(0.0, 1.0, 0.0),
+        FakeVector.new(0.0, 0.0, 1.0)
+      )
       @zoom_extents_count = 0
     end
 
     def zoom(entities)
       @zoomed = entities
+      @events << [:zoom, entities]
     end
 
     def zoom_extents
       @zoom_extents_count += 1
+      @events << [:zoom_extents]
+    end
+
+    def camera=(camera)
+      @camera = camera
+      @events << [:camera, camera]
     end
 
     def invalidate
       @invalidated = true
+      @events << [:invalidate]
     end
   end
 
@@ -139,12 +155,14 @@ class ModelFocusServiceTest < Minitest::Test
   class FakeActionSender
     attr_reader :actions
 
-    def initialize
+    def initialize(events = nil)
       @actions = []
+      @events = events
     end
 
     def send_action(action)
       @actions << action
+      @events << [:action, action] if @events
       true
     end
   end
@@ -152,11 +170,11 @@ class ModelFocusServiceTest < Minitest::Test
   class PairModel < FakeModel
     attr_reader :entities, :active_view
 
-    def initialize(entities:, paths:, **options)
+    def initialize(entities:, paths:, view_events: nil, **options)
       super(**options)
       @entities = entities
       @paths = paths
-      @active_view = FakeView.new
+      @active_view = FakeView.new(events: view_events)
       @rendering_options['DrawHiddenGeometry'] = true
       @rendering_options['DrawHiddenObjects'] = true
       @rendering_options['ROPDrawHiddenObjects'] = true
@@ -234,6 +252,15 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal ['10.20.30'], model.requested_paths
   end
 
+  class FramedCamera
+    attr_accessor :height
+    attr_reader :spec
+
+    def initialize(spec)
+      @spec = spec
+    end
+  end
+
   def test_select_visibles_selects_the_visible_container_in_its_parent_context
     target = TreeEntity.new
     root = TreeEntity.new([target])
@@ -301,26 +328,25 @@ class ModelFocusServiceTest < Minitest::Test
     rm_root = TreeEntity.new([focused_floor, other_floor])
     outside = TreeEntity.new
     original_path = [:existing_context]
+    camera_events = []
     model = PairModel.new(
       entities: [rm_root, outside],
       paths: {
         '1.2' => [rm_root, focused_floor],
         '1.2.3.4' => [rm_root, focused_floor, category, door]
       },
+      view_events: camera_events,
       active_path: original_path,
       selection: [selected],
       inactive_hidden: true
     )
-    service = SeoulSpaceVerify::ModelFocusService.new
-    framed = []
-    service.define_singleton_method(:frame_top_view) do |focused_model, focused_entity, instance_path|
-      framed << [focused_model, focused_entity, instance_path]
-    end
+    action_sender = FakeActionSender.new(camera_events)
+    service = SeoulSpaceVerify::ModelFocusService.new(action_sender: action_sender)
 
     result = service.focus_entities(
       model,
-      visible_paths: ['1.2'], selection_paths: ['1.2.3.4'], frame_paths: ['1.2.3.4'],
-      hide_others: true, active_path: :selection_parent, view: :top, zoom: :frame,
+      visible_paths: ['1.2'], selection_paths: ['1.2.3.4'],
+      hide_others: true, active_path: :selection_parent, view: :top, zoom: :selection,
       projection: :parallel, reveal_visible_subtrees: true
     )
 
@@ -341,8 +367,14 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal false, model.rendering_options['DrawHiddenObjects']
     assert_equal false, model.rendering_options['ROPDrawHiddenObjects']
     assert_equal false, model.rendering_options['ModelTransparency']
-    assert_equal [[model, door, [rm_root, focused_floor, category, door]]], framed
-    assert_nil model.active_view.zoomed
+    assert_equal door, model.active_view.zoomed
+    assert_equal 0, model.active_view.zoom_extents_count
+    assert_equal [
+      [:action, 'viewTop:'],
+      [:action, 10_519],
+      [:zoom, door],
+      [:invalidate]
+    ], camera_events
 
     restored = service.restore
 
@@ -360,24 +392,6 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal true, model.rendering_options['DrawHiddenObjects']
     assert_equal true, model.rendering_options['ROPDrawHiddenObjects']
     assert_equal false, model.rendering_options['ModelTransparency']
-  end
-
-  def test_top_camera_spec_uses_door_bounds_center_and_world_top_direction
-    service = SeoulSpaceVerify::ModelFocusService.new
-
-    spec = service.send(
-      :top_camera_spec,
-      [
-        [10.0, 20.0, 2.0],
-        [14.0, 26.0, 8.0]
-      ],
-      aspect: 2.0
-    )
-
-    assert_equal [12.0, 23.0, 5.0], spec[:target]
-    assert_equal [0.0, 1.0, 0.0], spec[:up]
-    assert_equal 7.5, spec[:height]
-    assert_equal [12.0, 23.0, 20.0], spec[:eye]
   end
 
   def test_group_entity_focus_shows_only_requested_entities_and_restores
@@ -517,6 +531,7 @@ class ModelFocusServiceTest < Minitest::Test
       :apply_camera,
       model,
       { view: :iso, zoom: :extents, projection: :parallel },
+      [],
       []
     )
 
@@ -600,8 +615,8 @@ class ModelFocusServiceTest < Minitest::Test
 
     result = service.focus_entities(
       model,
-      visible_paths: ['1.2.3', '1.4.5.6'], frame_paths: ['1.2.3', '1.4.5.6'],
-      hide_others: true, active_path: :keep, view: :iso, zoom: :extents,
+      visible_paths: ['1.2.3', '1.4.5.6'], hide_others: true,
+      active_path: :keep, view: :iso, zoom: :overlap,
       projection: :parallel, xray: true
     )
 
@@ -625,9 +640,9 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal false, model.rendering_options['ROPDrawHiddenObjects']
     assert_equal true, model.rendering_options['ModelTransparency']
     assert_nil model.active_view.zoomed
-    assert_equal 1, model.active_view.zoom_extents_count
-    assert_equal ['viewIso:', 10_519], action_sender.actions
-    assert model.active_view.invalidated
+    assert_equal 0, model.active_view.zoom_extents_count
+    assert_empty action_sender.actions
+    refute model.active_view.invalidated
 
     restored = service.restore
 
@@ -647,6 +662,65 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal true, model.rendering_options['DrawHiddenObjects']
     assert_equal true, model.rendering_options['ROPDrawHiddenObjects']
     assert_equal false, model.rendering_options['ModelTransparency']
+  end
+
+  def test_frame_overlap_uses_world_geometry_bounds_after_iso_and_parallel_actions
+    camera_events = []
+    model = PairModel.new(
+      entities: [],
+      paths: {},
+      view_events: camera_events,
+      active_path: nil,
+      selection: [],
+      inactive_hidden: false
+    )
+    point = Struct.new(:x, :y, :z)
+    geometry = {
+      triangles: [
+        point.new(10.0, 20.0, 30.0),
+        point.new(14.0, 20.0, 30.0),
+        point.new(10.0, 26.0, 38.0)
+      ],
+      lines: []
+    }
+    action_sender = FakeActionSender.new(camera_events)
+    service = SeoulSpaceVerify::ModelFocusService.new(
+      action_sender: action_sender,
+      camera_factory: ->(spec) { FramedCamera.new(spec) }
+    )
+
+    result = service.frame_overlap(model, geometry)
+
+    assert result[:ok]
+    camera = model.active_view.camera
+    assert_equal [12.0, 23.0, 34.0], camera.spec[:target]
+    assert_equal [12.0, 23.0, 49.0], camera.spec[:eye]
+    assert_in_delta 7.5, camera.height, 1.0e-9
+    assert_equal [:action, 'viewIso:'], camera_events[0]
+    assert_equal [:action, 10_519], camera_events[1]
+    assert_equal :camera, camera_events[2][0]
+    assert_equal [:invalidate], camera_events[3]
+  end
+
+  def test_overlap_bounds_camera_spec_enforces_minimum_frame_height
+    camera = FakeView::FakeCamera.new(
+      false,
+      FakeView::FakeVector.new(1.0, 0.0, 0.0),
+      FakeView::FakeVector.new(0.0, 1.0, 0.0),
+      FakeView::FakeVector.new(0.0, 0.0, 1.0)
+    )
+    service = SeoulSpaceVerify::ModelFocusService.new
+    spec = service.send(
+      :bounds_camera_spec,
+      { min: [1.0, 1.0, 1.0], max: [1.0, 1.0, 1.0] },
+      camera,
+      aspect: 1.0
+    )
+
+    assert_in_delta SeoulSpaceVerify::ModelFocusService::MIN_CAMERA_DISTANCE *
+                    SeoulSpaceVerify::ModelFocusService::CAMERA_FRAME_MARGIN,
+                    spec[:height],
+                    1.0e-12
   end
 
   def test_focus_pair_requires_two_resolvable_paths

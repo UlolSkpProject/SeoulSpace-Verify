@@ -10,8 +10,9 @@ module SeoulSpaceVerify
     CAMERA_FRAME_MARGIN = 1.25
     MIN_CAMERA_DISTANCE = 1.0e-4
 
-    def initialize(action_sender: nil)
+    def initialize(action_sender: nil, camera_factory: nil)
       @action_sender = action_sender
+      @camera_factory = camera_factory
     end
 
     def focus_entities(model, options)
@@ -41,11 +42,21 @@ module SeoulSpaceVerify
 
       frame_paths = resolve_paths(model, settings[:frame_paths], path_cache)
       frame_paths = visible_paths if frame_paths.empty?
-      apply_camera(model, settings, frame_paths)
+      apply_camera(model, settings, frame_paths, selection)
       { ok: true }
     rescue StandardError => e
       restore
       error("Model Focus 중 오류가 발생했습니다: #{e.message}")
+    end
+
+    def frame_overlap(model, geometry, view: :iso, projection: :parallel)
+      bounds = overlap_bounds(geometry)
+      apply_view_and_projection(model, view.to_s, projection.to_s)
+      frame_bounds(model, bounds)
+      model.active_view.invalidate if model.respond_to?(:active_view) && model.active_view.respond_to?(:invalidate)
+      { ok: true }
+    rescue StandardError => e
+      error("Overlap Focus 중 오류가 발생했습니다: #{e.message}")
     end
 
     def restore
@@ -120,25 +131,35 @@ module SeoulSpaceVerify
       selected.select { |entity| valid_entity?(entity) }.uniq
     end
 
-    def apply_camera(model, settings, frame_paths)
+    def apply_camera(model, settings, frame_paths, selection)
       view = settings.fetch(:view, :keep).to_s
       zoom = settings.fetch(:zoom, :none).to_s
-      if view == 'top' && zoom == 'frame'
-        frame_path = frame_paths.first
-        frame_top_view(model, frame_path.last, frame_path)
+      return if zoom == 'overlap'
+
+      if zoom == 'selection'
+        raise ArgumentError, 'Zoom할 선택 Entity가 없습니다.' if selection.empty?
+
+        apply_view_and_projection(model, view, settings[:projection].to_s)
+        target = selection.length == 1 ? selection.first : selection
+        model.active_view.zoom(target)
+        model.active_view.invalidate if model.active_view.respond_to?(:invalidate)
         return
       end
 
       fit_focused_view(model) if zoom == 'extents'
-      needs_action = %w[iso top front right].include?(view) || settings[:projection].to_s == 'parallel'
+      apply_view_and_projection(model, view, settings[:projection].to_s)
+      model.active_view.invalidate if model.respond_to?(:active_view) && model.active_view.respond_to?(:invalidate)
+    end
+
+    def apply_view_and_projection(model, view, projection)
+      needs_action = %w[iso top front right].include?(view) || projection == 'parallel'
       sender = @action_sender || (Sketchup if defined?(Sketchup)) if needs_action
       raise 'SketchUp View Action을 실행할 수 없습니다.' if needs_action && !sender
       sender.send_action('viewIso:') if view == 'iso'
       sender.send_action('viewTop:') if view == 'top'
       sender.send_action('viewFront:') if view == 'front'
       sender.send_action('viewRight:') if view == 'right'
-      force_parallel_projection(model, sender) if settings[:projection].to_s == 'parallel'
-      model.active_view.invalidate if model.respond_to?(:active_view) && model.active_view.respond_to?(:invalidate)
+      force_parallel_projection(model, sender) if projection == 'parallel'
     end
 
     def force_parallel_projection(model, sender)
@@ -283,62 +304,71 @@ module SeoulSpaceVerify
       nil
     end
 
-    def frame_top_view(model, entity, instance_path)
-      return unless model.respond_to?(:active_view)
+    def overlap_bounds(geometry)
+      points = Array(geometry&.fetch(:triangles, nil))
+      points = Array(geometry&.fetch(:lines, nil)) if points.empty?
+      coordinates = points.filter_map do |point|
+        next unless point.respond_to?(:x) && point.respond_to?(:y) && point.respond_to?(:z)
+
+        [point.x.to_f, point.y.to_f, point.z.to_f]
+      end
+      raise ArgumentError, 'Overlap geometry에 world-space vertex가 없습니다.' if coordinates.empty?
+
+      {
+        min: 3.times.map { |axis| coordinates.map { |point| point[axis] }.min },
+        max: 3.times.map { |axis| coordinates.map { |point| point[axis] }.max }
+      }
+    end
+
+    def frame_bounds(model, bounds)
+      raise ArgumentError, 'SketchUp View를 확인할 수 없습니다.' unless model.respond_to?(:active_view)
 
       view = model.active_view
-      points = entity_world_bounds_points(entity, instance_path)
-      spec = top_camera_spec(points, aspect: viewport_aspect(view))
-      camera = Sketchup::Camera.new(
+      spec = bounds_camera_spec(bounds, view.camera, aspect: viewport_aspect(view))
+      camera = build_camera(spec)
+      camera.height = spec[:height]
+      view.camera = camera
+    end
+
+    def bounds_camera_spec(bounds, camera, aspect:)
+      minimum = Array(bounds[:min]).map(&:to_f)
+      maximum = Array(bounds[:max]).map(&:to_f)
+      raise ArgumentError, 'Overlap bounds가 올바르지 않습니다.' unless minimum.length == 3 && maximum.length == 3
+
+      center = 3.times.map { |axis| (minimum[axis] + maximum[axis]) * 0.5 }
+      corners = [minimum[0], maximum[0]].product(
+        [minimum[1], maximum[1]],
+        [minimum[2], maximum[2]]
+      )
+      x_axis = normalize_coordinates(coordinates(camera.xaxis))
+      y_axis = normalize_coordinates(coordinates(camera.yaxis))
+      z_axis = normalize_coordinates(coordinates(camera.zaxis))
+      offsets = corners.map { |corner| coordinate_subtract(corner, center) }
+      half_width = offsets.map { |offset| coordinate_dot(offset, x_axis).abs }.max
+      half_height = offsets.map { |offset| coordinate_dot(offset, y_axis).abs }.max
+      half_depth = offsets.map { |offset| coordinate_dot(offset, z_axis).abs }.max
+      safe_aspect = aspect.to_f.positive? ? aspect.to_f : 1.0
+      height = [half_height * 2.0, half_width * 2.0 / safe_aspect, MIN_CAMERA_DISTANCE].max
+      height *= CAMERA_FRAME_MARGIN
+      distance = [half_depth * 2.0, height * 2.0, MIN_CAMERA_DISTANCE].max
+
+      {
+        eye: coordinate_add(center, coordinate_scale(z_axis, distance)),
+        target: center,
+        up: y_axis,
+        height: height
+      }
+    end
+
+    def build_camera(spec)
+      return @camera_factory.call(spec) if @camera_factory
+
+      Sketchup::Camera.new(
         Geom::Point3d.new(*spec[:eye]),
         Geom::Point3d.new(*spec[:target]),
         Geom::Vector3d.new(*spec[:up]),
         false
       )
-      camera.height = spec[:height]
-      view.camera = camera
-      view.invalidate if view.respond_to?(:invalidate)
-    end
-
-    def entity_world_bounds_points(entity, instance_path)
-      definition = entity.definition if entity.respond_to?(:definition)
-      bounds = definition.bounds if definition&.respond_to?(:bounds)
-      raise ArgumentError, 'Door Bounds를 확인할 수 없습니다.' unless bounds&.respond_to?(:corner)
-      raise ArgumentError, 'Door 변환 정보를 확인할 수 없습니다.' unless instance_path.respond_to?(:transformation)
-
-      transformation = instance_path.transformation
-      8.times.map do |index|
-        point = bounds.corner(index).transform(transformation)
-        coordinates(point)
-      end
-    end
-
-    def top_camera_spec(points, aspect:)
-      raise ArgumentError, 'Door Bounds 좌표가 부족합니다.' if points.length < 2
-
-      x_min, x_max = points.map { |point| point[0] }.minmax
-      y_min, y_max = points.map { |point| point[1] }.minmax
-      z_min, z_max = points.map { |point| point[2] }.minmax
-      target = [
-        (x_min + x_max) * 0.5,
-        (y_min + y_max) * 0.5,
-        (z_min + z_max) * 0.5
-      ]
-      safe_aspect = aspect.to_f.positive? ? aspect.to_f : 1.0
-      height = [
-        y_max - y_min,
-        (x_max - x_min) / safe_aspect,
-        MIN_CAMERA_DISTANCE
-      ].max * CAMERA_FRAME_MARGIN
-      depth = z_max - z_min
-      distance = [height * 2.0, depth * 2.0, MIN_CAMERA_DISTANCE].max
-
-      {
-        eye: [target[0], target[1], target[2] + distance],
-        target: target,
-        up: [0.0, 1.0, 0.0],
-        height: height
-      }
     end
 
     def viewport_aspect(view)
@@ -351,6 +381,29 @@ module SeoulSpaceVerify
 
     def coordinates(value)
       [value.x.to_f, value.y.to_f, value.z.to_f]
+    end
+
+    def normalize_coordinates(vector)
+      length = Math.sqrt(coordinate_dot(vector, vector))
+      raise ArgumentError, 'Camera axis의 길이가 0입니다.' if length < MIN_CAMERA_DISTANCE
+
+      coordinate_scale(vector, 1.0 / length)
+    end
+
+    def coordinate_dot(first, second)
+      first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
+    end
+
+    def coordinate_add(first, second)
+      [first[0] + second[0], first[1] + second[1], first[2] + second[2]]
+    end
+
+    def coordinate_subtract(first, second)
+      [first[0] - second[0], first[1] - second[1], first[2] - second[2]]
+    end
+
+    def coordinate_scale(vector, scale)
+      [vector[0] * scale, vector[1] * scale, vector[2] * scale]
     end
 
     def find_entity(model, entity_id)

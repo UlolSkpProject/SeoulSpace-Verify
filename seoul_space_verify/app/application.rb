@@ -796,9 +796,17 @@ module SeoulSpaceVerify
       return focus_result.merge(overlay: false) unless geometry
 
       overlay_result = overlay_service.show(model, geometry)
-      return focus_result.merge(overlay: true) if overlay_result[:ok]
+      camera_result = focus_service.frame_overlap(
+        model,
+        geometry,
+        view: settings['view'] || settings[:view] || :iso,
+        projection: settings['projection'] || settings[:projection] || :parallel
+      )
+      result = focus_result.merge(overlay: overlay_result[:ok], camera: camera_result[:ok])
+      result[:overlay_warning] = overlay_result[:message] unless overlay_result[:ok]
+      result[:camera_warning] = camera_result[:message] unless camera_result[:ok]
 
-      focus_result.merge(overlay: false, overlay_warning: overlay_result[:message])
+      result
     end
 
     def restore_model_focus

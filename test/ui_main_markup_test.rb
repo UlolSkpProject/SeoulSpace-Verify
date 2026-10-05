@@ -332,6 +332,15 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "focusCard.getAttribute('data-focus-options')"
     assert_includes script, 'global.sketchup.focusEntities('
     assert_includes script, '겹침 영역을 X-Ray로 표시'
+    overlap_options = script[/if \(pairPaths\.length > 1\).*?\n    \}/m]
+    assert_includes overlap_options, "zoom: 'overlap'"
+    assert_includes overlap_options, "view: 'iso'"
+    assert_includes overlap_options, "projection: 'parallel'"
+    refute_includes overlap_options, 'frame_paths:'
+    refute_includes overlap_options, "zoom: 'extents'"
+    grouped_options = script[/if \(issue\.code === 'reversed_face'.*?\n    \}/m]
+    assert_includes grouped_options, "zoom: 'extents'"
+    assert_includes grouped_options, "issue.code === 'reversed_face' ? 'iso' : 'keep'"
     assert_includes dialog, "dlg.add_action_callback('focusEntities') do |_context, options_json, inspection_type|"
     refute_includes dialog, "add_action_callback('focusModelGroup')"
     refute_includes dialog, "add_action_callback('focusModelFace')"
@@ -565,6 +574,11 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "if (issue.code === 'door_contact_count') {"
     assert_includes script, "visible_paths: [persistentIdPathAtDepth(path, 2)]"
     assert_includes script, "active_path: 'selection_parent'"
+    door_options = script[/if \(issue\.code === 'door_contact_count'\).*?\n    \}/m]
+    assert_includes door_options, "view: 'top'"
+    assert_includes door_options, "zoom: 'selection'"
+    assert_includes door_options, "projection: 'parallel'"
+    refute_includes door_options, 'frame_paths:'
     assert_includes script, "if (issue.code === 'door_contact_count') return '클릭하여 해당 Door가 속한 층만 표시';"
   end
 
