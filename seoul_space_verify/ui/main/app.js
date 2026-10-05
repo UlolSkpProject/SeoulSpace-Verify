@@ -82,6 +82,8 @@
     elements.solidOverlapScopes = Array.prototype.slice.call(
       document.querySelectorAll('.inspection-scope-select')
     );
+    elements.doorOverlapTolerance = document.getElementById('door-overlap-tolerance');
+    elements.doorOverlapToleranceUnit = document.getElementById('door-overlap-tolerance-unit');
     elements.buildingType = document.getElementById('building-type');
     elements.placeholder = document.getElementById('inspection-placeholder');
     elements.results = document.getElementById('inspection-results');
@@ -374,6 +376,12 @@
     }
     if (elements.buildingType && !elements.buildingType.value && payload.building_type) {
       elements.buildingType.value = payload.building_type;
+    }
+    if (elements.doorOverlapToleranceUnit && !elements.doorOverlapToleranceUnit.dataset.initialized &&
+        payload.door_overlap_tolerance_unit) {
+      elements.doorOverlapTolerance.value = String(payload.door_overlap_tolerance || 0.001);
+      elements.doorOverlapToleranceUnit.value = payload.door_overlap_tolerance_unit;
+      elements.doorOverlapToleranceUnit.dataset.initialized = 'true';
     }
     if (payload.inspection_type && inspectionTypes[payload.inspection_type]) {
       applyInspectionType(payload.inspection_type);
@@ -760,7 +768,9 @@
       ruleIds,
       type,
       overlapScopeForType(type),
-      buildingTypeFor(type)
+      buildingTypeFor(type),
+      doorOverlapToleranceForType(type).value,
+      doorOverlapToleranceForType(type).unit
     );
   }
 
@@ -831,6 +841,24 @@
     return scope ? scope.value : 'all';
   }
 
+  function doorOverlapToleranceForType(type) {
+    if (type !== 'rm' || !elements.doorOverlapTolerance || !elements.doorOverlapToleranceUnit) {
+      return { value: '', unit: '' };
+    }
+    return {
+      value: elements.doorOverlapTolerance.value,
+      unit: elements.doorOverlapToleranceUnit.value
+    };
+  }
+
+  function doorOverlapToleranceValid(type, selected) {
+    if (type !== 'rm' || selected.indexOf('door_contact') === -1) return true;
+    var tolerance = doorOverlapToleranceForType(type);
+    var number = Number(tolerance.value);
+    return tolerance.value !== '' && Number.isFinite(number) && number >= 0 &&
+      (tolerance.unit === 'mm' || tolerance.unit === 'inch');
+  }
+
   function updateRuleVisibility() {
     setOptionControlsDisabled(inspectionRunning);
   }
@@ -882,6 +910,7 @@
     var runnableExceptBuildingType = chosenTypes.length > 0 && chosenTypes.every(function (type) {
       var selected = selectedRuleIds(type);
       if (!roleReady(type) || selected.length === 0) return false;
+      if (!doorOverlapToleranceValid(type, selected)) return false;
       if (type === 'rm' && selected.indexOf('rm_modeling_overlap') !== -1) {
         if (!targetSelections.modeling) return false;
       }
@@ -897,6 +926,7 @@
     elements.inspect.classList.toggle('selection-required', promptForBuildingType);
     elements.inspect.setAttribute('aria-disabled', String(!runnable));
     updateOverlapScopeControl();
+    updateDoorToleranceControl();
     updateBuildingTypeControl();
   }
 
@@ -911,7 +941,16 @@
     });
     updateModelingDependentDescriptions();
     updateOverlapScopeControl();
+    updateDoorToleranceControl();
     updateBuildingTypeControl();
+  }
+
+  function updateDoorToleranceControl() {
+    if (!elements.doorOverlapTolerance || !elements.doorOverlapToleranceUnit) return;
+    var rule = document.getElementById('check-rm-door-contact');
+    var disabled = inspectionRunning || !roleReady('rm') || !inspectionTypeSelected('rm') || !rule.checked;
+    elements.doorOverlapTolerance.disabled = disabled;
+    elements.doorOverlapToleranceUnit.disabled = disabled;
   }
 
   function updateBuildingTypeControl() {
@@ -1125,51 +1164,19 @@
       ? issue.focus_pid_paths.filter(Boolean)
       : [];
     var focusable = isFocusableIssue(issue) && (issue.focus_pid_path || pairPaths.length > 1);
-    var groupedEntityFocus = isGroupedEntityFocusIssue(issue);
-    var solidGroupFocusable = isSolidGroupIssue(issue);
     var rowClass = 'issue-row' + (focusable ? ' focus-card' : '');
     var focusAttribute = '';
     var focusTitle = '';
     var tagTreeIssue = isTagIssue(issue);
 
-    if (focusable && pairPaths.length > 1) {
-      focusAttribute = ' data-focus-paths="' + escapeHtml(pairPaths.join('|')) + '"';
-      focusTitle = '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시';
-    } else if (focusable) {
+    if (focusable && tagTreeIssue) {
       focusAttribute = ' data-focus-path="' + escapeHtml(issue.focus_pid_path) + '"';
-      if (issue.code === 'door_contact_count') {
-        focusAttribute += ' data-focus-mode="rm_floor"';
-        focusTitle = '클릭하여 해당 Door가 속한 층만 표시';
-      } else if (issue.code === 'reversed_face') {
-        focusAttribute += ' data-focus-mode="group_face_selection"';
-        focusAttribute += ' data-focus-entity-ids="' +
-          escapeHtml(focusEntityIdsForIssue(issue).join('|')) + '"';
-        focusTitle = '클릭하여 해당 Solid Entity에 Focus하고 뒤집힌 Face 선택';
-      } else if (groupedEntityFocus) {
-        focusAttribute += ' data-focus-mode="group_entities"';
-        var focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
-          ? issue.entity_ids
-          : [issue.entity_id];
-        focusAttribute += ' data-focus-entity-ids="' +
-          escapeHtml(focusEntityIds.map(String).join('|')) + '"';
-        if (issue.code === 'raw_geometry') {
-          focusTitle = '클릭하여 해당 Group의 Raw-Geometry만 표시';
-        } else if (issue.code === 'back_face_material') {
-          focusTitle = '클릭하여 해당 Group의 뒷면 재질 오류 Face만 표시';
-        } else {
-          focusTitle = '클릭하여 해당 Group의 재질 누락 Face만 표시';
-        }
-      } else if (solidGroupFocusable) {
-        focusAttribute += ' data-focus-mode="solid_group"';
-        focusTitle = '클릭하여 해당 말단 Entity Focus · 나머지 모델 숨기기';
-      } else {
-        focusTitle = '클릭하여 해당 Group Focus';
-      }
-      if (tagTreeIssue) {
-        focusAttribute += ' data-tag-tree="true"';
-        focusAttribute += ' data-tag-tree-mode="' + tagTreeMode(issue) + '"';
-        focusTitle = '클릭하여 대상의 Tag Tree 구조 확인';
-      }
+      focusAttribute += ' data-tag-tree="true"';
+      focusAttribute += ' data-tag-tree-mode="' + tagTreeMode(issue) + '"';
+      focusTitle = '클릭하여 대상의 Tag Tree 구조 확인';
+    } else if (focusable) {
+      focusAttribute = focusOptionsAttribute(focusOptionsForIssue(issue));
+      focusTitle = focusTitleForIssue(issue);
     }
 
     var pathMarkup = Array.isArray(issue.placements) && issue.placements.length > 1
@@ -1257,30 +1264,19 @@
 
   function componentPlacementsMarkup(issue) {
     var visiblePlacements = issue.placements.slice(0, 25);
-    var focusMode = 'solid_group';
-    var focusEntityIds = [];
-    if (issue.code === 'reversed_face') {
-      focusMode = 'group_face_selection';
-      focusEntityIds = focusEntityIdsForIssue(issue);
-    } else if (isGroupedEntityFocusIssue(issue)) {
-      focusMode = 'group_entities';
-      focusEntityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
-        ? issue.entity_ids.map(String)
-        : [String(issue.entity_id)];
-    } else if (['soft_edge', 'unnecessary_edge'].indexOf(issue.code) !== -1) {
-      focusMode = 'group_entities';
-      focusEntityIds = [String(issue.entity_id)];
-    }
+    var interactive = isFocusableIssue(issue) && !isTagIssue(issue);
     var placements = visiblePlacements.map(function (placement, index) {
-      return [
-        '<button class="component-placement" type="button" data-instance-path="',
-        escapeHtml(placement.focus_pid_path || ''), '" data-focus-mode="',
-        escapeHtml(focusMode), '" data-focus-entity-ids="',
-        escapeHtml(focusEntityIds.join('|')), '">',
+      var content = [
         '<span class="component-placement-index">', escapeHtml(String(index + 1)), '</span>',
         '<span class="component-placement-path">', escapeHtml(placement.path), '</span>',
-        '<span class="component-placement-id">ID ', escapeHtml(String(placement.entity_id)), '</span>',
-        '</button>'
+        '<span class="component-placement-id">ID ', escapeHtml(String(placement.entity_id)), '</span>'
+      ].join('');
+      if (!interactive) return '<div class="component-placement">' + content + '</div>';
+
+      var options = focusOptionsForIssue(issue, placement.focus_pid_path || '');
+      return [
+        '<button class="component-placement" type="button"', focusOptionsAttribute(options), '>',
+        content, '</button>'
       ].join('');
     }).join('');
     var total = Number(issue.instance_count || issue.placements.length);
@@ -1300,8 +1296,85 @@
     ].join('');
   }
 
-  function focusEntityIdsForIssue(issue) {
-    return Array.isArray(issue.entity_ids) ? issue.entity_ids.map(String) : [];
+  function focusOptionsAttribute(options) {
+    return options
+      ? ' data-focus-options="' + escapeHtml(JSON.stringify(options)) + '"'
+      : '';
+  }
+
+  function persistentIdPathAtDepth(path, depth) {
+    return String(path || '').split('.').filter(Boolean).slice(0, depth).join('.');
+  }
+
+  function focusOptionsForIssue(issue, placementPath) {
+    var path = placementPath || issue.focus_pid_path || '';
+    var pairPaths = Array.isArray(issue.focus_pid_paths)
+      ? issue.focus_pid_paths.filter(Boolean)
+      : [];
+    if (pairPaths.length > 1) {
+      return {
+        visible_paths: pairPaths,
+        frame_paths: pairPaths,
+        hide_others: true,
+        active_path: 'keep',
+        view: 'iso',
+        zoom: 'extents',
+        projection: 'parallel',
+        xray: true,
+        overlap: true
+      };
+    }
+    if (!path || isTagIssue(issue)) return null;
+
+    if (issue.code === 'door_contact_count') {
+      return {
+        visible_paths: [persistentIdPathAtDepth(path, 2)],
+        selection_paths: [path],
+        frame_paths: [path],
+        hide_others: true,
+        active_path: 'selection_parent',
+        view: 'top',
+        zoom: 'frame',
+        projection: 'parallel',
+        reveal_visible_subtrees: true
+      };
+    }
+
+    if (issue.code === 'reversed_face' || isGroupedEntityFocusIssue(issue)) {
+      var entityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
+        ? issue.entity_ids.map(String)
+        : [String(issue.entity_id)];
+      return {
+        visible_paths: [path],
+        selection_entity_ids: entityIds,
+        frame_paths: [path],
+        hide_others: true,
+        active_path: path,
+        view: issue.code === 'reversed_face' ? 'iso' : 'keep',
+        zoom: 'extents',
+        projection: issue.code === 'reversed_face' ? 'parallel' : 'keep'
+      };
+    }
+
+    return {
+      visible_paths: [path],
+      frame_paths: [path],
+      hide_others: true,
+      active_path: path,
+      view: 'keep',
+      zoom: 'extents',
+      projection: 'keep'
+    };
+  }
+
+  function focusTitleForIssue(issue) {
+    if (issue.code === 'door_contact_count') return '클릭하여 해당 Door가 속한 층만 표시';
+    if (issue.code === 'reversed_face') return '클릭하여 해당 Solid를 표시하고 뒤집힌 Face 선택';
+    if (issue.code === 'solid_overlap' || issue.code.indexOf('rm_modeling_overlap_') === 0) {
+      return '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시';
+    }
+    if (isGroupedEntityFocusIssue(issue)) return '클릭하여 소유 Group을 표시하고 오류 Entity 선택';
+    return '클릭하여 해당 Entity만 표시';
   }
 
   function isGroupedEntityFocusIssue(issue) {
@@ -1909,7 +1982,7 @@
       openTagTreeModal(tagTreeCard);
       return;
     }
-    var componentPlacement = target ? target.closest('.component-placement[data-instance-path]') : null;
+    var componentPlacement = target ? target.closest('.component-placement[data-focus-options]') : null;
     if (componentPlacement) {
       if (componentPlacement.classList.contains('focused')) {
         restoreFocusIfActive();
@@ -1919,18 +1992,14 @@
       clearFocusVisual();
       componentPlacement.classList.add('focused');
       focusActive = true;
-      var placementEntityIds = String(
-        componentPlacement.getAttribute('data-focus-entity-ids') || ''
-      ).split('|').filter(Boolean);
-      global.sketchup.focusModelGroup(
-        componentPlacement.getAttribute('data-instance-path'),
-        componentPlacement.getAttribute('data-focus-mode') || 'solid_group',
-        placementEntityIds
+      global.sketchup.focusEntities(
+        componentPlacement.getAttribute('data-focus-options'),
+        activeInspectionType
       );
       return;
     }
     var focusCard = target
-      ? target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths]')
+      ? target.closest('.focus-card[data-focus-options]')
       : null;
 
     if (focusCard && !cardAction) {
@@ -1942,23 +2011,10 @@
       clearFocusVisual();
       focusCard.classList.add('focused');
       focusActive = true;
-      if (focusCard.hasAttribute('data-focus-paths')) {
-        global.sketchup.focusModelGroups(
-          focusCard.getAttribute('data-focus-paths').split('|').filter(Boolean),
-          activeInspectionType
-        );
-      } else if (focusCard.hasAttribute('data-focus-entity-id')) {
-        global.sketchup.focusModelFace(
-          focusCard.getAttribute('data-focus-path'),
-          focusCard.getAttribute('data-focus-entity-id')
-        );
-      } else {
-        global.sketchup.focusModelGroup(
-          focusCard.getAttribute('data-focus-path'),
-          focusCard.getAttribute('data-focus-mode') || '',
-          (focusCard.getAttribute('data-focus-entity-ids') || '').split('|').filter(Boolean)
-        );
-      }
+      global.sketchup.focusEntities(
+        focusCard.getAttribute('data-focus-options'),
+        activeInspectionType
+      );
       return;
     }
 
@@ -1970,7 +2026,9 @@
     if (!focusActive) return;
 
     var target = event.target instanceof Element ? event.target : null;
-    if (target && target.closest('.focus-card[data-focus-path], .focus-card[data-focus-paths], .component-placement[data-instance-path]')) return;
+    if (target && target.closest(
+      '.focus-card[data-focus-options], .focus-card[data-tag-tree="true"], .component-placement[data-focus-options]'
+    )) return;
 
     restoreFocusIfActive();
   }
@@ -2117,6 +2175,11 @@
       );
     });
     elements.inspectionRuleInputs.forEach(function (input) {
+      input.addEventListener('change', updateInspectionOptions);
+    });
+    [elements.doorOverlapTolerance, elements.doorOverlapToleranceUnit].forEach(function (input) {
+      if (!input) return;
+      input.addEventListener('input', updateInspectionOptions);
       input.addEventListener('change', updateInspectionOptions);
     });
     if (elements.buildingType) {

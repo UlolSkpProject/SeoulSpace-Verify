@@ -68,6 +68,52 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     assert @inspector.adjacent_snapshots?(first, within_tolerance)
   end
 
+  def test_prepare_uses_dynamic_tolerances_for_native_and_ruby_paths
+    received = nil
+    bridge = Object.new
+    bridge.define_singleton_method(:available?) { false }
+    bridge.define_singleton_method(:start_check) do |length_tolerance, normal_tolerance|
+      received = [length_tolerance, normal_tolerance]
+    end
+    inspector = SeoulSpaceVerify::RmDoorAdjacencyInspector.new(bridge)
+    catalog = Object.new
+    catalog.define_singleton_method(:parse_tag) { |_tag_name| nil }
+    inspector.prepare(
+      [],
+      catalog: catalog,
+      building_type: 'subway',
+      length_tolerance: 0.002,
+      normal_tolerance: 0.000002
+    )
+
+    first = snapshot(
+      bounds_min: [0.0, 0.0, 0.0],
+      bounds_max: [1.0, 1.0, 1.0],
+      face: vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0])
+    )
+    within_dynamic_tolerance = snapshot(
+      bounds_min: [1.0015, 0.0, 0.0],
+      bounds_max: [2.0015, 1.0, 1.0],
+      face: vertical_face(1.0015, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    )
+
+    assert inspector.adjacent_snapshots?(first, within_dynamic_tolerance)
+    inspector.start_native_check
+    assert_equal [0.002, 0.000002], received
+  end
+
+  def test_prepare_rejects_invalid_dynamic_tolerance
+    catalog = Object.new
+    catalog.define_singleton_method(:parse_tag) { |_tag_name| nil }
+
+    assert_raises(ArgumentError) do
+      @inspector.prepare([], catalog: catalog, building_type: 'subway', length_tolerance: -0.001)
+    end
+    assert_raises(ArgumentError) do
+      @inspector.prepare([], catalog: catalog, building_type: 'subway', normal_tolerance: Float::NAN)
+    end
+  end
+
   def test_sweep_and_prune_only_returns_aabb_candidates
     door = entry('door', [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
     touching = entry('touching', [1.0, 0.0, 0.0], [2.0, 1.0, 1.0])

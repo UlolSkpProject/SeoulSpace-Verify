@@ -11,6 +11,7 @@ require_relative '../inspectors/unused_items_inspector'
 
 module SeoulSpaceVerify
   class Application
+    DEFAULT_DOOR_OVERLAP_TOLERANCE = 0.001
     INSPECTION_TYPES = {
       'modeling' => 'Modeling',
       'rm' => 'RM',
@@ -221,6 +222,8 @@ module SeoulSpaceVerify
         inspection_type: type,
         model_filename: model_filename(model),
         building_type: ModelBuildingType.from_model(model),
+        door_overlap_tolerance: DEFAULT_DOOR_OVERLAP_TOLERANCE,
+        door_overlap_tolerance_unit: model_door_tolerance_unit(model),
         selection: root && entity_summary(root),
         targets: target_summaries(model),
         message: (root || type == 'modeling') ? nil : "#{label} Group을 지정하세요."
@@ -233,7 +236,9 @@ module SeoulSpaceVerify
       rule_ids = nil,
       inspection_type = nil,
       overlap_scope = 'all',
-      building_type = nil
+      building_type = nil,
+      door_tolerance = nil,
+      door_tolerance_unit = nil
     )
       @inspection_type = normalize_inspection_type(inspection_type)
       @overlap_scope = normalize_overlap_scope(overlap_scope)
@@ -284,6 +289,13 @@ module SeoulSpaceVerify
       if door_contact && @inspection_type != 'rm'
         return selection_error('Door 검사는 RM 검사에서만 사용할 수 있습니다.')
       end
+      adjacency_length_tolerance = if door_contact
+                                     door_tolerance_inches(
+                                       door_tolerance,
+                                       door_tolerance_unit,
+                                       Sketchup.active_model
+                                     )
+                                   end
       tag_check = @inspection_type != 'bounding_box' && selected_rule_ids.include?('tag')
       building_type = normalize_building_type(building_type) if rm_modeling_overlap || door_contact || tag_check
       bounding_box_model_bounds = selected_rule_ids.include?('bounding_box_model_bounds')
@@ -318,7 +330,14 @@ module SeoulSpaceVerify
           reference_path,
           building_type
         ]
-        @inspection_session = @inspector.begin_inspection(*inspection_arguments)
+        @inspection_session = if door_contact
+                                @inspector.begin_inspection(
+                                  *inspection_arguments,
+                                  adjacency_length_tolerance: adjacency_length_tolerance
+                                )
+                              else
+                                @inspector.begin_inspection(*inspection_arguments)
+                              end
       end
       @inspected_root = root
       @inspection_rule_ids = selected_rule_ids
@@ -340,6 +359,8 @@ module SeoulSpaceVerify
         inspection_type: @inspection_type,
         overlap_scope: @overlap_scope,
         building_type: building_type,
+        door_overlap_tolerance: door_contact ? door_tolerance : nil,
+        door_overlap_tolerance_unit: door_contact ? door_tolerance_unit : nil,
         selections: selection_state[:selections]
       }
     rescue LoadError, StandardError => e
@@ -758,32 +779,19 @@ module SeoulSpaceVerify
     end
 
 
-    def focus_model_group(persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
+    def focus_entities(options, inspection_type = nil)
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
+      settings = options.respond_to?(:each_pair) ? options : {}
       overlay_service.clear
-      focus_service.focus(model, persistent_id_path, focus_mode, focus_entity_ids)
-    end
-
-    def focus_model_face(persistent_id_path, entity_id)
-      model = Sketchup.active_model
-      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
-
-      overlay_service.clear
-      focus_service.focus_face(model, persistent_id_path, entity_id)
-    end
-
-    def focus_model_groups(persistent_id_paths, inspection_type = nil)
-      model = Sketchup.active_model
-      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
-
-      overlay_service.clear
-      focus_result = focus_service.focus_pair(model, persistent_id_paths)
+      focus_result = focus_service.focus_entities(model, settings)
       return focus_result unless focus_result[:ok]
+      return focus_result unless settings['overlap'] || settings[:overlap]
 
+      paths = Array(settings['visible_paths'] || settings[:visible_paths])
       if @inspector.respond_to?(:overlap_geometry)
-        geometry = @inspector.overlap_geometry(persistent_id_paths, inspection_type)
+        geometry = @inspector.overlap_geometry(paths, inspection_type)
       end
       return focus_result.merge(overlay: false) unless geometry
 
@@ -1343,6 +1351,32 @@ module SeoulSpaceVerify
       return 'subway' if %w[subway 지하철].include?(value)
 
       raise ArgumentError, '공간 구분을 선택하세요.'
+    end
+
+    def model_door_tolerance_unit(model)
+      units = model.options['UnitsOptions'] if model.respond_to?(:options)
+      length_unit = units['LengthUnit'].to_i if units
+      [2, 3, 4].include?(length_unit) ? 'mm' : 'inch'
+    rescue StandardError
+      'inch'
+    end
+
+    def door_tolerance_inches(value, unit, model)
+      selected_unit = unit.to_s.downcase
+      selected_unit = model_door_tolerance_unit(model) if selected_unit.empty?
+      raise ArgumentError, 'Door overlap tolerance 단위는 mm 또는 inch여야 합니다.' unless %w[mm inch].include?(selected_unit)
+
+      raw_value = value.to_s.strip
+      tolerance = raw_value.empty? ? DEFAULT_DOOR_OVERLAP_TOLERANCE : Float(raw_value)
+      unless tolerance.finite? && tolerance >= 0.0
+        raise ArgumentError, 'Door overlap tolerance는 0 이상의 숫자여야 합니다.'
+      end
+
+      selected_unit == 'mm' ? tolerance / 25.4 : tolerance
+    rescue TypeError, ArgumentError => error
+      raise error if error.message.start_with?('Door overlap tolerance')
+
+      raise ArgumentError, 'Door overlap tolerance는 0 이상의 숫자여야 합니다.'
     end
 
     def inspection_label(inspection_type = @inspection_type)

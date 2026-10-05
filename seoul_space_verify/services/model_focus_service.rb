@@ -8,146 +8,44 @@ module SeoulSpaceVerify
     DRAW_HIDDEN_GEOMETRY_KEYS = %w[ROPDrawHiddenGeometry DrawHiddenGeometry].freeze
     XRAY_KEY = 'ModelTransparency'.freeze
     CAMERA_FRAME_MARGIN = 1.25
-    VECTOR_EPSILON = 1.0e-9
     MIN_CAMERA_DISTANCE = 1.0e-4
 
     def initialize(action_sender: nil)
       @action_sender = action_sender
     end
 
-    def focus(model, persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
-      return error('Focus할 Group 경로가 없습니다.') if persistent_id_path.to_s.empty?
+    def focus_entities(model, options)
+      settings = symbolize_keys(options)
+      path_cache = {}
+      visible_paths = resolve_paths(model, settings[:visible_paths], path_cache)
+      return error('표시할 Entity 경로가 없습니다.') if visible_paths.empty?
 
       remember_state(model)
       reset_current_focus(model)
-      instance_path = model.instance_path_from_pid_path(persistent_id_path.to_s)
-      unless instance_path
-        restore
-        return error('Focus할 Group을 찾을 수 없습니다.')
+      isolate_paths(model, visible_paths, xray: truthy?(settings[:xray])) if truthy?(settings.fetch(:hide_others, true))
+      if truthy?(settings[:reveal_visible_subtrees])
+        Array(visible_paths).each { |path| show_instance_subtree(path.last) }
       end
 
-      if focus_mode.to_s == 'instance_selection'
-        entities = instance_path.to_a
-        target = entities.last
-        unless component_instance?(target)
-          restore
-          return error('선택할 Component Instance를 찾을 수 없습니다.')
-        end
-
-        parent_path = entities[0...-1]
-        model.active_path = parent_path.empty? ? nil : parent_path
-        model.selection.clear
-        model.selection.add([target])
-        return { ok: true }
-      end
-
-      model.active_path = instance_path
-      case focus_mode.to_s
-      when 'rm_floor'
-        entities = instance_path.to_a
-        if entities.length < 2
-          restore
-          return error('Door가 속한 층 Group을 찾을 수 없습니다.')
-        end
-
-        isolate_paths(model, [entities.first(2)], xray: false)
-        show_subtree(entities[1])
-        select_path_target(model, entities)
-        frame_top_view(model, entities.last, instance_path)
-      when 'solid_group'
-        model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
-        set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
-        fit_focused_view(model)
-      when 'group_face_selection'
-        model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
+      active_path = resolve_active_path(model, settings, visible_paths, path_cache)
+      model.active_path = active_path
+      if truthy?(settings.fetch(:hide_others, true))
         set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
         set_focus_rendering_options(model, DRAW_HIDDEN_GEOMETRY_KEYS, false)
-        targets = active_entities_by_id(model, focus_entity_ids)
-        faces = targets.select { |entity| face?(entity) }
-        expected_count = Array(focus_entity_ids).map(&:to_s).reject(&:empty?).uniq.length
-        if faces.length != expected_count
-          restore
-          return error('Focus할 Group 내부의 뒤집힌 Face를 찾을 수 없습니다.')
-        end
-
-        model.selection.clear
-        model.selection.add(faces)
-        fit_isometric_view(model)
-      when 'group_entities'
-        model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
-        set_focus_rendering_options(model, DRAW_HIDDEN_OBJECT_KEYS, false)
-        set_focus_rendering_options(model, DRAW_HIDDEN_GEOMETRY_KEYS, false)
-        targets = active_entities_by_id(model, focus_entity_ids)
-        if targets.empty?
-          restore
-          return error('Focus할 Group 내부 오류 Entity를 찾을 수 없습니다.')
-        end
-
-        isolate_active_entities(model, targets)
-        fit_focused_view(model)
       end
 
+      selection = resolve_selection(model, settings, visible_paths, path_cache)
+      selection.each { |entity| show_entity(entity) }
+      model.selection.clear if model.respond_to?(:selection)
+      model.selection.add(selection) if model.respond_to?(:selection) && !selection.empty?
+
+      frame_paths = resolve_paths(model, settings[:frame_paths], path_cache)
+      frame_paths = visible_paths if frame_paths.empty?
+      apply_camera(model, settings, frame_paths)
       { ok: true }
     rescue StandardError => e
       restore
-      error("Group Focus 중 오류가 발생했습니다: #{e.message}")
-    end
-
-    def focus_face(model, persistent_id_path, entity_id)
-      return error('Focus할 Group 경로가 없습니다.') if persistent_id_path.to_s.empty?
-      return error('Focus할 Face ID가 없습니다.') if entity_id.to_s.empty?
-
-      remember_state(model)
-      reset_current_focus(model)
-      instance_path = model.instance_path_from_pid_path(persistent_id_path.to_s)
-      unless instance_path
-        restore
-        return error('Focus할 Group을 찾을 수 없습니다.')
-      end
-
-      model.active_path = instance_path
-      model.rendering_options[HIDE_REST_OF_MODEL_KEY] = true
-      face = find_entity(model, entity_id)
-      unless face?(face)
-        restore
-        return error('Focus할 Face를 찾을 수 없습니다.')
-      end
-
-      model.selection.clear
-      model.selection.add([face])
-      frame_face(model, face, instance_path)
-
-      { ok: true }
-    rescue StandardError => e
-      restore
-      error("Face Focus 중 오류가 발생했습니다: #{e.message}")
-    end
-
-    def focus_pair(model, persistent_id_paths)
-      paths = Array(persistent_id_paths).map(&:to_s).reject(&:empty?).uniq
-      return error('Focus할 Solid Entity 경로가 부족합니다.') if paths.length < 2
-
-      remember_state(model)
-      reset_current_focus(model)
-      instance_paths = paths.map { |path| model.instance_path_from_pid_path(path) }
-      if instance_paths.any?(&:nil?)
-        restore
-        return error('Focus할 Solid Entity를 찾을 수 없습니다.')
-      end
-
-      entity_paths = instance_paths.map(&:to_a)
-      if entity_paths.any?(&:empty?)
-        restore
-        return error('Focus할 Solid Entity 경로가 올바르지 않습니다.')
-      end
-
-      isolate_paths(model, entity_paths)
-      fit_isometric_view(model)
-
-      { ok: true }
-    rescue StandardError => e
-      restore
-      error("Solid Entity Focus 중 오류가 발생했습니다: #{e.message}")
+      error("Model Focus 중 오류가 발생했습니다: #{e.message}")
     end
 
     def restore
@@ -171,6 +69,84 @@ module SeoulSpaceVerify
     end
 
     private
+
+    def symbolize_keys(value)
+      return {} unless value.respond_to?(:each_pair)
+
+      value.each_pair.each_with_object({}) { |(key, entry), result| result[key.to_sym] = entry }
+    end
+
+    def truthy?(value)
+      value == true || value.to_s == 'true'
+    end
+
+    def resolve_paths(model, paths, cache = {})
+      Array(paths).map(&:to_s).reject(&:empty?).uniq.map do |path|
+        entities = cache[path]
+        unless entities
+          instance_path = model.instance_path_from_pid_path(path)
+          entities = instance_path.to_a if instance_path&.respond_to?(:to_a)
+          cache[path] = entities if entities
+        end
+        raise ArgumentError, "Entity 경로를 찾을 수 없습니다: #{path}" if entities.nil? || entities.empty?
+
+        entities
+      end
+    end
+
+    def resolve_active_path(model, settings, visible_paths, cache)
+      value = settings[:active_path].to_s
+      return duplicate_path(@original_active_path) if value.empty? || value == 'keep'
+      return visible_paths.first.dup if value == 'visible'
+      return visible_paths.first[0...-1] if value == 'parent'
+      if value == 'selection_parent'
+        selection_paths = resolve_paths(model, settings[:selection_paths], cache)
+        return selection_paths.first[0...-1] unless selection_paths.empty?
+      end
+
+      resolve_paths(model, [value], cache).first
+    end
+
+    def resolve_selection(model, settings, visible_paths, cache)
+      selected = resolve_paths(model, settings[:selection_paths], cache).map(&:last)
+      selected.concat(visible_paths.map(&:last)) if truthy?(settings[:select_visibles])
+      ids = Array(settings[:selection_entity_ids]).map(&:to_s).reject(&:empty?).uniq
+      resolved_ids = active_entities_by_id(model, ids)
+      resolved_ids.concat(ids.filter_map { |id| find_entity(model, id) }) if resolved_ids.length < ids.length
+      resolved_ids.uniq!
+      raise ArgumentError, '선택할 오류 Entity를 찾을 수 없습니다.' if resolved_ids.length != ids.length
+
+      selected.concat(resolved_ids)
+      selected.select { |entity| valid_entity?(entity) }.uniq
+    end
+
+    def apply_camera(model, settings, frame_paths)
+      view = settings.fetch(:view, :keep).to_s
+      zoom = settings.fetch(:zoom, :none).to_s
+      if view == 'top' && zoom == 'frame'
+        frame_path = frame_paths.first
+        frame_top_view(model, frame_path.last, frame_path)
+        return
+      end
+
+      fit_focused_view(model) if zoom == 'extents'
+      needs_action = %w[iso top front right].include?(view) || settings[:projection].to_s == 'parallel'
+      sender = @action_sender || (Sketchup if defined?(Sketchup)) if needs_action
+      raise 'SketchUp View Action을 실행할 수 없습니다.' if needs_action && !sender
+      sender.send_action('viewIso:') if view == 'iso'
+      sender.send_action('viewTop:') if view == 'top'
+      sender.send_action('viewFront:') if view == 'front'
+      sender.send_action('viewRight:') if view == 'right'
+      force_parallel_projection(model, sender) if settings[:projection].to_s == 'parallel'
+      model.active_view.invalidate if model.respond_to?(:active_view) && model.active_view.respond_to?(:invalidate)
+    end
+
+    def force_parallel_projection(model, sender)
+      return unless model.respond_to?(:active_view)
+
+      camera = model.active_view.camera if model.active_view.respond_to?(:camera)
+      sender.send_action(10_519) if camera&.respond_to?(:perspective?) && camera.perspective?
+    end
 
     def remember_state(model)
       return if @model.equal?(model)
@@ -202,18 +178,12 @@ module SeoulSpaceVerify
         path.each_cons(2) { |parent, child| keep_children[parent] << child }
       end
 
-      hide_except(model.entities, entity_paths.map(&:first))
+      root_entities = model.entities if model.respond_to?(:entities)
+      hide_container_branches(root_entities, entity_paths.map(&:first))
       keep_children.each do |parent, children|
-        hide_except(contained_entities(parent), children)
+        hide_container_branches(contained_entities(parent), children)
       end
       entity_paths.flatten.uniq.each { |entity| show_entity(entity) }
-      model.selection.clear if model.respond_to?(:selection)
-    end
-
-    def isolate_active_entities(model, targets)
-      entities = model.active_entities if model.respond_to?(:active_entities)
-      hide_except(entities, targets)
-      Array(targets).each { |entity| show_entity(entity) }
       model.selection.clear if model.respond_to?(:selection)
     end
 
@@ -227,10 +197,10 @@ module SeoulSpaceVerify
       end
     end
 
-    def hide_except(entities, kept_entities)
+    def hide_container_branches(entities, kept_entities)
       kept = Array(kept_entities)
       Array(entities&.to_a).each do |entity|
-        next if kept.include?(entity)
+        next if kept.include?(entity) || !group_or_component_instance?(entity)
 
         set_hidden(entity, true)
       end
@@ -253,25 +223,15 @@ module SeoulSpaceVerify
       layer.visible = true
     end
 
-    def show_subtree(entity, visited = {})
-      return unless entity
+    def show_instance_subtree(entity, visited = {})
+      return unless group_or_component_instance?(entity)
       return if visited[entity.object_id]
 
       visited[entity.object_id] = true
       show_entity(entity)
       Array(contained_entities(entity)&.to_a).each do |child|
-        show_entity(child)
-        show_subtree(child, visited) if contained_entities(child)
+        show_instance_subtree(child, visited) if group_or_component_instance?(child)
       end
-    end
-
-    def select_path_target(model, entities)
-      parent_path = entities[0...-1]
-      model.active_path = parent_path.empty? ? nil : parent_path
-      return unless model.respond_to?(:selection)
-
-      model.selection.clear
-      model.selection.add([entities.last])
     end
 
     def set_hidden(entity, hidden)
@@ -321,20 +281,6 @@ module SeoulSpaceVerify
       view.invalidate if view.respond_to?(:invalidate)
     rescue StandardError
       nil
-    end
-
-    def fit_isometric_view(model)
-      return unless model.respond_to?(:active_view)
-
-      fit_focused_view(model)
-      view = model.active_view
-      return unless view
-
-      sender = @action_sender || Sketchup
-      sender.send_action('viewIso:')
-      camera = view.camera if view.respond_to?(:camera)
-      sender.send_action(10_519) if camera&.respond_to?(:perspective?) && camera.perspective?
-      view.invalidate if view.respond_to?(:invalidate)
     end
 
     def frame_top_view(model, entity, instance_path)
@@ -395,141 +341,6 @@ module SeoulSpaceVerify
       }
     end
 
-    def frame_face(model, face, instance_path)
-      view = model.active_view
-      current_camera = view.camera
-      world_points, world_normal = face_world_geometry(face, instance_path)
-      spec = face_camera_spec(
-        world_points,
-        world_normal,
-        perspective: current_camera.perspective?,
-        fov: current_camera.fov,
-        fov_is_height: current_camera.respond_to?(:fov_is_height?) && current_camera.fov_is_height?,
-        aspect: viewport_aspect(view)
-      )
-
-      camera = Sketchup::Camera.new(
-        Geom::Point3d.new(*spec[:eye]),
-        Geom::Point3d.new(*spec[:target]),
-        Geom::Vector3d.new(*spec[:up]),
-        spec[:perspective],
-        spec[:fov]
-      )
-      if spec[:perspective]
-        camera.aspect_ratio = 0.0 if camera.respond_to?(:aspect_ratio=)
-      else
-        camera.height = spec[:height]
-      end
-
-      view.camera = camera
-      view.invalidate if view.respond_to?(:invalidate)
-    end
-
-    def face_world_geometry(face, instance_path)
-      local_points = face.outer_loop.vertices.map(&:position)
-      raise ArgumentError, 'Face 꼭짓점이 부족합니다.' if local_points.length < 3
-
-      origin = local_points.first
-      second_index = (1...local_points.length).find do |index|
-        (local_points[index] - origin).length > VECTOR_EPSILON
-      end
-      third_index = (1...local_points.length).find do |index|
-        next false if index == second_index
-
-        first_edge = local_points[second_index] - origin
-        second_edge = local_points[index] - origin
-        first_edge.cross(second_edge).length > VECTOR_EPSILON
-      end
-      raise ArgumentError, 'Face 평면을 계산할 수 없습니다.' unless second_index && third_index
-
-      transformation = instance_path.transformation
-      transformed = local_points.map { |point| point.transform(transformation) }
-      world_normal = (transformed[second_index] - transformed.first).cross(
-        transformed[third_index] - transformed.first
-      )
-      transformed_face_normal = face.normal.transform(transformation)
-      world_normal.reverse! if coordinate_dot(coordinates(world_normal), coordinates(transformed_face_normal)).negative?
-
-      [
-        transformed.map { |point| coordinates(point) },
-        normalize_coordinates(coordinates(world_normal))
-      ]
-    end
-
-    def face_camera_spec(points, normal, perspective:, fov:, fov_is_height:, aspect:)
-      raise ArgumentError, 'Face 좌표가 부족합니다.' if points.length < 3
-
-      normal = normalize_coordinates(normal)
-      up = reject_axis([0.0, 0.0, 1.0], normal)
-      up = reject_axis([0.0, 1.0, 0.0], normal) if coordinate_length(up) < VECTOR_EPSILON
-      up = reject_axis([1.0, 0.0, 0.0], normal) if coordinate_length(up) < VECTOR_EPSILON
-      up = normalize_coordinates(up)
-
-      direction = coordinate_scale(normal, -1.0)
-      right = normalize_coordinates(coordinate_cross(direction, up))
-      up = normalize_coordinates(coordinate_cross(right, direction))
-      if up[2] < -VECTOR_EPSILON
-        up = coordinate_scale(up, -1.0)
-        right = normalize_coordinates(coordinate_cross(direction, up))
-      end
-      up[2] = 0.0 if up[2].abs < VECTOR_EPSILON
-
-      origin = points.first
-      offsets = points.map { |point| coordinate_subtract(point, origin) }
-      horizontal = offsets.map { |offset| coordinate_dot(offset, right) }
-      vertical = offsets.map { |offset| coordinate_dot(offset, up) }
-      horizontal_min, horizontal_max = horizontal.minmax
-      vertical_min, vertical_max = vertical.minmax
-      horizontal_mid = (horizontal_min + horizontal_max) * 0.5
-      vertical_mid = (vertical_min + vertical_max) * 0.5
-      target = coordinate_add(
-        origin,
-        coordinate_add(
-          coordinate_scale(right, horizontal_mid),
-          coordinate_scale(up, vertical_mid)
-        )
-      )
-
-      half_width = [(horizontal_max - horizontal_min) * 0.5, VECTOR_EPSILON].max
-      half_height = [(vertical_max - vertical_min) * 0.5, VECTOR_EPSILON].max
-      safe_aspect = aspect.to_f.positive? ? aspect.to_f : 1.0
-      safe_fov = [[fov.to_f, 1.0].max, 120.0].min
-
-      if perspective
-        measured_half_angle = safe_fov * Math::PI / 360.0
-        if fov_is_height
-          vertical_half_angle = measured_half_angle
-          horizontal_half_angle = Math.atan(Math.tan(vertical_half_angle) * safe_aspect)
-        else
-          horizontal_half_angle = measured_half_angle
-          vertical_half_angle = Math.atan(Math.tan(horizontal_half_angle) / safe_aspect)
-        end
-        distance = [
-          half_width / Math.tan(horizontal_half_angle),
-          half_height / Math.tan(vertical_half_angle),
-          MIN_CAMERA_DISTANCE
-        ].max * CAMERA_FRAME_MARGIN
-        height = nil
-      else
-        height = [
-          half_height * 2.0,
-          half_width * 2.0 / safe_aspect,
-          MIN_CAMERA_DISTANCE
-        ].max * CAMERA_FRAME_MARGIN
-        diagonal = Math.sqrt((half_width * 2.0)**2 + (half_height * 2.0)**2)
-        distance = [diagonal * 2.0, height * 2.0, MIN_CAMERA_DISTANCE].max
-      end
-
-      {
-        eye: coordinate_add(target, coordinate_scale(normal, distance)),
-        target: target,
-        up: up,
-        perspective: perspective,
-        fov: safe_fov,
-        height: height
-      }
-    end
-
     def viewport_aspect(view)
       width = view.respond_to?(:vpwidth) ? view.vpwidth.to_f : 0.0
       height = view.respond_to?(:vpheight) ? view.vpheight.to_f : 0.0
@@ -540,45 +351,6 @@ module SeoulSpaceVerify
 
     def coordinates(value)
       [value.x.to_f, value.y.to_f, value.z.to_f]
-    end
-
-    def reject_axis(vector, axis)
-      coordinate_subtract(vector, coordinate_scale(axis, coordinate_dot(vector, axis)))
-    end
-
-    def normalize_coordinates(vector)
-      length = coordinate_length(vector)
-      raise ArgumentError, '길이가 0인 벡터입니다.' if length < VECTOR_EPSILON
-
-      coordinate_scale(vector, 1.0 / length)
-    end
-
-    def coordinate_length(vector)
-      Math.sqrt(coordinate_dot(vector, vector))
-    end
-
-    def coordinate_dot(first, second)
-      first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
-    end
-
-    def coordinate_cross(first, second)
-      [
-        first[1] * second[2] - first[2] * second[1],
-        first[2] * second[0] - first[0] * second[2],
-        first[0] * second[1] - first[1] * second[0]
-      ]
-    end
-
-    def coordinate_add(first, second)
-      [first[0] + second[0], first[1] + second[1], first[2] + second[2]]
-    end
-
-    def coordinate_subtract(first, second)
-      [first[0] - second[0], first[1] - second[1], first[2] - second[2]]
-    end
-
-    def coordinate_scale(vector, scale)
-      [vector[0] * scale, vector[1] * scale, vector[2] * scale]
     end
 
     def find_entity(model, entity_id)
@@ -595,13 +367,10 @@ module SeoulSpaceVerify
       nil
     end
 
-    def face?(entity)
-      valid_entity?(entity) && entity.respond_to?(:typename) && entity.typename.to_s == 'Face'
-    end
+    def group_or_component_instance?(entity)
+      return false unless valid_entity?(entity) && entity.respond_to?(:typename)
 
-    def component_instance?(entity)
-      valid_entity?(entity) && entity.respond_to?(:typename) &&
-        entity.typename.to_s == 'ComponentInstance'
+      %w[Group ComponentInstance].include?(entity.typename.to_s)
     end
 
     def duplicate_path(path)

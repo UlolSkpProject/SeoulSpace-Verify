@@ -311,7 +311,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_match(/\.tag-tree-tag-badge\s*\{[^}]*padding:\s*1px 5px;[^}]*border-radius:\s*3px;/m, style)
   end
 
-  def test_group_focus_modes_are_wired_for_solid_raw_and_missing_material_rows
+  def test_unified_focus_options_are_wired_for_model_issue_rows
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
 
@@ -324,20 +324,19 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "'missing_back_face_material'"
     assert_includes script, "'back_face_material'"
     assert_includes script, "'reversed_face'"
-    assert_includes script, '해당 Solid Entity에 Focus하고 뒤집힌 Face 선택'
-    assert_includes script, '뒷면 재질 오류 Face만 표시'
-    assert_includes script, 'data-focus-mode="solid_group"'
-    assert_includes script, 'data-focus-mode="group_entities"'
-    assert_includes script, 'data-focus-mode="group_face_selection"'
-    assert_includes script, 'data-focus-entity-ids="'
-    assert_includes script, "focusCard.getAttribute('data-focus-mode') || ''"
-    assert_includes script, "focusCard.getAttribute('data-focus-entity-ids')"
-    assert_includes script, 'function focusEntityIdsForIssue(issue)'
-    assert_includes script, 'Array.isArray(issue.entity_ids) ? issue.entity_ids.map(String) : []'
-    assert_operator script.scan('focusEntityIdsForIssue(issue)').length, :>=, 3
-    refute_includes script, 'Array(issue.entity_ids).map(String)'
+    assert_includes script, '해당 Solid를 표시하고 뒤집힌 Face 선택'
+    assert_includes script, '소유 Group을 표시하고 오류 Entity 선택'
+    assert_includes script, 'data-focus-options="'
+    assert_includes script, 'function focusOptionsForIssue(issue, placementPath)'
+    assert_includes script, 'selection_entity_ids: entityIds'
+    assert_includes script, "focusCard.getAttribute('data-focus-options')"
+    assert_includes script, 'global.sketchup.focusEntities('
     assert_includes script, '겹침 영역을 X-Ray로 표시'
-    assert_includes dialog, "dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|"
+    assert_includes dialog, "dlg.add_action_callback('focusEntities') do |_context, options_json, inspection_type|"
+    refute_includes dialog, "add_action_callback('focusModelGroup')"
+    refute_includes dialog, "add_action_callback('focusModelFace')"
+    refute_includes dialog, "add_action_callback('focusModelGroups')"
+    refute_includes script, 'data-focus-mode='
   end
 
   def test_component_definition_rows_render_instance_count_and_placement_paths
@@ -349,14 +348,20 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '<summary>배치 위치 총 '
     assert_includes script, 'issue.placements.slice(0, 25)'
     assert_includes script, "total > 25"
-    assert_includes script, 'class="component-placement" type="button" data-instance-path="'
-    assert_includes script, "componentPlacement.getAttribute('data-focus-mode') || 'solid_group'"
-    assert_includes script, "componentPlacement.getAttribute('data-focus-entity-ids') || ''"
+    assert_includes script, 'if (!interactive) return \'<div class="component-placement">\' + content + \'</div>\';'
+    assert_includes script, '<button class="component-placement" type="button"'
+    assert_includes script, "componentPlacement.getAttribute('data-focus-options')"
+    assert_includes script, 'var interactive = isFocusableIssue(issue) && !isTagIssue(issue);'
+    focusable_source = script[/function isFocusableIssue\(issue\).*?\n  \}/m]
+    refute_includes focusable_source, "'edge_material'"
+    refute_includes focusable_source, "'soft_edge'"
+    refute_includes focusable_source, "'group_material'"
     assert_includes script, "var label = issue.code === 'component' ? 'Definition ID ' : 'ID ';"
     assert_includes style, '.component-placement-dropdown'
     assert_includes style, '.component-placement-list'
     assert_includes style, '.component-placement-path'
     assert_match(/\.component-placement\s*\{[^}]*cursor:\s*default;/m, style)
+    assert_match(/\.component-placement\[data-focus-options\]\s*\{[^}]*cursor:\s*pointer;/m, style)
   end
 
   def test_result_card_expansion_state_is_preserved_until_results_modal_reopens
@@ -462,6 +467,11 @@ class UIMainMarkupTest < Minitest::Test
     assert_match(/data-card-type="bounding_box".*?<div class="inspection-type-heading">.*?data-option-count="bounding_box".*?<div class="inspection-type-rules">/m, html)
     assert_includes html, 'value="door_contact" checked'
     assert_includes html, '<strong>Door 검사</strong><small>Door가 접하는 RM 개수 확인</small>'
+    assert_includes html, 'id="door-overlap-tolerance" type="number" value="0.001"'
+    assert_includes html, 'id="door-overlap-tolerance-unit"'
+    assert_includes html, '<option value="mm">mm</option><option value="inch">inch</option>'
+    assert_includes script, 'doorOverlapToleranceForType(type).value'
+    assert_includes script, 'doorOverlapToleranceForType(type).unit'
     assert_includes script, "description: '선택한 RM 그룹의 Solid 여부, 재질, Edge, 태그와 Modeling 간 체적 겹침을 점검합니다.'"
 
     assert_includes script, "check.id === 'soft_edge'"
@@ -501,7 +511,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "severity: 'warning'"
     assert_operator script.index("title: 'Modeling과 겹침 검사 · Error'"), :<,
                     script.index("title: 'Modeling과 겹침 검사 · Warning'")
-    assert_includes dialog, 'inspection_type, overlap_scope, building_type|'
+    assert_includes dialog, 'building_type, door_tolerance, door_tolerance_unit|'
   end
 
   def test_dependent_rules_and_parent_inspection_checkboxes_control_availability
@@ -553,8 +563,9 @@ class UIMainMarkupTest < Minitest::Test
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
 
     assert_includes script, "if (issue.code === 'door_contact_count') {"
-    assert_includes script, "focusAttribute += ' data-focus-mode=\"rm_floor\"';"
-    assert_includes script, "focusTitle = '클릭하여 해당 Door가 속한 층만 표시';"
+    assert_includes script, "visible_paths: [persistentIdPathAtDepth(path, 2)]"
+    assert_includes script, "active_path: 'selection_parent'"
+    assert_includes script, "if (issue.code === 'door_contact_count') return '클릭하여 해당 Door가 속한 층만 표시';"
   end
 
   def test_group_material_description_explains_face_inheritance

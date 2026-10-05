@@ -1,11 +1,28 @@
 # frozen_string_literal: true
 
+require_relative '../bridges/adjacency_native_bridge'
+
 module SeoulSpaceVerify
   class RmDoorAdjacencyInspector
     ADJACENCY_TOLERANCE = 0.001
     NORMAL_TOLERANCE = 0.000001
 
-    def prepare(contexts, catalog:, building_type:)
+    def initialize(native_bridge = AdjacencyNativeBridge)
+      @native_bridge = native_bridge
+      @native_session_started = false
+      @length_tolerance = ADJACENCY_TOLERANCE
+      @normal_tolerance = NORMAL_TOLERANCE
+    end
+
+    def prepare(
+      contexts,
+      catalog:,
+      building_type:,
+      length_tolerance: ADJACENCY_TOLERANCE,
+      normal_tolerance: NORMAL_TOLERANCE
+    )
+      @length_tolerance = valid_tolerance(length_tolerance, 'length_tolerance')
+      @normal_tolerance = valid_tolerance(normal_tolerance, 'normal_tolerance')
       classified = Array(contexts).filter_map do |context|
         next unless context[:leaf] && context[:solid]
 
@@ -16,22 +33,37 @@ module SeoulSpaceVerify
         )
         next unless kind
 
-        { context: context, kind: kind, snapshot: bounds_snapshot(context) }
+        { context: context, kind: kind }
       end
       doors = classified.select { |entry| entry[:kind] == :door }
       rooms = classified.reject { |entry| %i[door window].include?(entry[:kind]) }
-      candidates_by_door = Hash.new { |hash, key| hash[key] = [] }
-      pairs = candidate_pairs(doors, rooms)
-      (doors + pairs.map(&:last)).uniq.each do |entry|
-        entry[:snapshot] = snapshot(entry[:context], entry.dig(:snapshot, :bounds))
-      end
-      pairs.each do |door, room|
-        candidates_by_door[door[:context].object_id] << room
-      end
+      native_plan = prepare_native(doors, rooms)
+      return native_plan if native_plan
 
-      doors.map do |door|
-        door.merge(candidates: candidates_by_door[door[:context].object_id])
-      end
+      prepare_ruby(doors, rooms)
+    end
+
+    def native_plan?(value)
+      value.is_a?(Hash) && value[:native] == true
+    end
+
+    def start_native_check
+      @native_bridge.start_check(@length_tolerance, @normal_tolerance)
+    end
+
+    def native_progress
+      @native_bridge.get_progress
+    end
+
+    def native_results
+      @native_bridge.get_results
+    end
+
+    def clear_session
+      @native_bridge.clear_session if @native_session_started
+      true
+    ensure
+      @native_session_started = false
     end
 
     def adjacent_count(entry)
@@ -53,7 +85,7 @@ module SeoulSpaceVerify
       events.sort_by(&:first).each do |minimum_x, side, current|
         active.each_value do |entries|
           entries.reject! do |entry|
-            entry[:snapshot][:bounds][:max][0] + ADJACENCY_TOLERANCE < minimum_x
+            entry[:snapshot][:bounds][:max][0] + @length_tolerance < minimum_x
           end
         end
         other_side = side == :first ? :second : :first
@@ -78,6 +110,52 @@ module SeoulSpaceVerify
     end
 
     private
+
+    def valid_tolerance(value, name)
+      tolerance = Float(value)
+      raise ArgumentError, "#{name} must be finite and non-negative." unless tolerance.finite? && tolerance >= 0.0
+
+      tolerance
+    rescue TypeError, ArgumentError
+      raise ArgumentError, "#{name} must be finite and non-negative."
+    end
+
+    def prepare_native(doors, rooms)
+      return nil unless @native_bridge.respond_to?(:available?) && @native_bridge.available?
+
+      @native_bridge.clear_session
+      entries = doors + rooms
+      loaded_count = @native_bridge.load_batch(entries).to_i
+      raise 'Native adjacency solid count does not match the requested batch.' unless loaded_count == entries.length
+
+      @native_session_started = true
+      {
+        native: true,
+        total: doors.length,
+        doors_by_key: doors.to_h { |entry| [entry.dig(:context, :persistent_id_path).to_s, entry] }
+      }
+    rescue LoadError, StandardError
+      @native_bridge.clear_session if @native_bridge.respond_to?(:clear_session)
+      @native_session_started = false
+      nil
+    end
+
+    def prepare_ruby(doors, rooms)
+      doors.each { |entry| entry[:snapshot] = bounds_snapshot(entry[:context]) }
+      rooms.each { |entry| entry[:snapshot] = bounds_snapshot(entry[:context]) }
+      candidates_by_door = Hash.new { |hash, key| hash[key] = [] }
+      pairs = candidate_pairs(doors, rooms)
+      (doors + pairs.map(&:last)).uniq.each do |entry|
+        entry[:snapshot] = snapshot(entry[:context], entry.dig(:snapshot, :bounds))
+      end
+      pairs.each do |door, room|
+        candidates_by_door[door[:context].object_id] << room
+      end
+
+      doors.map do |door|
+        door.merge(candidates: candidates_by_door[door[:context].object_id])
+      end
+    end
 
     def rm_kind(tag_name, catalog:, building_type:)
       parsed = catalog.parse_tag(tag_name)
@@ -185,7 +263,7 @@ module SeoulSpaceVerify
     def touching_bounds?(first, second)
       3.times.all? do |axis|
         [first[:min][axis], second[:min][axis]].max <=
-          [first[:max][axis], second[:max][axis]].min + ADJACENCY_TOLERANCE
+          [first[:max][axis], second[:max][axis]].min + @length_tolerance
       end
     end
 
@@ -193,17 +271,17 @@ module SeoulSpaceVerify
       return false unless normals_opposite?(first[:normal], second[:normal])
       return false unless points_on_plane?(second[:points], first[:normal], first[:points].first)
 
-      coplanar_overlap_area(first, second) > ADJACENCY_TOLERANCE * ADJACENCY_TOLERANCE
+      coplanar_overlap_area(first, second) > @length_tolerance * @length_tolerance
     end
 
     def normals_opposite?(first, second)
-      (dot_product(first, second) + 1.0).abs <= NORMAL_TOLERANCE
+      (dot_product(first, second) + 1.0).abs <= @normal_tolerance
     end
 
     def points_on_plane?(points, normal, plane_point)
       points.all? do |point|
         vector = 3.times.map { |axis| point[axis] - plane_point[axis] }
-        dot_product(vector, normal).abs <= ADJACENCY_TOLERANCE
+        dot_product(vector, normal).abs <= @length_tolerance
       end
     end
 
@@ -264,7 +342,7 @@ module SeoulSpaceVerify
     end
 
     def inside_clip_edge?(point, edge_start, edge_end, clip_sign)
-      clip_sign * orientation(edge_start, edge_end, point) >= -NORMAL_TOLERANCE
+      clip_sign * orientation(edge_start, edge_end, point) >= -@normal_tolerance
     end
 
     def line_intersection(first_start, first_end, second_start, second_end)
@@ -273,7 +351,7 @@ module SeoulSpaceVerify
       x3, y3 = second_start
       x4, y4 = second_end
       denominator = ((x1 - x2) * (y3 - y4)) - ((y1 - y2) * (x3 - x4))
-      return first_end if denominator.abs <= NORMAL_TOLERANCE
+      return first_end if denominator.abs <= @normal_tolerance
 
       [
         ((((x1 * y2) - (y1 * x2)) * (x3 - x4)) - ((x1 - x2) * ((x3 * y4) - (y3 * x4)))) / denominator,

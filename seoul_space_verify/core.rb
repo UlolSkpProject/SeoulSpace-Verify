@@ -6,6 +6,7 @@ require_relative 'ui/seoul_space_toolbar'
 require_relative 'bridges/native_bridge'
 require_relative 'bridges/orientation_native_bridge'
 require_relative 'bridges/edge_native_bridge'
+require_relative 'bridges/adjacency_native_bridge'
 
 module SeoulSpacePluginsMenu
   desired_groups = %i[tag rm verify indoorgml obj manager].freeze
@@ -182,6 +183,7 @@ at_exit do
   SeoulSpaceVerify::NativeBridge.clear_session
   SeoulSpaceVerify::OrientationNativeBridge.clear_session
   SeoulSpaceVerify::EdgeNativeBridge.clear_session
+  SeoulSpaceVerify::AdjacencyNativeBridge.clear_session
 rescue StandardError
   nil
 end

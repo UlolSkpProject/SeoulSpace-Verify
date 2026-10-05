@@ -67,12 +67,13 @@ class ModelFocusServiceTest < Minitest::Test
 
   class TreeEntity
     attr_accessor :hidden
-    attr_reader :entities, :layer
+    attr_reader :entities, :layer, :typename
 
-    def initialize(children = [], hidden: false, layer: FakeLayer.new)
+    def initialize(children = [], hidden: false, layer: FakeLayer.new, typename: 'Group')
       @entities = children
       @hidden = hidden
       @layer = layer
+      @typename = typename
     end
 
     def hidden?
@@ -179,12 +180,18 @@ class ModelFocusServiceTest < Minitest::Test
     )
     service = SeoulSpaceVerify::ModelFocusService.new
 
-    assert service.focus(model, '10.20')[:ok]
+    assert service.focus_entities(
+      model,
+      visible_paths: ['10.20'], hide_others: false, active_path: '10.20', view: :keep, zoom: :none
+    )[:ok]
     assert_equal ['resolved:10.20'], model.active_path
     assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal true, model.rendering_options['DrawHiddenObjects']
 
-    assert service.focus(model, '10.30')[:ok]
+    assert service.focus_entities(
+      model,
+      visible_paths: ['10.30'], hide_others: false, active_path: '10.30', view: :keep, zoom: :none
+    )[:ok]
     assert_equal ['resolved:10.30'], model.active_path
 
     result = service.restore
@@ -215,12 +222,39 @@ class ModelFocusServiceTest < Minitest::Test
     end
     service = SeoulSpaceVerify::ModelFocusService.new
 
-    result = service.focus(model, '10.20.30', 'instance_selection')
+    result = service.focus_entities(
+      model,
+      visible_paths: ['10.20.30'], selection_paths: ['10.20.30'], hide_others: false,
+      active_path: :parent, view: :keep, zoom: :none
+    )
 
     assert result[:ok]
     assert_equal [parent], model.active_path
     assert_equal [component], model.selection
     assert_equal ['10.20.30'], model.requested_paths
+  end
+
+  def test_select_visibles_selects_the_visible_container_in_its_parent_context
+    target = TreeEntity.new
+    root = TreeEntity.new([target])
+    model = PairModel.new(
+      entities: [root],
+      paths: { '1.2' => [root, target] },
+      active_path: nil,
+      selection: [],
+      inactive_hidden: false
+    )
+    service = SeoulSpaceVerify::ModelFocusService.new
+
+    result = service.focus_entities(
+      model,
+      visible_paths: ['1.2'], select_visibles: true, hide_others: false,
+      active_path: :parent, view: :keep, zoom: :none
+    )
+
+    assert result[:ok]
+    assert_equal [root], model.active_path
+    assert_equal [target], model.selection
   end
 
   def test_solid_group_focus_hides_rest_and_hidden_objects_then_restores
@@ -234,11 +268,14 @@ class ModelFocusServiceTest < Minitest::Test
     )
     service = SeoulSpaceVerify::ModelFocusService.new
 
-    result = service.focus(model, '10.20', 'solid_group')
+    result = service.focus_entities(
+      model,
+      visible_paths: ['10.20'], hide_others: true, active_path: '10.20', view: :keep, zoom: :extents
+    )
 
     assert result[:ok]
     assert_equal ['resolved:10.20'], model.active_path
-    assert_equal true, model.rendering_options['InactiveHidden']
+    assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal false, model.rendering_options['DrawHiddenObjects']
 
     restored = service.restore
@@ -253,7 +290,9 @@ class ModelFocusServiceTest < Minitest::Test
 
   def test_rm_floor_focus_shows_only_the_doors_floor_and_restores
     selected = FakeEntity.new(true)
-    door = TreeEntity.new([], hidden: true)
+    hidden_face_layer = FakeLayer.new(false)
+    hidden_face = TreeEntity.new([], hidden: true, layer: hidden_face_layer, typename: 'Face')
+    door = TreeEntity.new([hidden_face], hidden: true)
     room = TreeEntity.new([], layer: FakeLayer.new(false))
     category = TreeEntity.new([door, room], hidden: true)
     focused_floor = TreeEntity.new([category])
@@ -265,6 +304,7 @@ class ModelFocusServiceTest < Minitest::Test
     model = PairModel.new(
       entities: [rm_root, outside],
       paths: {
+        '1.2' => [rm_root, focused_floor],
         '1.2.3.4' => [rm_root, focused_floor, category, door]
       },
       active_path: original_path,
@@ -277,7 +317,12 @@ class ModelFocusServiceTest < Minitest::Test
       framed << [focused_model, focused_entity, instance_path]
     end
 
-    result = service.focus(model, '1.2.3.4', 'rm_floor')
+    result = service.focus_entities(
+      model,
+      visible_paths: ['1.2'], selection_paths: ['1.2.3.4'], frame_paths: ['1.2.3.4'],
+      hide_others: true, active_path: :selection_parent, view: :top, zoom: :frame,
+      projection: :parallel, reveal_visible_subtrees: true
+    )
 
     assert result[:ok]
     assert_equal [rm_root, focused_floor, category], model.active_path
@@ -288,6 +333,8 @@ class ModelFocusServiceTest < Minitest::Test
     refute door.hidden?
     refute room.hidden?
     assert room.layer.visible?
+    assert hidden_face.hidden?
+    refute hidden_face_layer.visible?
     assert other_floor.hidden?
     refute other_floor_child.hidden?
     assert outside.hidden?
@@ -305,6 +352,8 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal [selected], model.selection
     assert category.hidden?
     assert door.hidden?
+    assert hidden_face.hidden?
+    refute hidden_face_layer.visible?
     refute room.layer.visible?
     refute other_floor.hidden?
     refute outside.hidden?
@@ -374,16 +423,21 @@ class ModelFocusServiceTest < Minitest::Test
     )
     service = SeoulSpaceVerify::ModelFocusService.new
 
-    result = service.focus(model, '10.20', 'group_entities', %w[11 12])
+    result = service.focus_entities(
+      model,
+      visible_paths: ['10.20'], selection_entity_ids: %w[11 12], hide_others: true,
+      active_path: '10.20', view: :keep, zoom: :extents
+    )
 
     assert result[:ok]
-    assert_equal true, model.rendering_options['InactiveHidden']
+    assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal false, model.rendering_options['DrawHiddenObjects']
     assert_equal false, model.rendering_options['ROPDrawHiddenObjects']
     assert_equal false, model.rendering_options['ROPDrawHiddenGeometry']
     refute target_a.hidden?
     refute target_b.hidden?
-    assert other.hidden?
+    refute other.hidden?
+    assert_equal [target_a, target_b], model.selection
 
     restored = service.restore
 
@@ -426,11 +480,15 @@ class ModelFocusServiceTest < Minitest::Test
     action_sender = FakeActionSender.new
     service = SeoulSpaceVerify::ModelFocusService.new(action_sender: action_sender)
 
-    result = service.focus(model, '10.20', 'group_face_selection', %w[11 12])
+    result = service.focus_entities(
+      model,
+      visible_paths: ['10.20'], selection_entity_ids: %w[11 12], hide_others: true,
+      active_path: '10.20', view: :iso, zoom: :extents, projection: :parallel
+    )
 
     assert result[:ok]
     assert_equal ['resolved:10.20'], model.active_path
-    assert_equal true, model.rendering_options['InactiveHidden']
+    assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal false, model.rendering_options['DrawHiddenObjects']
     assert_equal [face_a, face_b], model.selection
     refute other.hidden?
@@ -455,7 +513,12 @@ class ModelFocusServiceTest < Minitest::Test
     action_sender = FakeActionSender.new
     service = SeoulSpaceVerify::ModelFocusService.new(action_sender: action_sender)
 
-    service.send(:fit_isometric_view, model)
+    service.send(
+      :apply_camera,
+      model,
+      { view: :iso, zoom: :extents, projection: :parallel },
+      []
+    )
 
     assert_equal 1, view.zoom_extents_count
     assert_equal ['viewIso:'], action_sender.actions
@@ -470,7 +533,7 @@ class ModelFocusServiceTest < Minitest::Test
     )
     service = SeoulSpaceVerify::ModelFocusService.new
 
-    refute service.focus(model, 'missing')[:ok]
+    refute service.focus_entities(model, visible_paths: ['missing'])[:ok]
 
     assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal false, service.restore[:restored]
@@ -486,18 +549,17 @@ class ModelFocusServiceTest < Minitest::Test
       inactive_hidden: false
     )
     service = SeoulSpaceVerify::ModelFocusService.new
-    framed = []
-    service.define_singleton_method(:frame_face) do |focused_model, focused_face, instance_path|
-      framed << [focused_model, focused_face, instance_path]
-    end
-
-    result = service.focus_face(model, '10.20', '42')
+    result = service.focus_entities(
+      model,
+      visible_paths: ['10.20'], selection_entity_ids: ['42'], hide_others: true,
+      active_path: '10.20', view: :keep, zoom: :extents
+    )
 
     assert result[:ok]
     assert_equal ['resolved:10.20'], model.active_path
-    assert_equal true, model.rendering_options['InactiveHidden']
+    assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal [face], model.selection
-    assert_equal [[model, face, ['resolved:10.20']]], framed
+    assert_equal 1, model.active_view.zoom_extents_count
     assert_nil model.active_view.zoomed
 
     restored = service.restore
@@ -506,47 +568,6 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal [:existing_context], model.active_path
     assert_equal false, model.rendering_options['InactiveHidden']
     assert_equal [original_selection], model.selection
-  end
-
-  def test_face_camera_spec_frames_only_the_face_with_nonnegative_up_z
-    service = SeoulSpaceVerify::ModelFocusService.new
-    horizontal = service.send(
-      :face_camera_spec,
-      [[-2.0, -1.0, 0.0], [2.0, -1.0, 0.0], [2.0, 1.0, 0.0], [-2.0, 1.0, 0.0]],
-      [0.0, 0.0, -1.0],
-      perspective: true,
-      fov: 60.0,
-      fov_is_height: true,
-      aspect: 2.0
-    )
-
-    assert_in_delta 0.0, horizontal[:target][0], 1.0e-9
-    assert_in_delta 0.0, horizontal[:target][1], 1.0e-9
-    assert_in_delta 0.0, horizontal[:target][2], 1.0e-9
-    assert_operator horizontal[:up][2], :>=, 0.0
-    horizontal_direction = normalized_direction(horizontal[:eye], horizontal[:target])
-    assert_in_delta 0.0, horizontal_direction[0], 1.0e-9
-    assert_in_delta 0.0, horizontal_direction[1], 1.0e-9
-    assert_in_delta 1.0, horizontal_direction[2], 1.0e-9
-
-    vertical = service.send(
-      :face_camera_spec,
-      [[0.0, -2.0, -1.0], [0.0, 2.0, -1.0], [0.0, 2.0, 1.0], [0.0, -2.0, 1.0]],
-      [1.0, 0.0, 0.0],
-      perspective: true,
-      fov: 60.0,
-      fov_is_height: true,
-      aspect: 2.0
-    )
-
-    assert_in_delta 0.0, vertical[:target][0], 1.0e-9
-    assert_in_delta 0.0, vertical[:target][1], 1.0e-9
-    assert_in_delta 0.0, vertical[:target][2], 1.0e-9
-    assert_operator vertical[:up][2], :>, 0.0
-    vertical_direction = normalized_direction(vertical[:eye], vertical[:target])
-    assert_in_delta(-1.0, vertical_direction[0], 1.0e-9)
-    assert_in_delta 0.0, vertical_direction[1], 1.0e-9
-    assert_in_delta 0.0, vertical_direction[2], 1.0e-9
   end
 
   def test_focus_pair_isolates_both_paths_and_restore_recovers_visibility
@@ -577,7 +598,12 @@ class ModelFocusServiceTest < Minitest::Test
     action_sender = FakeActionSender.new
     service = SeoulSpaceVerify::ModelFocusService.new(action_sender: action_sender)
 
-    result = service.focus_pair(model, ['1.2.3', '1.4.5.6'])
+    result = service.focus_entities(
+      model,
+      visible_paths: ['1.2.3', '1.4.5.6'], frame_paths: ['1.2.3', '1.4.5.6'],
+      hide_others: true, active_path: :keep, view: :iso, zoom: :extents,
+      projection: :parallel, xray: true
+    )
 
     assert result[:ok]
     refute root.hidden?
@@ -594,7 +620,7 @@ class ModelFocusServiceTest < Minitest::Test
     assert wall_sibling.hidden?
     refute wall_sibling_child.hidden?
     assert_equal false, model.rendering_options['InactiveHidden']
-    assert_equal true, model.rendering_options['DrawHiddenGeometry']
+    assert_equal false, model.rendering_options['DrawHiddenGeometry']
     assert_equal false, model.rendering_options['DrawHiddenObjects']
     assert_equal false, model.rendering_options['ROPDrawHiddenObjects']
     assert_equal true, model.rendering_options['ModelTransparency']
@@ -633,17 +659,9 @@ class ModelFocusServiceTest < Minitest::Test
     )
     service = SeoulSpaceVerify::ModelFocusService.new
 
-    refute service.focus_pair(model, ['one'])[:ok]
-    refute service.focus_pair(model, ['one', 'missing'])[:ok]
+    refute service.focus_entities(model, visible_paths: [])[:ok]
+    refute service.focus_entities(model, visible_paths: ['one', 'missing'])[:ok]
     refute service.restore[:restored]
   end
 
-  private
-
-  def normalized_direction(eye, target)
-    vector = target.zip(eye).map { |target_value, eye_value| target_value - eye_value }
-    length = Math.sqrt(vector.sum { |value| value * value })
-
-    vector.map { |value| value / length }
-  end
 end

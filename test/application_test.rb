@@ -53,8 +53,11 @@ class ApplicationTest < Minitest::Test
       @layers = FakeTags.new
       @entities = []
       @entities_by_pid = {}
+      @options = { 'UnitsOptions' => { 'LengthUnit' => 0 } }
       Array(selection).each { |entity| register_entity(entity) }
     end
+
+    attr_reader :options
 
     def register_entity(entity)
       @entities << entity unless @entities.include?(entity)
@@ -142,7 +145,8 @@ class ApplicationTest < Minitest::Test
       rule_ids = nil,
       inspection_type = 'modeling',
       overlap_scope = 'all',
-      *_rest
+      *_rest,
+      **_options
     )
       inspection = inspect(root, ancestor_path, rule_ids, inspection_type, overlap_scope)
       FakeInspectionSession.new(
@@ -176,7 +180,8 @@ class ApplicationTest < Minitest::Test
     :overlap_scope,
     :reference_root,
     :reference_ancestor_path,
-    :building_type
+    :building_type,
+    :adjacency_length_tolerance
   ) do
     def begin_inspection(
       _root,
@@ -186,13 +191,15 @@ class ApplicationTest < Minitest::Test
       scope = 'all',
       modeling_root = nil,
       modeling_path = [],
-      selected_building_type = nil
+      selected_building_type = nil,
+      **options
     )
       self.inspection_type = type
       self.overlap_scope = scope
       self.reference_root = modeling_root
       self.reference_ancestor_path = modeling_path
       self.building_type = selected_building_type
+      self.adjacency_length_tolerance = options[:adjacency_length_tolerance]
       session
     end
   end
@@ -308,20 +315,10 @@ class ApplicationTest < Minitest::Test
   end
 
   class FakeFocusService
-    attr_reader :focused_group, :focused_paths, :focused_face
+    attr_reader :focused_options
 
-    def focus(_model, path, focus_mode = nil, focus_entity_ids = nil)
-      @focused_group = [path, focus_mode, focus_entity_ids]
-      { ok: true }
-    end
-
-    def focus_pair(_model, paths)
-      @focused_paths = paths
-      { ok: true }
-    end
-
-    def focus_face(_model, path, entity_id)
-      @focused_face = [path, entity_id]
+    def focus_entities(_model, options)
+      @focused_options = options
       { ok: true }
     end
 
@@ -635,6 +632,21 @@ class ApplicationTest < Minitest::Test
 
     model.path = ''
     assert_nil @application.selection_payload[:building_type]
+  end
+
+  def test_selection_payload_defaults_door_tolerance_unit_from_model_units
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+
+    model.options['UnitsOptions']['LengthUnit'] = 0
+    inch_payload = @application.selection_payload('rm')
+    assert_equal 0.001, inch_payload[:door_overlap_tolerance]
+    assert_equal 'inch', inch_payload[:door_overlap_tolerance_unit]
+
+    [2, 4].each do |length_unit|
+      model.options['UnitsOptions']['LengthUnit'] = length_unit
+      assert_equal 'mm', @application.selection_payload('rm')[:door_overlap_tolerance_unit]
+    end
   end
 
   def test_group_picker_target_can_be_reassigned
@@ -1330,6 +1342,28 @@ class ApplicationTest < Minitest::Test
     assert_equal 'rm', inspector.inspection_type
   end
 
+  def test_door_overlap_tolerance_is_converted_to_inches_and_passed_to_inspector
+    session = FakeInspectionSession.new([], 0, 0, 1)
+    inspector = FakeIncrementalInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    model = FakeModel.new([])
+    Sketchup.active_model = model
+    rm = entity('Group', 'RM')
+    capture_target(application, 'rm', rm)
+
+    result = application.start_selected_group_inspection(
+      ['door_contact'],
+      'rm',
+      'all',
+      'subway',
+      '0.254',
+      'mm'
+    )
+
+    assert result[:ok], result[:message]
+    assert_in_delta 0.01, inspector.adjacency_length_tolerance, 1.0e-12
+  end
+
   def test_overlap_scope_is_normalized_and_passed_to_the_inspector
     session = FakeInspectionSession.new(
       [{ ok: true, completed: true, current: 1, total: 1, inspection: {} }],
@@ -1523,7 +1557,7 @@ class ApplicationTest < Minitest::Test
     assert_includes result[:message], '하나 이상 선택'
   end
 
-  def test_focus_model_group_delegates_solid_group_mode
+  def test_focus_entities_delegates_all_options
     focus_service = FakeFocusService.new
     overlay_service = FakeOverlayService.new
     application = SeoulSpaceVerify::Application.new(
@@ -1534,10 +1568,16 @@ class ApplicationTest < Minitest::Test
     )
     Sketchup.active_model = FakeModel.new([])
 
-    result = application.focus_model_group('10.20', 'solid_group')
+    options = {
+      'visible_paths' => ['10.20'],
+      'hide_others' => true,
+      'view' => 'iso',
+      'zoom' => 'extents'
+    }
+    result = application.focus_entities(options)
 
     assert result[:ok]
-    assert_equal ['10.20', 'solid_group', nil], focus_service.focused_group
+    assert_equal options, focus_service.focused_options
     assert_equal 1, overlay_service.clear_count
   end
 
@@ -1662,7 +1702,7 @@ class ApplicationTest < Minitest::Test
     assert_equal [first, second], model.selection
   end
 
-  def test_focus_model_group_delegates_grouped_entity_ids
+  def test_focus_entities_delegates_selection_entity_ids
     focus_service = FakeFocusService.new
     overlay_service = FakeOverlayService.new
     application = SeoulSpaceVerify::Application.new(
@@ -1673,14 +1713,15 @@ class ApplicationTest < Minitest::Test
     )
     Sketchup.active_model = FakeModel.new([])
 
-    result = application.focus_model_group('10.20', 'group_entities', %w[11 12])
+    options = { visible_paths: ['10.20'], selection_entity_ids: %w[11 12] }
+    result = application.focus_entities(options)
 
     assert result[:ok]
-    assert_equal ['10.20', 'group_entities', %w[11 12]], focus_service.focused_group
+    assert_equal options, focus_service.focused_options
     assert_equal 1, overlay_service.clear_count
   end
 
-  def test_focus_model_face_delegates_path_and_entity_id
+  def test_focus_entities_delegates_selection_paths
     focus_service = FakeFocusService.new
     overlay_service = FakeOverlayService.new
     application = SeoulSpaceVerify::Application.new(
@@ -1691,14 +1732,15 @@ class ApplicationTest < Minitest::Test
     )
     Sketchup.active_model = FakeModel.new([])
 
-    result = application.focus_model_face('10.20', '42')
+    options = { visible_paths: ['10.20'], selection_paths: ['10.20.42'] }
+    result = application.focus_entities(options)
 
     assert result[:ok]
-    assert_equal ['10.20', '42'], focus_service.focused_face
+    assert_equal options, focus_service.focused_options
     assert_equal 1, overlay_service.clear_count
   end
 
-  def test_focus_model_groups_delegates_both_instance_paths
+  def test_focus_entities_delegates_multiple_visible_paths
     focus_service = FakeFocusService.new
     application = SeoulSpaceVerify::Application.new(
       SeoulSpaceVerify::ModelingInspector.new,
@@ -1707,13 +1749,14 @@ class ApplicationTest < Minitest::Test
     )
     Sketchup.active_model = FakeModel.new([])
 
-    result = application.focus_model_groups(['10.20', '10.30'])
+    options = { visible_paths: ['10.20', '10.30'] }
+    result = application.focus_entities(options)
 
     assert result[:ok]
-    assert_equal ['10.20', '10.30'], focus_service.focused_paths
+    assert_equal options, focus_service.focused_options
   end
 
-  def test_focus_model_groups_displays_cached_overlap_geometry
+  def test_focus_entities_displays_cached_overlap_geometry
     inspector = FakePairInspector.new
     focus_service = FakeFocusService.new
     overlay_service = FakeOverlayService.new
@@ -1726,7 +1769,9 @@ class ApplicationTest < Minitest::Test
     model = FakeModel.new([])
     Sketchup.active_model = model
 
-    result = application.focus_model_groups(['10.20', '10.30'])
+    result = application.focus_entities(
+      { 'visible_paths' => ['10.20', '10.30'], 'overlap' => true }
+    )
 
     assert result[:ok]
     assert result[:overlay]

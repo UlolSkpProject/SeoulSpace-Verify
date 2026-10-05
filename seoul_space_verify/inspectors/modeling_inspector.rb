@@ -183,6 +183,7 @@ module SeoulSpaceVerify
         @inspector.send(:cancel_overlap_session)
         @inspector.send(:cancel_orientation_session)
         @inspector.send(:cancel_edge_session)
+        @inspector.send(:cancel_adjacency_session)
         finish
         cancelled_payload
       end
@@ -230,6 +231,10 @@ module SeoulSpaceVerify
       end
 
       def door_adjacency_steps(entries)
+        if @inspector.send(:native_adjacency_plan?, entries)
+          return [native_adjacency_step(entries.fetch(:total, 0))]
+        end
+
         entries = Array(entries)
         source = entries.empty? ? [nil] : entries
         source.each_with_index.map do |entry, index|
@@ -242,6 +247,19 @@ module SeoulSpaceVerify
             action: -> { @inspector.send(:inspect_door_contact, entry) if entry }
           }
         end
+      end
+
+      def native_adjacency_step(door_count)
+        count = [door_count.to_i, 1].max
+        {
+          rule_id: :door_contact,
+          rule_current: count,
+          rule_total: count,
+          weight: count,
+          label: "Door 검사 0 / #{door_count}",
+          publish: true,
+          action: -> { @inspector.send(:advance_native_adjacency, door_count) }
+        }
       end
 
       def completed_payload
@@ -420,7 +438,9 @@ module SeoulSpaceVerify
       overlap_scope = 'all',
       reference_root = nil,
       reference_ancestor_path = [],
-      building_type = 'subway'
+      building_type = 'subway',
+      adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
+      adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
     )
       session = begin_inspection(
         root,
@@ -430,7 +450,9 @@ module SeoulSpaceVerify
         overlap_scope,
         reference_root,
         reference_ancestor_path,
-        building_type
+        building_type,
+        adjacency_length_tolerance: adjacency_length_tolerance,
+        adjacency_normal_tolerance: adjacency_normal_tolerance
       )
       session.advance until session.complete?
       inspection_result(root)
@@ -447,9 +469,12 @@ module SeoulSpaceVerify
       overlap_scope = 'all',
       reference_root = nil,
       reference_ancestor_path = [],
-      building_type = 'subway'
+      building_type = 'subway',
+      adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
+      adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
     )
       finish_edge_session if @edge_session_started
+      finish_adjacency_session if @adjacency_session_started
       @inspection_type = inspection_type.to_s == 'rm' ? 'rm' : 'modeling'
       @overlap_scope = overlap_scope.to_s == 'visible' ? 'visible' : 'all'
       @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
@@ -469,6 +494,9 @@ module SeoulSpaceVerify
       @active_edge_check = false
       @native_unnecessary_results_available = false
       @edge_contexts = []
+      @adjacency_session_started = false
+      @active_adjacency_check = false
+      @door_adjacency_plan = nil
       contexts = []
       collect_group_contexts(
         root,
@@ -508,14 +536,23 @@ module SeoulSpaceVerify
       door_adjacency_entries = if @active_rule_ids.include?(:door_contact)
                                  raise ArgumentError, 'Door 검사에는 RM 검사가 필요합니다.' unless rm_inspection?
 
+                                 prepare_options = { catalog: catalog, building_type: @building_type }
+                                 if adjacency_length_tolerance != RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE ||
+                                    adjacency_normal_tolerance != RmDoorAdjacencyInspector::NORMAL_TOLERANCE
+                                   prepare_options[:length_tolerance] = adjacency_length_tolerance
+                                   prepare_options[:normal_tolerance] = adjacency_normal_tolerance
+                                 end
                                  @rm_door_adjacency_inspector.prepare(
                                    contexts,
-                                   catalog: catalog,
-                                   building_type: @building_type
+                                   **prepare_options
                                  )
                                else
                                  []
                                end
+      if native_adjacency_plan?(door_adjacency_entries)
+        @adjacency_session_started = true
+        @door_adjacency_plan = door_adjacency_entries
+      end
       overlap_contexts = @active_rule_ids.include?(:solid_overlap) ? scoped_overlap_contexts(contexts) : []
       reference_contexts = []
       scoped_rm_contexts = []
@@ -556,6 +593,7 @@ module SeoulSpaceVerify
           context[:rm_modeling_obstacle_kind] = obstacle_kind if obstacle_kind
         end
       end
+
       if (@active_rule_ids & %i[solid_overlap rm_modeling_overlap]).any?
         raise 'Solid Overlap Native Inspector를 사용할 수 없습니다.' unless @solid_overlap_inspector.respond_to?(:load_session)
 
@@ -620,12 +658,16 @@ module SeoulSpaceVerify
       @solid_overlap_inspector.clear_session if @solid_overlap_inspector.respond_to?(:clear_session)
       @orientation_native_bridge.clear_session if @orientation_native_bridge.respond_to?(:clear_session)
       @edge_native_bridge.clear_session if @edge_native_bridge.respond_to?(:clear_session)
+      @rm_door_adjacency_inspector.clear_session if @rm_door_adjacency_inspector.respond_to?(:clear_session)
       @native_overlap_types_by_pair = {}
       @orientation_session_started = false
       @active_orientation_check = false
       @edge_session_started = false
       @active_edge_check = false
       @native_unnecessary_results_available = false
+      @adjacency_session_started = false
+      @active_adjacency_check = false
+      @door_adjacency_plan = nil
       true
     end
 
@@ -1111,6 +1153,53 @@ module SeoulSpaceVerify
 
     def inspect_door_contact(entry)
       contact_count = @rm_door_adjacency_inspector.adjacent_count(entry)
+      inspect_door_contact_count(entry, contact_count)
+    end
+
+    def native_adjacency_plan?(value)
+      @rm_door_adjacency_inspector.respond_to?(:native_plan?) &&
+        @rm_door_adjacency_inspector.native_plan?(value)
+    end
+
+    def advance_native_adjacency(door_count)
+      unless @active_adjacency_check
+        @rm_door_adjacency_inspector.start_native_check
+        @active_adjacency_check = true
+      end
+      progress = @rm_door_adjacency_inspector.native_progress
+      current = progress.fetch(:current, 0).to_i
+      total = progress.fetch(:total, door_count).to_i
+      unless progress[:completed]
+        return {
+          pending: true,
+          current: current,
+          total: total,
+          label: "Door 검사 #{current} / #{total}"
+        }
+      end
+
+      complete_native_adjacency(@rm_door_adjacency_inspector.native_results)
+      finish_adjacency_session
+      { pending: false, current: total, total: total, label: "Door 검사 #{total} / #{total}" }
+    rescue LoadError, StandardError
+      finish_adjacency_session
+      raise
+    ensure
+      @active_adjacency_check = false unless @adjacency_session_started
+    end
+
+    def complete_native_adjacency(results)
+      result_table = results.each_with_object({}) do |(key, value), normalized|
+        normalized[key.to_s] = (value[:adjacent_count] || value['adjacent_count']).to_i
+      end
+      @door_adjacency_plan.fetch(:doors_by_key).each do |key, entry|
+        raise "Native adjacency result is missing for #{key}." unless result_table.key?(key.to_s)
+
+        inspect_door_contact_count(entry, result_table.fetch(key.to_s))
+      end
+    end
+
+    def inspect_door_contact_count(entry, contact_count)
       return if contact_count == 2
 
       context = entry[:context]
@@ -1137,7 +1226,11 @@ module SeoulSpaceVerify
     def finish_inspection_sessions
       finish_overlap_session
     ensure
-      finish_orientation_session
+      begin
+        finish_orientation_session
+      ensure
+        finish_adjacency_session
+      end
     end
 
     def finish_orientation_session
@@ -1172,6 +1265,20 @@ module SeoulSpaceVerify
 
     def cancel_edge_session
       finish_edge_session
+    end
+
+    def finish_adjacency_session
+      return unless @adjacency_session_started
+
+      @rm_door_adjacency_inspector.clear_session
+    ensure
+      @adjacency_session_started = false
+      @active_adjacency_check = false
+      @door_adjacency_plan = nil
+    end
+
+    def cancel_adjacency_session
+      finish_adjacency_session
     end
 
     def add_overlap_issue(first, second)

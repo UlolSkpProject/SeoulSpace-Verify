@@ -71,8 +71,16 @@ module SeoulSpaceVerify
             @application.clear_group_target(role, inspection_type)
           )
         end
-        dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope, building_type|
-          push_inspection(rule_ids, inspection_type, overlap_scope, building_type)
+        dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope,
+                                                            building_type, door_tolerance, door_tolerance_unit|
+          push_inspection(
+            rule_ids,
+            inspection_type,
+            overlap_scope,
+            building_type,
+            door_tolerance,
+            door_tolerance_unit
+          )
         end
         dlg.add_action_callback('cancelModelingInspection') do
           execute('renderInspectionCancelled', cancel_inspection)
@@ -125,14 +133,8 @@ module SeoulSpaceVerify
             @application.select_tag_tree_entities(persistent_id_paths)
           )
         end
-        dlg.add_action_callback('focusModelGroup') do |_context, persistent_id_path, focus_mode, focus_entity_ids|
-          focus_model_group(persistent_id_path, focus_mode, focus_entity_ids)
-        end
-        dlg.add_action_callback('focusModelFace') do |_context, persistent_id_path, entity_id|
-          focus_model_face(persistent_id_path, entity_id)
-        end
-        dlg.add_action_callback('focusModelGroups') do |_context, persistent_id_paths, inspection_type|
-          focus_model_groups(persistent_id_paths, inspection_type)
+        dlg.add_action_callback('focusEntities') do |_context, options_json, inspection_type|
+          focus_entities(options_json, inspection_type)
         end
         dlg.add_action_callback('restoreModelFocus') { restore_model_focus }
         dlg.add_action_callback('closeDialog') { close }
@@ -149,13 +151,22 @@ module SeoulSpaceVerify
         execute('renderSelection', @application.selection_payload(inspection_type))
       end
 
-      def push_inspection(rule_ids, inspection_type = 'modeling', overlap_scope = 'all', building_type = nil)
+      def push_inspection(
+        rule_ids,
+        inspection_type = 'modeling',
+        overlap_scope = 'all',
+        building_type = nil,
+        door_tolerance = nil,
+        door_tolerance_unit = nil
+      )
         cancel_inspection
         payload = @application.start_selected_group_inspection(
           rule_ids,
           inspection_type,
           overlap_scope,
-          building_type
+          building_type,
+          door_tolerance,
+          door_tolerance_unit
         )
         unless payload[:ok]
           execute('renderInspection', payload)
@@ -194,25 +205,11 @@ module SeoulSpaceVerify
         execute('renderMaterialAction', payload)
       end
 
-      def focus_model_group(persistent_id_path, focus_mode = nil, focus_entity_ids = nil)
-        execute(
-          'renderFocusResult',
-          @application.focus_model_group(persistent_id_path, focus_mode, focus_entity_ids)
-        )
-      end
-
-      def focus_model_face(persistent_id_path, entity_id)
-        execute(
-          'renderFocusResult',
-          @application.focus_model_face(persistent_id_path, entity_id)
-        )
-      end
-
-      def focus_model_groups(persistent_id_paths, inspection_type = nil)
-        execute(
-          'renderFocusResult',
-          @application.focus_model_groups(persistent_id_paths, inspection_type)
-        )
+      def focus_entities(options_json, inspection_type = nil)
+        options = JSON.parse(options_json.to_s)
+        execute('renderFocusResult', @application.focus_entities(options, inspection_type))
+      rescue JSON::ParserError => e
+        execute('renderFocusResult', { ok: false, message: "Focus 옵션을 읽을 수 없습니다: #{e.message}" })
       end
 
       def restore_model_focus

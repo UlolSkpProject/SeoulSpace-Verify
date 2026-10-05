@@ -90,7 +90,16 @@
                 <label class="inspection-option" for="check-rm-material"><input id="check-rm-material" data-inspection-rule type="checkbox" value="material" checked><span><strong>재질 검사</strong><small>Face와 Group에 적용된 재질 확인</small></span></label>
                 <label class="inspection-option" for="check-rm-edge"><input id="check-rm-edge" data-inspection-rule type="checkbox" value="edge" checked><span><strong>Edge 검사</strong><small>Material, Soft Edge, 불필요 Edge 확인</small></span></label>
                 <label class="inspection-option" for="check-rm-tag"><input id="check-rm-tag" data-inspection-rule type="checkbox" value="tag" checked><span><strong>태그 확인</strong></span></label>
-                <label class="inspection-option" for="check-rm-door-contact"><input id="check-rm-door-contact" data-inspection-rule type="checkbox" value="door_contact" checked><span><strong>Door 검사</strong><small>Door가 접하는 RM 개수 확인</small></span></label>
+                <div class="inspection-option door-contact-option">
+                  <input id="check-rm-door-contact" data-inspection-rule type="checkbox" value="door_contact" checked>
+                  <span>
+                    <label for="check-rm-door-contact"><strong>Door 검사</strong><small>Door가 접하는 RM 개수 확인</small></label>
+                    <span class="door-tolerance-control">
+                      <input id="door-overlap-tolerance" type="number" value="0.001" min="0" step="any" aria-label="Door overlap tolerance">
+                      <select id="door-overlap-tolerance-unit" aria-label="Door overlap tolerance 단위"><option value="mm">mm</option><option value="inch">inch</option></select>
+                    </span>
+                  </span>
+                </div>
                 <label class="inspection-option" for="check-rm-reversed-face"><input id="check-rm-reversed-face" data-inspection-rule type="checkbox" value="reversed_face"><span><span class="inspection-option-name"><strong>Face 방향 검사</strong></span><small>Reversed Face 확인</small></span></label>
                 <div class="inspection-option inspection-option-with-scope">
                   <input id="check-rm-solid-overlap" data-inspection-rule type="checkbox" value="solid_overlap">

@@ -1335,6 +1335,54 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal invalid_door.persistent_id, check[:items].first[:entity_id]
   end
 
+  def test_native_door_adjacency_is_polled_and_converted_to_existing_issue
+    calls = []
+    progress_calls = 0
+    door_inspector = Object.new
+    door_inspector.define_singleton_method(:prepare) do |contexts, catalog:, building_type:|
+      raise 'catalog missing' unless catalog
+      raise 'wrong building type' unless building_type == 'public'
+
+      door_context = contexts.find { |context| context[:group].name == 'Door 확인' }
+      key = door_context[:persistent_id_path]
+      @test_key = key
+      { native: true, total: 1, doors_by_key: { key => { context: door_context, kind: :door } } }
+    end
+    door_inspector.define_singleton_method(:native_plan?) { |value| value.is_a?(Hash) && value[:native] }
+    door_inspector.define_singleton_method(:start_native_check) { calls << :start }
+    door_inspector.define_singleton_method(:native_progress) do
+      progress_calls += 1
+      progress_calls == 1 ? { current: 0, total: 1, completed: false } : { current: 1, total: 1, completed: true }
+    end
+    door_inspector.define_singleton_method(:native_results) do
+      { @test_key => { adjacent_count: 1, adjacent_target_keys: ['target'] } }
+    end
+    door_inspector.define_singleton_method(:clear_session) { calls << :clear }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      SeoulSpaceVerify::SolidOverlapInspector.new,
+      -> { format_only_tag_catalog },
+      door_inspector
+    )
+    invalid_door = group(
+      'Door 확인',
+      entities: [entity('Face')],
+      solid: true,
+      layer: FakeLayer.new(true, 'F01F01_RM_DR')
+    )
+    root = group('RM', entities: [invalid_door])
+
+    session = inspector.begin_inspection(root, [], ['door_contact'], 'rm', 'all', nil, [], 'public')
+    pending = session.advance
+    completed = session.advance
+    item = completed[:inspection][:rules].first[:checks].first[:items].first
+
+    refute pending[:completed]
+    assert completed[:completed]
+    assert_equal %i[start clear], calls
+    assert_equal 'door_contact_count', item[:code]
+    assert_equal invalid_door.persistent_id, item[:entity_id]
+  end
+
   def test_native_overlap_is_polled_and_geometry_is_loaded_only_when_requested
     calls = []
     progress_calls = 0
