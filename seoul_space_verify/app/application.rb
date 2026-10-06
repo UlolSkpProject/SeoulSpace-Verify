@@ -800,7 +800,10 @@ module SeoulSpaceVerify
                  { geometry: geometry } if geometry
                end
       geometry = record&.fetch(:geometry, nil)
-      return focus_result.merge(overlay: false) unless geometry
+      unless geometry
+        log_overlap_focus_warning('Overlap geometry를 찾을 수 없습니다.', paths, inspection_type)
+        return focus_result.merge(overlay: false)
+      end
 
       log_overlap_volume(record, paths, inspection_type) if record.key?(:volume)
       camera_result = focus_service.frame_overlap(
@@ -809,10 +812,10 @@ module SeoulSpaceVerify
         view: settings['view'] || settings[:view] || :iso,
         projection: settings['projection'] || settings[:projection] || :parallel
       )
+      log_overlap_camera_warning(camera_result, paths, inspection_type, settings) unless camera_result[:ok]
       overlay_result = overlay_service.show(model, geometry)
       result = focus_result.merge(overlay: overlay_result[:ok], camera: camera_result[:ok])
       result[:overlay_warning] = overlay_result[:message] unless overlay_result[:ok]
-      result[:camera_warning] = camera_result[:message] unless camera_result[:ok]
 
       result
     end
@@ -991,6 +994,23 @@ module SeoulSpaceVerify
       else
         puts format('Volume: %.9g m³', record.fetch(:volume).to_f)
       end
+    end
+
+    def log_overlap_focus_warning(message, paths, inspection_type)
+      puts '[SeoulSpace Verify] Overlap Focus Warning'
+      puts "Inspection Type: #{normalize_inspection_type(inspection_type)}"
+      puts "Pair: #{paths.map(&:to_s).join(' ↔ ')}"
+      puts "Message: #{message}"
+    end
+
+    def log_overlap_camera_warning(result, paths, inspection_type, settings)
+      view = settings['view'] || settings[:view] || :iso
+      puts '[SeoulSpace Verify] Overlap Camera Warning'
+      puts "Inspection Type: #{normalize_inspection_type(inspection_type)}"
+      puts "Pair: #{paths.map(&:to_s).join(' ↔ ')}"
+      puts "View: #{view}"
+      puts 'Zoom: bounds'
+      puts "Message: #{result[:message]}"
     end
 
     def bounding_box_selection_payload(model)
