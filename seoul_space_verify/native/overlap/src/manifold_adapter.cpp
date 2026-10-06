@@ -101,10 +101,20 @@ std::optional<manifold::Manifold> build_manifold(ParsedSolid solid)
 std::optional<OverlapResult> intersect_manifolds(
     const manifold::Manifold& first,
     const manifold::Manifold& second,
-    double diameter_tolerance,
+    double thin_threshold,
+    double direct_overlap_threshold,
     OverlapDisposition* disposition
 )
 {
+    if (!std::isfinite(thin_threshold) || thin_threshold <= 0.0)
+    {
+        throw std::invalid_argument("thin threshold must be finite and positive");
+    }
+    if (!std::isfinite(direct_overlap_threshold) || direct_overlap_threshold <= thin_threshold)
+    {
+        throw std::invalid_argument("direct overlap threshold must be greater than the thin threshold");
+    }
+
     manifold::Manifold intersection = first ^ second;
     if (intersection.Status() != manifold::Manifold::Error::NoError)
     {
@@ -128,11 +138,11 @@ std::optional<OverlapResult> intersect_manifolds(
         return std::nullopt;
     }
 
-    const ThicknessResult thickness = classify_overlap_thickness(
+    const ThicknessResult thin_classification = classify_overlap_thickness(
         intersection,
-        diameter_tolerance
+        thin_threshold
     );
-    if (thickness == ThicknessResult::Thin)
+    if (thin_classification == ThicknessResult::Thin)
     {
         if (disposition)
         {
@@ -140,16 +150,33 @@ std::optional<OverlapResult> intersect_manifolds(
         }
         return std::nullopt;
     }
+
+    const ThicknessResult direct_classification = classify_overlap_thickness(
+        intersection,
+        direct_overlap_threshold
+    );
+    const bool direct_overlap = direct_classification == ThicknessResult::Thick;
     if (disposition)
     {
-        *disposition = thickness == ThicknessResult::Thick
-            ? OverlapDisposition::Thick
-            : OverlapDisposition::Uncertain;
+        if (direct_overlap)
+        {
+            *disposition = OverlapDisposition::DirectOverlap;
+        }
+        else if (thin_classification == ThicknessResult::Thick &&
+                 direct_classification == ThicknessResult::Thin)
+        {
+            *disposition = OverlapDisposition::Thick;
+        }
+        else
+        {
+            *disposition = OverlapDisposition::Uncertain;
+        }
     }
 
     manifold::MeshGL64 mesh = intersection.GetMeshGL64();
     OverlapResult result;
     result.volume = volume;
+    result.direct_overlap = direct_overlap;
     result.vertices.reserve(static_cast<std::size_t>(mesh.NumVert()) * 3);
     for (std::size_t index = 0; index < static_cast<std::size_t>(mesh.NumVert()); ++index)
     {

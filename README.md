@@ -28,11 +28,11 @@ Solid 겹침 검사 카드의 범위 선택은 기본값인 `전체`와 `표시�
 
 태그 확인은 `%APPDATA%/SketchUp/SketchUp 2026/SketchUp/SeoulSpace/tag_catalog.json`만 공식 객체코드표로 사용합니다. 파일이 있으면 선택한 공간 구분의 전체 코드 유효성을 검사하고, 없으면 `층층_분류1_분류2` 형식만 검사합니다. 파일이 있지만 읽거나 해석할 수 없으면 카탈로그 오류로 판정합니다. 일반 태그는 층별 분류 Group에 적용하는 것을 권장하며 바로 아래 세부 Group에도 적용할 수 있습니다. Modeling의 분류1 `FF` 소방 POI 태그는 소방 POI Group 아래 시설 분류 Group에 적용하는 것을 권장하며, 그 바로 아래 세부 Group에도 적용할 수 있습니다.
 
-점검은 항목별 비동기 단계로 실행되어 완료된 검사 Card부터 표시합니다. Face 방향 검사는 말단 Solid Group 또는 Solid Component Definition의 로컬 Face를 고유 geometry당 한 번 검사합니다. 미러링된 Component Instance는 허용하며 Instance Transformation을 Face 방향 판정에 적용하지 않습니다. Solid 겹침 검사는 Entity Bounding Box가 겹치는 후보를 찾은 뒤 각 Entity를 연결된 Shell로 분리하고, Shell Bounding Box가 겹치는 조합만 임시 Boolean 교차 검사합니다. 후보 Entity 쌍 하나가 끝날 때마다 진행률을 갱신하며 원본 Solid는 변경하지 않습니다.
+점검은 항목별 비동기 단계로 실행되어 완료된 검사 Card부터 표시합니다. Face 방향 검사는 말단 Solid Group 또는 Solid Component Definition의 로컬 Face를 고유 geometry당 한 번 검사합니다. 미러링된 Component Instance는 허용하며 Instance Transformation을 Face 방향 판정에 적용하지 않습니다. Solid 겹침 검사는 Native 체적 교차 후 최대 내접구 직경을 기준으로 분류합니다. 직경이 0.05 미만이면 Thin으로 제외하고, 0.1 이상이 확정되면 Direct Overlap으로 즉시 판정합니다. 그 사이 또는 수치적으로 불확실한 후보만 SketchUp Boolean 2차 검증으로 넘깁니다. 임계값은 모델 길이 단위 기준으로 적용하며 원본 Solid는 변경하지 않습니다.
 
 실행 중 `검사 취소`를 누르면 임시 Boolean 검사 Group을 정리하고 완료된 단계까지의 결과를 표시합니다. 일부만 실행되었거나 아직 시작하지 않은 점검 항목은 결과에서 `취소됨`으로 표시합니다.
 
-RM과 Modeling의 겹침 검사는 `기타공간 RM → 문 RM → 창문 RM → 계단 RM` 순서로 처리합니다. 전체 Solid를 미리 복사하지 않고 AABB 후보에 포함된 Shell만 지연 생성하며, 각 RM 종류가 끝날 때 해당 종류의 임시 Shell을 해제합니다. 최종 판정에는 체적 교집합을 반환하는 `intersect`를 사용합니다.
+RM과 Modeling의 겹침 검사는 `기타공간 RM → 문 RM → 창문 RM → 계단 RM` 순서로 처리합니다. Native Direct Overlap은 2차 검증 없이 확정하고, 나머지 후보에 대해서만 전체 Solid를 미리 복사하지 않고 AABB 후보에 포함된 Shell을 지연 생성해 SketchUp `intersect`로 검증합니다. 각 RM 종류가 끝날 때 해당 종류의 임시 Shell을 해제합니다.
 
 겹침 결과는 Error와 Warning을 별도 결과 카드로 표시하며 Error 카드가 먼저 나옵니다. `기타공간·계단 RM ↔ 구조/창문(IS_WD)`은 Warning, `문 RM ↔ 구조/문(IS_DR)`과 `창문 RM ↔ 구조/창문(IS_WD)`은 정상으로 제외하고, 그 밖의 겹침과 Boolean 검사 실패는 Error로 판정합니다.
 

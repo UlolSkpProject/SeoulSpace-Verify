@@ -30,10 +30,12 @@ class SolidOverlapInspectorTest < Minitest::Test
 
   class FakeNativeBridge
     attr_reader :calls
+    attr_accessor :overlap_result
 
     def initialize
       @calls = []
       @progress = { current: 0, total: 0, running: false, completed: true, overlap_keys: [] }
+      @overlap_result = [0.25, 'vertices', 'triangles', false]
     end
 
     def clear_session
@@ -51,8 +53,8 @@ class SolidOverlapInspectorTest < Minitest::Test
       contexts.length
     end
 
-    def start_check(type, diameter_tolerance_inches)
-      @calls << [:check, type, diameter_tolerance_inches]
+    def start_check(type, thin_threshold_inches, direct_overlap_threshold_inches)
+      @calls << [:check, type, thin_threshold_inches, direct_overlap_threshold_inches]
       true
     end
 
@@ -67,7 +69,7 @@ class SolidOverlapInspectorTest < Minitest::Test
 
     def get_overlap(type, pair_key)
       @calls << [:get_overlap, type, pair_key]
-      [0.25, 'vertices', 'triangles']
+      @overlap_result
     end
 
     def overlay_geometry(vertex_buffer, triangle_buffer)
@@ -91,13 +93,13 @@ class SolidOverlapInspectorTest < Minitest::Test
   end
 
   def test_check_progress_release_and_lazy_geometry_delegate_to_native
-    @inspector.start_check('modeling_rm', 1.0e-5)
+    @inspector.start_check('modeling_rm', 0.05, 0.1)
     assert @inspector.progress[:completed]
     assert @inspector.release_solid_pools
     geometry = @inspector.overlap_geometry('modeling_rm', '10.1:20.1')
 
     assert_equal({ vertices: 'vertices', triangles: 'triangles' }, geometry)
-    assert_includes @bridge.calls, [:check, 'modeling_rm', 1.0e-5]
+    assert_includes @bridge.calls, [:check, 'modeling_rm', 0.05, 0.1]
     assert_includes @bridge.calls, [:get_overlap, 'modeling_rm', '10.1:20.1']
   end
 
@@ -106,7 +108,35 @@ class SolidOverlapInspectorTest < Minitest::Test
 
     assert_equal 0.25, record[:volume]
     assert_equal({ vertices: 'vertices', triangles: 'triangles' }, record[:geometry])
+    refute record[:direct_overlap]
     assert_equal [[:get_overlap, 'modeling_rm', '10.1:20.1']], @bridge.calls
+  end
+
+  def test_direct_native_overlap_skips_sketchup_boolean
+    verifier = FakeVerifier.new(
+      ok: true,
+      overlap: false,
+      volume_in3: 0.0,
+      volume_mm3: 0.0,
+      overlay_geometry: nil
+    )
+    @bridge.overlap_result = [0.25, 'vertices', 'triangles', true]
+    inspector = SeoulSpaceVerify::SolidOverlapInspector.new(@bridge, sketchup_verifier: verifier)
+    first = solid_context('10.1')
+    second = solid_context('20.1')
+    target_entities = Object.new
+
+    inspector.begin_verification_session([first, second], target_entities)
+    result = inspector.verify_candidate('modeling', '10.1:20.1', first, second, target_entities)
+    inspector.end_verification_session
+
+    assert result[:ok]
+    assert result[:overlap]
+    assert result[:direct_overlap]
+    assert_equal 0.25, result[:native_volume]
+    assert_equal 0.25, result[:volume]
+    assert_equal({ vertices: 'vertices', triangles: 'triangles' }, result[:geometry])
+    refute_includes verifier.calls.map(&:first), :inspect
   end
 
   def test_native_positive_candidate_is_rejected_when_sketchup_boolean_has_no_volume

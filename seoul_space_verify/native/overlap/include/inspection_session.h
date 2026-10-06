@@ -26,6 +26,7 @@ struct OverlapStatistics
     std::uint64_t non_positive_volume_count = 0;
     std::uint64_t thin_count = 0;
     std::uint64_t thick_count = 0;
+    std::uint64_t direct_overlap_count = 0;
     std::uint64_t uncertain_count = 0;
     std::uint64_t failed_count = 0;
 };
@@ -39,6 +40,7 @@ struct ProgressSnapshot
     bool running = false;
     bool completed = false;
     std::vector<std::string> overlap_keys;
+    std::vector<std::string> direct_overlap_keys;
 };
 
 class InspectionSession
@@ -52,7 +54,7 @@ public:
 
     std::size_t load_modeling_batch(const std::uint8_t* data, std::size_t size);
     std::size_t load_rm_batch(const std::uint8_t* data, std::size_t size);
-    void start_check(CheckType type, double diameter_tolerance);
+    void start_check(CheckType type, double thin_threshold, double direct_overlap_threshold);
     ProgressSnapshot get_progress();
     const OverlapResult* get_overlap(CheckType type, const std::string& pair_key) const;
     bool release_solid_pools();
@@ -71,7 +73,8 @@ private:
         std::atomic<bool> completed{false};
         std::atomic<bool> cancel_requested{false};
         std::uint64_t total = 0;
-        double diameter_tolerance = 0.0;
+        double thin_threshold = 0.0;
+        double direct_overlap_threshold = 0.0;
         CheckType type = CheckType::Modeling;
     };
 

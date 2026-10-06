@@ -14,9 +14,10 @@ module SeoulSpaceVerify
         @test_rm_count = Array(contexts).length
       end
 
-      def start_check(type, diameter_tolerance_inches)
+      def start_check(type, thin_threshold_inches, direct_overlap_threshold_inches)
         @test_check_type = type.to_s
-        @test_diameter_tolerance_inches = diameter_tolerance_inches.to_f
+        @test_thin_threshold_inches = thin_threshold_inches.to_f
+        @test_direct_overlap_threshold_inches = direct_overlap_threshold_inches.to_f
         true
       end
 
@@ -1395,7 +1396,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = modeling_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: modeling_solids.length, rm: rm_solids.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |type, _diameter_tolerance| calls << [:start, type] }
+    overlap_inspector.define_singleton_method(:start_check) { |type, _thin_threshold, _direct_threshold| calls << [:start, type] }
     overlap_inspector.define_singleton_method(:progress) do
       progress_calls += 1
       if progress_calls == 1
@@ -1469,6 +1470,80 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal paths.sort.join(':'), record[:pair_key]
   end
 
+  def test_direct_native_overlap_is_accepted_before_sketchup_stage
+    calls = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      modeling_solids = modeling_contexts.select { |context| context[:leaf] && context[:solid] }
+      @test_overlap_key = modeling_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
+      calls << [:load, modeling_solids.length, rm_contexts.length]
+      { modeling: modeling_solids.length, rm: rm_contexts.length }
+    end
+    overlap_inspector.define_singleton_method(:start_check) do |type, _thin_threshold, _direct_threshold|
+      calls << [:start, type]
+      true
+    end
+    overlap_inspector.define_singleton_method(:progress) do
+      {
+        current: 1,
+        total: 1,
+        running: false,
+        completed: true,
+        overlap_keys: [@test_overlap_key],
+        direct_overlap_keys: [@test_overlap_key],
+        non_positive_volume_count: 0,
+        thin_count: 0,
+        thick_count: 0,
+        direct_overlap_count: 1,
+        uncertain_count: 0,
+        failed_count: 0
+      }
+    end
+    overlap_inspector.define_singleton_method(:begin_verification_session) do |_contexts, _target|
+      calls << [:verify_begin]
+      true
+    end
+    overlap_inspector.define_singleton_method(:verify_candidate) do |type, key, _first, _second, _target, _parent|
+      calls << [:direct, type, key]
+      {
+        ok: true,
+        overlap: true,
+        direct_overlap: true,
+        native_volume: 0.002314,
+        volume: 0.002314,
+        geometry: { triangles: [:native_triangle], lines: [] }
+      }
+    end
+    overlap_inspector.define_singleton_method(:end_verification_session) do
+      calls << [:verify_end]
+      true
+    end
+    overlap_inspector.define_singleton_method(:release_solid_pools) do
+      calls << [:release]
+      true
+    end
+    overlap_inspector.define_singleton_method(:clear_session) { calls << [:clear] }
+
+    inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
+    first = group('First', entities: [entity('Face')], solid: true)
+    second = group('Second', entities: [entity('Face')], solid: true)
+    root = group('Modeling', entities: [first, second])
+
+    result = inspector.inspect(root, [], ['solid_overlap'])
+    item = result[:rules].first[:items].first
+    record = inspector.overlap_record(item[:focus_pid_paths], 'modeling')
+
+    assert_equal 1, result[:rules].first[:count]
+    assert_equal [:load, :start, :direct, :release], calls.map(&:first)
+    refute_includes calls.map(&:first), :verify_begin
+    refute_includes calls.map(&:first), :verify_end
+    assert record[:direct_overlap]
+    assert_equal 0.002314, record[:volume]
+    assert_equal 0.002314, record[:native_volume]
+    refute record.key?(:sketchup_volume)
+    assert_equal({ triangles: [:native_triangle], lines: [] }, record[:geometry])
+  end
+
   def test_overlap_records_are_partitioned_by_inspection_type
     inspector = SeoulSpaceVerify::ModelingInspector.new
     modeling_result = {
@@ -1530,7 +1605,7 @@ class ModelingInspectorTest < Minitest::Test
       ]
       { modeling: solids.length, rm: rm_contexts.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _thin_threshold, _direct_threshold| true }
     overlap_inspector.define_singleton_method(:progress) do
       { current: 3, total: 3, running: false, completed: true, overlap_keys: @test_overlap_keys }
     end
@@ -1586,7 +1661,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = modeling_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: modeling_solids.length, rm: rm_contexts.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _thin_threshold, _direct_threshold| true }
     overlap_inspector.define_singleton_method(:progress) do
       { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
     end
@@ -1625,7 +1700,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = rm_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: modeling_contexts.length, rm: rm_solids.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _thin_threshold, _direct_threshold| true }
     overlap_inspector.define_singleton_method(:progress) do
       { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
     end
@@ -1664,7 +1739,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = [modeling_solids.first[:persistent_id_path], rm_solids.first[:persistent_id_path]].map(&:to_s).sort.join(':')
       { modeling: modeling_solids.length, rm: rm_solids.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _thin_threshold, _direct_threshold| true }
     overlap_inspector.define_singleton_method(:progress) do
       { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
     end
@@ -1717,7 +1792,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: solids.length, rm: rm_contexts.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _thin_threshold, _direct_threshold| true }
     overlap_inspector.define_singleton_method(:progress) do
       {
         current: 1,
@@ -1728,6 +1803,7 @@ class ModelingInspectorTest < Minitest::Test
         non_positive_volume_count: 0,
         thin_count: 0,
         thick_count: 1,
+        direct_overlap_count: 0,
         uncertain_count: 0,
         failed_count: 0
       }
@@ -1760,6 +1836,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_includes output, 'Native Volume <= 0: 0'
     assert_includes output, 'Native Thin: 0'
     assert_includes output, 'Native Thick: 1'
+    assert_includes output, 'Native Direct Overlap: 0'
     assert_includes output, 'Native Uncertain: 0'
     assert_includes output, 'SketchUp Normal: 1'
     assert_includes output, 'Final Overlap: 0'

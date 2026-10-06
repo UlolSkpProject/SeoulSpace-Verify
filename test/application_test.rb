@@ -182,7 +182,8 @@ class ApplicationTest < Minitest::Test
     :reference_ancestor_path,
     :building_type,
     :adjacency_length_tolerance,
-    :overlap_diameter_tolerance_inches
+    :overlap_thin_threshold_inches,
+    :direct_overlap_threshold_inches
   ) do
     def begin_inspection(
       _root,
@@ -201,7 +202,8 @@ class ApplicationTest < Minitest::Test
       self.reference_ancestor_path = modeling_path
       self.building_type = selected_building_type
       self.adjacency_length_tolerance = options[:adjacency_length_tolerance]
-      self.overlap_diameter_tolerance_inches = options[:overlap_diameter_tolerance_inches]
+      self.overlap_thin_threshold_inches = options[:overlap_thin_threshold_inches]
+      self.direct_overlap_threshold_inches = options[:direct_overlap_threshold_inches]
       session
     end
   end
@@ -1438,10 +1440,11 @@ class ApplicationTest < Minitest::Test
     assert payload[:ok]
     assert_equal 'visible', payload[:overlap_scope]
     assert_equal 'visible', inspector.overlap_scope
-    assert_in_delta 1.0e-4, inspector.overlap_diameter_tolerance_inches, 1.0e-12
+    assert_in_delta 0.05, inspector.overlap_thin_threshold_inches, 1.0e-12
+    assert_in_delta 0.1, inspector.direct_overlap_threshold_inches, 1.0e-12
   end
 
-  def test_metric_model_uses_default_overlap_diameter_tolerance_in_mm
+  def test_metric_model_uses_default_overlap_thresholds_in_mm
     session = FakeInspectionSession.new([], 0, 0, 1)
     inspector = FakeIncrementalInspector.new(session)
     application = SeoulSpaceVerify::Application.new(inspector)
@@ -1453,7 +1456,8 @@ class ApplicationTest < Minitest::Test
     result = application.start_selected_group_inspection(['solid_overlap'], 'modeling')
 
     assert result[:ok], result[:message]
-    assert_in_delta 1.0e-4 / 25.4, inspector.overlap_diameter_tolerance_inches, 1.0e-12
+    assert_in_delta 0.05 / 25.4, inspector.overlap_thin_threshold_inches, 1.0e-12
+    assert_in_delta 0.1 / 25.4, inspector.direct_overlap_threshold_inches, 1.0e-12
   end
 
   def test_rm_modeling_overlap_requires_modeling_target
