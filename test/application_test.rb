@@ -1842,6 +1842,66 @@ class ApplicationTest < Minitest::Test
     assert_includes stdout, 'Volume: 0.002314 m³'
   end
 
+  def test_overlap_focus_logs_missing_geometry_without_failing_visibility_focus
+    inspector = FakePairInspector.new
+    inspector.define_singleton_method(:overlap_record) do |_paths, _inspection_type|
+      nil
+    end
+    focus_service = FakeFocusService.new
+    application = SeoulSpaceVerify::Application.new(
+      inspector,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      FakeOverlayService.new
+    )
+    Sketchup.active_model = FakeModel.new([])
+
+    stdout, = capture_io do
+      @missing_overlap_result = application.focus_entities(
+        { 'visible_paths' => ['10.20', '10.30'], 'overlap' => true },
+        'modeling'
+      )
+    end
+
+    assert @missing_overlap_result[:ok]
+    refute @missing_overlap_result[:overlay]
+    assert_nil focus_service.framed_overlap
+    assert_includes stdout, '[SeoulSpace Verify] Overlap Focus Warning'
+    assert_includes stdout, 'Inspection Type: modeling'
+    assert_includes stdout, 'Pair: 10.20 ↔ 10.30'
+  end
+
+  def test_overlap_camera_failure_is_logged_without_failing_focus
+    inspector = FakePairInspector.new
+    focus_service = FakeFocusService.new
+    focus_service.define_singleton_method(:frame_overlap) do |model, geometry, view:, projection:|
+      @framed_overlap = [model, geometry, view, projection]
+      { ok: false, message: 'camera failed' }
+    end
+    application = SeoulSpaceVerify::Application.new(
+      inspector,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      FakeOverlayService.new
+    )
+    Sketchup.active_model = FakeModel.new([])
+
+    stdout, = capture_io do
+      @camera_failure_result = application.focus_entities(
+        { 'visible_paths' => ['10.20', '10.30'], 'overlap' => true, 'view' => 'iso' },
+        'modeling'
+      )
+    end
+
+    assert @camera_failure_result[:ok]
+    refute @camera_failure_result[:camera]
+    refute @camera_failure_result.key?(:camera_warning)
+    assert_includes stdout, '[SeoulSpace Verify] Overlap Camera Warning'
+    assert_includes stdout, 'View: iso'
+    assert_includes stdout, 'Zoom: bounds'
+    assert_includes stdout, 'Message: camera failed'
+  end
+
   private
 
   def capture_target(application, role, target)
