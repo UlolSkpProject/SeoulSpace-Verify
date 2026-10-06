@@ -161,7 +161,7 @@ class ModelFocusServiceTest < Minitest::Test
       @focused = false
     end
 
-    def apply(model, orientation:, zoom:, target: nil, margin: SeoulSpaceVerify::CameraController::DEFAULT_MARGIN)
+    def apply(model, orientation:, zoom:, target: nil, margin: nil)
       @calls << {
         model: model,
         orientation: orientation,
@@ -561,6 +561,26 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal :iso, camera_call[:orientation]
     assert_equal :extents, camera_call[:zoom]
     assert_nil camera_call[:target]
+  end
+
+  def test_apply_camera_passes_explicit_selection_margin_to_camera_controller
+    model = Struct.new(:active_view).new(FakeView.new(perspective: false))
+    camera_controller = FakeCameraController.new
+    service = build_service(camera_controller)
+    target = FakeEntity.new(true)
+
+    service.send(
+      :apply_camera,
+      model,
+      { view: :top, zoom: :selection, margin: 1.4 },
+      [target]
+    )
+
+    camera_call = camera_controller.calls.last
+    assert_equal :top, camera_call[:orientation]
+    assert_equal :selected, camera_call[:zoom]
+    assert_same target, camera_call[:target]
+    assert_equal 1.4, camera_call[:margin]
   end
 
   def test_missing_focus_path_does_not_leave_focus_state_active
