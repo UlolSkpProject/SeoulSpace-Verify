@@ -12,7 +12,6 @@ module SeoulSpaceVerify
       none
       top
       bottom
-      down
       front
       back
       left
@@ -24,7 +23,6 @@ module SeoulSpaceVerify
       none
       selected
       extents
-      extend
       bounds
     ].freeze
 
@@ -67,10 +65,10 @@ module SeoulSpaceVerify
       clear_state
     end
 
-    def apply(model, orientation: :none, zoom: :none, target: nil, margin: DEFAULT_MARGIN)
+    def apply(model, orientation: :none, zoom: :none, target: nil, margin: nil)
       orientation = normalize_orientation(orientation)
       zoom = normalize_zoom(zoom)
-      margin = normalize_margin(margin)
+      margin = normalize_margin(margin || default_margin_for(zoom))
       validate_model!(model)
       target = resolve_zoom_target(model, zoom, target)
 
@@ -187,6 +185,7 @@ module SeoulSpaceVerify
         false
       when :selected
         active_view(model).zoom(target)
+        apply_selected_margin(model, margin)
         true
       when :extents
         active_view(model).zoom_extents
@@ -294,14 +293,26 @@ module SeoulSpaceVerify
       orientation = value.to_s.downcase.to_sym
       raise ArgumentError, "지원하지 않는 Camera 방향입니다: #{value}" unless ORIENTATIONS.include?(orientation)
 
-      orientation == :down ? :bottom : orientation
+      orientation
     end
 
     def normalize_zoom(value)
       zoom = value.to_s.downcase.to_sym
       raise ArgumentError, "지원하지 않는 Zoom 방식입니다: #{value}" unless ZOOM_MODES.include?(zoom)
 
-      zoom == :extend ? :extents : zoom
+      zoom
+    end
+
+    def default_margin_for(zoom)
+      zoom == :bounds ? DEFAULT_MARGIN : 1.0
+    end
+
+    def apply_selected_margin(model, margin)
+      return if margin == 1.0
+
+      camera = active_camera(model)
+      height = positive_camera_height(camera)
+      camera.height = height * margin if height
     end
 
     def normalize_margin(value)
