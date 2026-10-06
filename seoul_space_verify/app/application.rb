@@ -982,7 +982,12 @@ module SeoulSpaceVerify
               end
       puts "[SeoulSpace Verify] #{label}"
       puts "Pair: #{paths.map(&:to_s).join(' ↔ ')}"
-      puts format('Volume: %.9g m³', record.fetch(:volume).to_f)
+      if record.key?(:native_volume) || record.key?(:sketchup_volume)
+        puts format('Native Volume: %.9g m³', record.fetch(:native_volume, 0.0).to_f)
+        puts format('SketchUp Volume: %.9g m³', record.fetch(:sketchup_volume, record.fetch(:volume, 0.0)).to_f)
+      else
+        puts format('Volume: %.9g m³', record.fetch(:volume).to_f)
+      end
     end
 
     def bounding_box_selection_payload(model)
