@@ -181,7 +181,8 @@ class ApplicationTest < Minitest::Test
     :reference_root,
     :reference_ancestor_path,
     :building_type,
-    :adjacency_length_tolerance
+    :adjacency_length_tolerance,
+    :overlap_diameter_tolerance_inches
   ) do
     def begin_inspection(
       _root,
@@ -200,6 +201,7 @@ class ApplicationTest < Minitest::Test
       self.reference_ancestor_path = modeling_path
       self.building_type = selected_building_type
       self.adjacency_length_tolerance = options[:adjacency_length_tolerance]
+      self.overlap_diameter_tolerance_inches = options[:overlap_diameter_tolerance_inches]
       session
     end
   end
@@ -1403,6 +1405,22 @@ class ApplicationTest < Minitest::Test
     assert payload[:ok]
     assert_equal 'visible', payload[:overlap_scope]
     assert_equal 'visible', inspector.overlap_scope
+    assert_in_delta 1.0e-5, inspector.overlap_diameter_tolerance_inches, 1.0e-12
+  end
+
+  def test_metric_model_uses_default_overlap_diameter_tolerance_in_mm
+    session = FakeInspectionSession.new([], 0, 0, 1)
+    inspector = FakeIncrementalInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    model = FakeModel.new([entity('Group', 'Modeling')])
+    model.options['UnitsOptions']['LengthUnit'] = 2
+    Sketchup.active_model = model
+
+    capture_target(application, 'modeling', model.selection.first)
+    result = application.start_selected_group_inspection(['solid_overlap'], 'modeling')
+
+    assert result[:ok], result[:message]
+    assert_in_delta 1.0e-5 / 25.4, inspector.overlap_diameter_tolerance_inches, 1.0e-12
   end
 
   def test_rm_modeling_overlap_requires_modeling_target
