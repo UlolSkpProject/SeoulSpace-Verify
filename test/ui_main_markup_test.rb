@@ -501,8 +501,13 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '>일괄 제거</button>'
     assert_includes script, 'global.sketchup.disableSoftEdges(activeInspectionType);'
     assert_includes script, 'global.sketchup.removeUnnecessaryEdges(activeInspectionType);'
+    assert_includes script, "check.id === 'door_contact_count'"
+    assert_includes script, 'id="attempt-door-adjacency-repair-button"'
+    assert_includes script, '>자동 수정 시도</button>'
+    assert_includes script, 'global.sketchup.attemptDoorAdjacencyRepair('
     assert_includes dialog, "dlg.add_action_callback('disableSoftEdges')"
     assert_includes dialog, "dlg.add_action_callback('removeUnnecessaryEdges')"
+    assert_includes dialog, "dlg.add_action_callback('attemptDoorAdjacencyRepair')"
     refute_includes script, 'Soften Coplanar'
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
     assert_includes dialog, "dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|"

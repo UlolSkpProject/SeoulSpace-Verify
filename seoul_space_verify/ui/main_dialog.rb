@@ -97,6 +97,9 @@ module SeoulSpaceVerify
         dlg.add_action_callback('removeUnnecessaryEdges') do |_context, inspection_type|
           material_action(@application.remove_unnecessary_edges(inspection_type))
         end
+        dlg.add_action_callback('attemptDoorAdjacencyRepair') do |_context, inspection_type, tolerance, unit|
+          material_action(@application.attempt_door_adjacency_repair(inspection_type, tolerance, unit))
+        end
         dlg.add_action_callback('removeBoundingBoxMaterials') do |_context, inspection_type|
           material_action(@application.remove_bounding_box_materials(inspection_type))
         end

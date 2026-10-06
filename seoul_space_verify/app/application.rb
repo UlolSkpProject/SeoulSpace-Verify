@@ -50,6 +50,7 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type = {}
       @inspection_overlap_scopes = {}
       @inspection_building_types = {}
+      @inspection_adjacency_tolerances = {}
     end
 
     def group_target_options(role, inspection_type = nil)
@@ -151,6 +152,7 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type.clear
       @inspection_overlap_scopes.clear
       @inspection_building_types.clear
+      @inspection_adjacency_tolerances.clear
 
       payload = selection_payload(@inspection_type)
       payload[:ok] = true
@@ -180,6 +182,7 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type.clear
       @inspection_overlap_scopes.clear
       @inspection_building_types.clear
+      @inspection_adjacency_tolerances.clear
       captured = {
         entity: target,
         model: model,
@@ -355,6 +358,7 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type[@inspection_type] = selected_rule_ids
       @inspection_overlap_scopes[@inspection_type] = @overlap_scope
       @inspection_building_types[@inspection_type] = building_type
+      @inspection_adjacency_tolerances[@inspection_type] = adjacency_length_tolerance if door_contact
       {
         ok: true,
         root: selection_state[:selection],
@@ -480,6 +484,28 @@ module SeoulSpaceVerify
           removed_count: removed_count,
           message: "불필요 Edge #{removed_count}개를 제거했습니다."
         }
+      end
+    end
+
+    def attempt_door_adjacency_repair(inspection_type, tolerance, unit)
+      type = normalize_inspection_type(inspection_type || @inspection_type)
+      return selection_error('Door 자동 수정은 RM 검사에서만 사용할 수 있습니다.') unless type == 'rm'
+
+      length_tolerance = door_tolerance_inches(tolerance, unit, Sketchup.active_model)
+      @inspection_adjacency_tolerances[type] = length_tolerance
+      perform_model_operation(
+        'Attempt Door Adjacency Repair',
+        type,
+        'Door',
+        rerun_rule_ids: ['door_contact']
+      ) do |root|
+        result = @inspector.repair_door_adjacency(
+          root,
+          inspected_ancestor_path,
+          @inspection_building_types[type],
+          length_tolerance
+        )
+        result.merge(message: door_repair_message(result))
       end
     end
 
@@ -952,6 +978,7 @@ module SeoulSpaceVerify
       selected_rule_ids = rule_ids_override || @inspection_rule_ids
       rm_modeling_overlap = @inspection_type == 'rm' && Array(selected_rule_ids).map(&:to_s).include?('rm_modeling_overlap')
       tag_check = Array(selected_rule_ids).map(&:to_s).include?('tag')
+      door_contact = @inspection_type == 'rm' && Array(selected_rule_ids).map(&:to_s).include?('door_contact')
       arguments = [
         root,
         inspected_ancestor_path,
@@ -959,14 +986,33 @@ module SeoulSpaceVerify
         @inspection_type,
         @overlap_scope
       ]
-      if rm_modeling_overlap || tag_check
+      if rm_modeling_overlap || tag_check || door_contact
         arguments.concat([
           rm_modeling_overlap ? @modeling_target&.dig(:entity) : nil,
           rm_modeling_overlap ? Array(@modeling_target&.dig(:ancestor_path)) : [],
           @inspection_building_types[@inspection_type]
         ])
       end
-      @inspector.inspect(*arguments)
+      options = {}
+      if door_contact
+        options[:adjacency_length_tolerance] = @inspection_adjacency_tolerances.fetch(
+          @inspection_type,
+          RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE
+        )
+      end
+      @inspector.inspect(*arguments, **options)
+    end
+
+    def door_repair_message(result)
+      repaired = result.fetch(:repaired_doors, 0).to_i
+      moved = result.fetch(:moved_faces, 0).to_i
+      skipped_shared = result.fetch(:skipped_shared, 0).to_i
+      skipped_locked = result.fetch(:skipped_locked, 0).to_i
+      message = "Door #{repaired}개에서 Face #{moved}개 자동 수정을 시도했습니다."
+      skips = []
+      skips << "공유 Component #{skipped_shared}개" if skipped_shared.positive?
+      skips << "잠긴 Door #{skipped_locked}개" if skipped_locked.positive?
+      skips.empty? ? message : "#{message} #{skips.join(', ')}는 제외했습니다."
     end
 
     def reverse_faces_by_persistent_ids(model, entity_ids)

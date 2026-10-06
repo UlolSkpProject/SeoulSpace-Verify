@@ -758,6 +758,29 @@ module SeoulSpaceVerify
       end
     end
 
+    def repair_door_adjacency(root, ancestor_path, building_type, length_tolerance)
+      contexts = []
+      collect_group_contexts(
+        root,
+        [entity_name(root)],
+        Array(ancestor_path) + [root],
+        nil,
+        compose_transformation(path_transformation(ancestor_path), entity_transformation(root)),
+        contexts,
+        Array(ancestor_path).all? { |entity| entity_visible_state?(entity) },
+        nil
+      )
+      index_geometry_contexts(contexts)
+      catalog = @tag_catalog_provider.call
+      normalized_building_type = catalog.normalize_building_type(building_type)
+      @rm_door_adjacency_inspector.repair_near_misses(
+        contexts,
+        catalog: catalog,
+        building_type: normalized_building_type,
+        length_tolerance: length_tolerance
+      )
+    end
+
     private
 
     def edge_fix_targets(code)

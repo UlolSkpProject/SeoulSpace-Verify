@@ -114,6 +114,51 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     end
   end
 
+  def test_repair_candidate_must_be_within_ten_times_the_tolerance
+    face_entity = Object.new
+    door_face = vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0]).merge(entity: face_entity)
+    near_room_face = vertical_face(1.0095, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    far_room_face = vertical_face(1.0105, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    door = { snapshot: { faces: [door_face] } }
+
+    near_option = @inspector.send(
+      :best_repair_option,
+      door,
+      { snapshot: { faces: [near_room_face] } },
+      0.001,
+      0.01
+    )
+    far_option = @inspector.send(
+      :best_repair_option,
+      door,
+      { snapshot: { faces: [far_room_face] } },
+      0.001,
+      0.01
+    )
+
+    assert_same face_entity, near_option[:door_face]
+    assert_in_delta 0.0095, near_option[:maximum_distance], 1.0e-12
+    assert_nil far_option
+  end
+
+  def test_repair_candidate_can_move_less_than_the_adjacency_tolerance
+    face_entity = Object.new
+    door_face = vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0]).merge(entity: face_entity)
+    room_face = vertical_face(1.0005, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    door = { snapshot: { faces: [door_face] } }
+
+    option = @inspector.send(
+      :best_repair_option,
+      door,
+      { snapshot: { faces: [room_face] } },
+      0.001,
+      0.01
+    )
+
+    assert_same face_entity, option[:door_face]
+    assert_in_delta 0.0005, option[:maximum_distance], 1.0e-12
+  end
+
   def test_sweep_and_prune_only_returns_aabb_candidates
     door = entry('door', [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
     touching = entry('touching', [1.0, 0.0, 0.0], [2.0, 1.0, 1.0])

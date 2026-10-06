@@ -1179,6 +1179,8 @@
       button = '<button id="disable-soft-edges-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 해제</button>';
     } else if (!passed && check.id === 'unnecessary_edge') {
       button = '<button id="remove-unnecessary-edges-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>일괄 제거</button>';
+    } else if (!passed && check.id === 'door_contact_count') {
+      button = '<button id="attempt-door-adjacency-repair-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>자동 수정 시도</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
       button = '<button id="remove-bounding-box-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'back_face_material') {
@@ -1733,6 +1735,14 @@
     });
     bindAction('remove-unnecessary-edges-button', function () {
       global.sketchup.removeUnnecessaryEdges(activeInspectionType);
+    });
+    bindAction('attempt-door-adjacency-repair-button', function () {
+      var tolerance = doorOverlapToleranceForType(activeInspectionType);
+      global.sketchup.attemptDoorAdjacencyRepair(
+        activeInspectionType,
+        tolerance.value,
+        tolerance.unit
+      );
     });
     bindAction('remove-bounding-box-materials-button', function () {
       global.sketchup.removeBoundingBoxMaterials(activeInspectionType);

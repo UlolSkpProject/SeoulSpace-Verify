@@ -6,6 +6,7 @@ module SeoulSpaceVerify
   class RmDoorAdjacencyInspector
     ADJACENCY_TOLERANCE = 0.001
     NORMAL_TOLERANCE = 0.000001
+    REPAIR_DISTANCE_MULTIPLIER = 10.0
 
     def initialize(native_bridge = AdjacencyNativeBridge)
       @native_bridge = native_bridge
@@ -74,6 +75,27 @@ module SeoulSpaceVerify
       end
     end
 
+    def repair_near_misses(contexts, catalog:, building_type:, length_tolerance: ADJACENCY_TOLERANCE)
+      base_tolerance = valid_tolerance(length_tolerance, 'length_tolerance')
+      return empty_repair_result if base_tolerance.zero?
+
+      classified = classified_entries(contexts, catalog, building_type)
+      doors = classified.select { |entry| entry[:kind] == :door }
+      rooms = classified.reject { |entry| %i[door window].include?(entry[:kind]) }
+      repair_limit = base_tolerance * REPAIR_DISTANCE_MULTIPLIER
+      plans, skipped_shared, skipped_locked = repair_plans(doors, rooms, base_tolerance, repair_limit)
+      moved_faces = apply_repair_plans(plans, repair_limit)
+      validate_repaired_doors!(plans)
+      {
+        repaired_doors: plans.map { |plan| plan.dig(:door, :context, :group) }.uniq.length,
+        moved_faces: moved_faces,
+        skipped_shared: skipped_shared,
+        skipped_locked: skipped_locked
+      }
+    ensure
+      @length_tolerance = base_tolerance if base_tolerance
+    end
+
     def candidate_pairs(first_entries, second_entries)
       first = bounded_entries(first_entries)
       second = bounded_entries(second_entries)
@@ -110,6 +132,157 @@ module SeoulSpaceVerify
     end
 
     private
+
+    def empty_repair_result
+      { repaired_doors: 0, moved_faces: 0, skipped_shared: 0, skipped_locked: 0 }
+    end
+
+    def classified_entries(contexts, catalog, building_type)
+      Array(contexts).filter_map do |context|
+        next unless context[:leaf] && context[:solid]
+
+        kind = rm_kind(context[:effective_tag_name], catalog: catalog, building_type: building_type)
+        { context: context, kind: kind } if kind
+      end
+    end
+
+    def repair_plans(doors, rooms, base_tolerance, repair_limit)
+      doors.each { |entry| entry[:snapshot] = bounds_snapshot(entry[:context]) }
+      rooms.each { |entry| entry[:snapshot] = bounds_snapshot(entry[:context]) }
+      @length_tolerance = repair_limit
+      pairs = candidate_pairs(doors, rooms)
+      candidates_by_door = Hash.new { |hash, key| hash[key] = [] }
+      pairs.each { |door, room| candidates_by_door[door.object_id] << room }
+      (doors + pairs.map(&:last)).uniq.each do |entry|
+        entry[:snapshot] = snapshot(entry[:context], entry.dig(:snapshot, :bounds))
+      end
+      @length_tolerance = base_tolerance
+
+      plans = []
+      skipped_shared = 0
+      skipped_locked = 0
+      doors.each do |door|
+        candidates = candidates_by_door[door.object_id]
+        current_count = candidates.count { |room| adjacent_snapshots?(door[:snapshot], room[:snapshot]) }
+        next unless current_count < 2
+        if locked_context?(door[:context])
+          skipped_locked += 1
+          next
+        end
+        if shared_component_context?(door[:context])
+          skipped_shared += 1
+          next
+        end
+
+        needed = 2 - current_count
+        options = candidates.filter_map do |room|
+          next if adjacent_snapshots?(door[:snapshot], room[:snapshot])
+
+          best_repair_option(door, room, base_tolerance, repair_limit)
+        end
+        selected = select_repair_options(options, needed)
+        plans.concat(selected)
+      end
+      [plans, skipped_shared, skipped_locked]
+    end
+
+    def best_repair_option(door, room, base_tolerance, repair_limit)
+      face_pairs = Array(door.dig(:snapshot, :faces)).product(Array(room.dig(:snapshot, :faces)))
+      options = face_pairs.filter_map do |door_face, room_face|
+        next unless normals_opposite?(door_face[:normal], room_face[:normal])
+
+        area = coplanar_overlap_area(door_face, room_face)
+        next unless area > base_tolerance * base_tolerance
+
+        distances = face_plane_distances(door_face[:points], room_face[:normal], room_face[:points].first)
+        maximum = distances.max
+        next unless maximum && maximum <= repair_limit
+        next unless door_face[:entity]
+
+        {
+          door: door,
+          room: room,
+          door_face: door_face[:entity],
+          target_point: room_face[:points].first,
+          target_normal: room_face[:normal],
+          maximum_distance: maximum,
+          overlap_area: area
+        }
+      end
+      options.min_by { |option| [option[:maximum_distance], -option[:overlap_area]] }
+    end
+
+    def select_repair_options(options, needed)
+      used_faces = {}
+      sorted = Array(options).sort_by { |option| [option[:maximum_distance], -option[:overlap_area]] }
+      sorted.each_with_object([]) do |option, selected|
+        break selected if selected.length >= needed
+
+        face_key = option[:door_face].object_id
+        next if used_faces[face_key]
+
+        used_faces[face_key] = true
+        selected << option
+      end
+    end
+
+    def apply_repair_plans(plans, repair_limit)
+      Array(plans).sum do |plan|
+        context = plan.dig(:door, :context)
+        face = plan[:door_face]
+        transformation = context[:transformation]
+        inverse = transformation.inverse
+        vertices = face.vertices.uniq
+        vectors = vertices.map do |vertex|
+          world_point = transform_point(vertex.position, transformation)
+          signed_distance = signed_plane_distance(point_array(world_point), plan[:target_normal], plan[:target_point])
+          raise 'Door Face 자동 수정 거리가 허용 범위를 초과했습니다.' if signed_distance.abs > repair_limit
+
+          corrected_world = Geom::Point3d.new(
+            world_point.x.to_f - plan[:target_normal][0] * signed_distance,
+            world_point.y.to_f - plan[:target_normal][1] * signed_distance,
+            world_point.z.to_f - plan[:target_normal][2] * signed_distance
+          )
+          corrected_local = transform_point(corrected_world, inverse)
+          corrected_local - vertex.position
+        end
+        entities = context[:group].definition.entities
+        raise 'Door Face vertex를 이동할 수 없습니다.' unless entities.respond_to?(:transform_by_vectors)
+
+        entities.transform_by_vectors(vertices, vectors)
+        1
+      end
+    end
+
+    def validate_repaired_doors!(plans)
+      Array(plans).map { |plan| plan.dig(:door, :context, :group) }.uniq.each do |group|
+        next unless group.respond_to?(:manifold?)
+
+        raise '자동 수정 후 Door가 Solid가 아닙니다.' unless group.manifold?
+      end
+    end
+
+    def locked_context?(context)
+      group = context[:group]
+      group.respond_to?(:locked?) && group.locked?
+    end
+
+    def shared_component_context?(context)
+      group = context[:group]
+      return false unless group.respond_to?(:typename) && group.typename.to_s == 'ComponentInstance'
+
+      definition = group.definition if group.respond_to?(:definition)
+      definition&.respond_to?(:instances) && definition.instances.length > 1
+    end
+
+    def face_plane_distances(points, normal, plane_point)
+      Array(points).map { |point| signed_plane_distance(point, normal, plane_point).abs }
+    end
+
+    def signed_plane_distance(point, normal, plane_point)
+      vector = 3.times.map { |axis| point[axis] - plane_point[axis] }
+      dot_product(vector, normal)
+    end
 
     def valid_tolerance(value, name)
       tolerance = Float(value)
@@ -224,6 +397,7 @@ module SeoulSpaceVerify
       normal = face.normal.transform(transformation)
       normal.normalize!
       {
+        entity: face,
         points: points,
         normal: [normal.x.to_f, normal.y.to_f, normal.z.to_f],
         triangles: face_mesh_triangles(face, transformation)

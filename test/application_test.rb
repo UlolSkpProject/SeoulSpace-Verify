@@ -1419,6 +1419,40 @@ class ApplicationTest < Minitest::Test
     assert_in_delta 0.01, inspector.adjacency_length_tolerance, 1.0e-12
   end
 
+  def test_door_adjacency_repair_uses_three_dimensional_tolerance_and_reruns_only_door_rule
+    inspection = { ok: true, passed: true, issue_count: 0, rules: [] }
+    inspector = FakeInspector.new(inspection)
+    repair_arguments = nil
+    rerun_rule_ids = nil
+    rerun_options = nil
+    inspector.define_singleton_method(:repair_door_adjacency) do |root, path, building_type, tolerance|
+      repair_arguments = [root, path, building_type, tolerance]
+      { repaired_doors: 1, moved_faces: 1, skipped_shared: 0, skipped_locked: 0 }
+    end
+    inspector.define_singleton_method(:inspect) do |*_arguments, **options|
+      rerun_rule_ids = _arguments[2]
+      rerun_options = options
+      inspection
+    end
+    application = SeoulSpaceVerify::Application.new(inspector)
+    rm = entity('Group', 'RM')
+    model = FakeModel.new([rm])
+    model.options['UnitsOptions']['LengthUnit'] = 2
+    Sketchup.active_model = model
+    capture_target(application, 'rm', rm)
+    complete_inspection(application, 'rm', ['door_contact'])
+
+    result = application.attempt_door_adjacency_repair('rm', '0.02', 'mm')
+
+    assert result[:ok], result[:message]
+    assert_equal rm, repair_arguments[0]
+    assert_equal 'subway', repair_arguments[2]
+    assert_in_delta 0.02 / 25.4, repair_arguments[3], 1.0e-12
+    assert_equal ['door_contact'], rerun_rule_ids
+    assert_in_delta 0.02 / 25.4, rerun_options[:adjacency_length_tolerance], 1.0e-12
+    assert_equal [[:start, 'Attempt Door Adjacency Repair', true], [:commit]], model.operations
+  end
+
   def test_overlap_scope_is_normalized_and_passed_to_the_inspector
     session = FakeInspectionSession.new(
       [{ ok: true, completed: true, current: 1, total: 1, inspection: {} }],
