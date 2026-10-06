@@ -17,7 +17,7 @@ namespace
 {
 using namespace SeoulSpaceVerifyNative;
 
-constexpr double TEST_TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES = 1.0e-7;
+constexpr double TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES = 1.0e-7;
 
 void append_u64(std::vector<std::uint8_t>& output, std::uint64_t value)
 {
@@ -124,7 +124,7 @@ void require_no_overlap(const manifold::Manifold& first, const manifold::Manifol
     require(std::abs(intersection.Volume()) == 0.0,
             "non-overlap fixture produced a non-zero raw intersection volume");
 
-    const std::optional<OverlapResult> result = intersect_manifolds(first, second, TEST_TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
+    const std::optional<OverlapResult> result = intersect_manifolds(first, second, TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
     require(!result.has_value(), message);
 }
 
@@ -136,7 +136,7 @@ double require_overlap(const manifold::Manifold& first, const manifold::Manifold
     require(std::abs(intersection.Volume()) > 0.0,
             "overlap fixture did not produce a positive raw intersection volume");
 
-    const std::optional<OverlapResult> result = intersect_manifolds(first, second, TEST_TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
+    const std::optional<OverlapResult> result = intersect_manifolds(first, second, TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
     require(result.has_value(), message);
     require(result->volume > 0.0, "overlap volume must be positive");
     require(!result->vertices.empty(), "overlap vertices must be preserved");
@@ -158,7 +158,7 @@ void verify_contact_and_overlap_semantics()
     const std::optional<OverlapResult> separated = intersect_manifolds(
         cube,
         cube.Translate(manifold::vec3(2.0, 0.0, 0.0)),
-        TEST_TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES,
+        TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES,
         &disposition
     );
     require(!separated.has_value(), "separated cubes produced an overlap result");
