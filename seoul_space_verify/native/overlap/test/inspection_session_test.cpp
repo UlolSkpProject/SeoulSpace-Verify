@@ -1,5 +1,6 @@
 #include "inspection_session.h"
 #include "manifold_adapter.h"
+#include "overlap_thickness.h"
 
 #include <chrono>
 #include <cmath>
@@ -200,6 +201,57 @@ void verify_contact_and_overlap_semantics()
     require(std::abs(identical_volume - cubic_inch_to_cubic_meter) < 1.0e-15,
             "identical overlap volume is incorrect");
 }
+
+void verify_overlap_thickness_classifier()
+{
+    const manifold::Manifold cube = manifold::Manifold::Cube(manifold::vec3(1.0), true);
+    require(
+        classify_overlap_thickness(cube, 0.8) == ThicknessResult::Thick,
+        "cube thickness above tolerance was not classified as thick"
+    );
+    require(
+        classify_overlap_thickness(cube, 1.2) == ThicknessResult::Thin,
+        "cube thinner than tolerance was not classified as thin"
+    );
+
+    const manifold::Manifold x_arm = manifold::Manifold::Cube(manifold::vec3(4.0, 0.1, 0.1), true);
+    const manifold::Manifold y_arm = manifold::Manifold::Cube(manifold::vec3(0.1, 4.0, 0.1), true);
+    const manifold::Manifold z_arm = manifold::Manifold::Cube(manifold::vec3(0.1, 0.1, 4.0), true);
+    const manifold::Manifold bent_thin_region = x_arm + y_arm + z_arm;
+    require(
+        bent_thin_region.Status() == manifold::Manifold::Error::NoError,
+        "bent thin fixture is invalid"
+    );
+    require(
+        classify_overlap_thickness(bent_thin_region, 0.3) == ThicknessResult::Thin,
+        "bent thin region was not classified as thin"
+    );
+
+    const manifold::Manifold disconnected = bent_thin_region +
+        cube.Translate(manifold::vec3(10.0, 0.0, 0.0));
+    require(
+        classify_overlap_thickness(disconnected, 0.8) == ThicknessResult::Thick,
+        "thick disconnected component was not detected"
+    );
+
+    const manifold::Manifold empty;
+    require(
+        classify_overlap_thickness(empty, 1.0) == ThicknessResult::Thin,
+        "empty geometry was not classified as thin"
+    );
+
+    bool invalid_tolerance_rejected = false;
+    try
+    {
+        (void)classify_overlap_thickness(cube, 0.0);
+    }
+    catch (const std::invalid_argument&)
+    {
+        invalid_tolerance_rejected = true;
+    }
+    require(invalid_tolerance_rejected, "non-positive thickness tolerance was accepted");
+}
+
 } // namespace
 
 int main()
@@ -207,6 +259,7 @@ int main()
     try
     {
         verify_contact_and_overlap_semantics();
+        verify_overlap_thickness_classifier();
 
         InspectionSession empty_session;
         const std::vector<std::uint8_t> empty = cube_batch({});

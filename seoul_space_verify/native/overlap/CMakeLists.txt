@@ -14,12 +14,14 @@ target_sources(seoulspace_verify_native PRIVATE
     include/solid_data.h
     include/overlap_result.h
     include/manifold_adapter.h
+    include/overlap_thickness.h
     src/native_entry.cpp
     src/native_api.cpp
     src/inspection_session.cpp
     src/solid_data.cpp
     src/overlap_result.cpp
     src/manifold_adapter.cpp
+    src/overlap_thickness.cpp
 )
 
 target_include_directories(seoulspace_verify_native PRIVATE
@@ -76,6 +78,7 @@ if(BUILD_TESTING)
         src/solid_data.cpp
         src/overlap_result.cpp
         src/manifold_adapter.cpp
+        src/overlap_thickness.cpp
     )
     target_include_directories(seoulspace_verify_native_test PRIVATE
         "${CMAKE_CURRENT_LIST_DIR}/include"
