@@ -101,6 +101,7 @@ std::optional<manifold::Manifold> build_manifold(ParsedSolid solid)
 std::optional<OverlapResult> intersect_manifolds(
     const manifold::Manifold& first,
     const manifold::Manifold& second,
+    double diameter_tolerance,
     OverlapDisposition* disposition
 )
 {
@@ -129,7 +130,7 @@ std::optional<OverlapResult> intersect_manifolds(
 
     const ThicknessResult thickness = classify_overlap_thickness(
         intersection,
-        OVERLAP_DIAMETER_TOLERANCE_INCHES
+        diameter_tolerance
     );
     if (thickness == ThicknessResult::Thin)
     {
