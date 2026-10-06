@@ -451,6 +451,7 @@ module SeoulSpaceVerify
       @rm_door_adjacency_inspector = rm_door_adjacency_inspector
       @orientation_native_bridge = orientation_native_bridge
       @edge_native_bridge = edge_native_bridge
+      @confirmed_overlap_records_by_type = {}
     end
 
     def inspect(
@@ -512,7 +513,7 @@ module SeoulSpaceVerify
       @native_pair_counts = {}
       @native_contexts_by_pool = { modeling: {}, rm: {} }
       @native_overlap_types_by_pair = {}
-      @confirmed_overlap_records = {}
+      overlap_records_by_type[@inspection_type] = {}
       @overlap_target_entities = overlap_workspace_entities(root)
       @overlap_parent_transformation = nil
       @orientation_session_started = false
@@ -674,9 +675,11 @@ module SeoulSpaceVerify
       )
     end
 
-    def overlap_record(persistent_id_paths, _inspection_type = nil)
+    def overlap_record(persistent_id_paths, inspection_type = nil)
       pair_key = overlap_cache_key(persistent_id_paths)
-      (@confirmed_overlap_records || {})[pair_key]
+      type = overlap_record_type(inspection_type)
+      records = overlap_records_by_type[type] || {}
+      records[pair_key]
     end
 
     def clear_overlap_session
@@ -685,7 +688,7 @@ module SeoulSpaceVerify
       @edge_native_bridge.clear_session if @edge_native_bridge.respond_to?(:clear_session)
       @rm_door_adjacency_inspector.clear_session if @rm_door_adjacency_inspector.respond_to?(:clear_session)
       @native_overlap_types_by_pair = {}
-      @confirmed_overlap_records = {}
+      @confirmed_overlap_records_by_type = {}
       @overlap_verification_state = nil
       @active_native_check = nil
       @orientation_session_started = false
@@ -1314,8 +1317,18 @@ module SeoulSpaceVerify
         native_type: type,
         pair_key: key
       }
-      @confirmed_overlap_records[key] = record
+      overlap_records_by_type[@inspection_type][key] = record
       @native_overlap_types_by_pair[key] = type
+    end
+
+    def overlap_records_by_type
+      @confirmed_overlap_records_by_type ||= {}
+    end
+
+    def overlap_record_type(inspection_type)
+      type = inspection_type.to_s
+      type = @inspection_type.to_s if type.empty?
+      type == 'rm' ? 'rm' : 'modeling'
     end
 
     def native_same_pool_contexts(pool, key)
@@ -1441,7 +1454,7 @@ module SeoulSpaceVerify
       @overlap_verification_state = nil
       @active_native_check = nil
       @native_overlap_types_by_pair = {}
-      @confirmed_overlap_records = {}
+      overlap_records_by_type.delete(overlap_record_type(nil))
     end
 
     def cancel_orientation_session
