@@ -4,6 +4,30 @@ require 'minitest/autorun'
 require_relative '../seoul_space_verify/inspectors/solid_overlap_inspector'
 
 class SolidOverlapInspectorTest < Minitest::Test
+  class FakeVerifier
+    attr_reader :calls
+
+    def initialize(result)
+      @result = result
+      @calls = []
+    end
+
+    def begin_session(contexts, target_entities)
+      @calls << [:begin, contexts, target_entities]
+      true
+    end
+
+    def inspect_pair(first, second, target_entities, parent_transformation = nil)
+      @calls << [:inspect, first, second, target_entities, parent_transformation]
+      @result
+    end
+
+    def end_session
+      @calls << [:end]
+      true
+    end
+  end
+
   class FakeNativeBridge
     attr_reader :calls
 
@@ -83,6 +107,57 @@ class SolidOverlapInspectorTest < Minitest::Test
     assert_equal 0.25, record[:volume]
     assert_equal({ vertices: 'vertices', triangles: 'triangles' }, record[:geometry])
     assert_equal [[:get_overlap, 'modeling_rm', '10.1:20.1']], @bridge.calls
+  end
+
+  def test_native_positive_candidate_is_rejected_when_sketchup_boolean_has_no_volume
+    verifier = FakeVerifier.new(
+      ok: true,
+      overlap: false,
+      volume_in3: 0.0,
+      volume_mm3: 0.0,
+      overlay_geometry: nil
+    )
+    inspector = SeoulSpaceVerify::SolidOverlapInspector.new(@bridge, sketchup_verifier: verifier)
+    first = solid_context('10.1')
+    second = solid_context('20.1')
+    target_entities = Object.new
+
+    inspector.begin_verification_session([first, second], target_entities)
+    result = inspector.verify_candidate('modeling', '10.1:20.1', first, second, target_entities)
+    inspector.end_verification_session
+
+    assert result[:ok]
+    refute result[:overlap]
+    assert_equal 0.25, result[:native_volume]
+    assert_equal 0.0, result[:sketchup_volume]
+    assert_nil result[:geometry]
+    assert_equal %i[begin inspect end], verifier.calls.map(&:first)
+  end
+
+  def test_native_positive_candidate_keeps_sketchup_boolean_geometry_and_volume
+    geometry = { triangles: [:sketchup_triangle], lines: [] }
+    verifier = FakeVerifier.new(
+      ok: true,
+      overlap: true,
+      volume_in3: 2.0,
+      volume_mm3: 2.0 * (25.4**3),
+      overlay_geometry: geometry
+    )
+    inspector = SeoulSpaceVerify::SolidOverlapInspector.new(@bridge, sketchup_verifier: verifier)
+    first = solid_context('10.1')
+    second = solid_context('20.1')
+    target_entities = Object.new
+
+    inspector.begin_verification_session([first, second], target_entities)
+    result = inspector.verify_candidate('rm', '10.1:20.1', first, second, target_entities)
+    inspector.end_verification_session
+
+    assert result[:overlap]
+    assert_equal geometry, result[:geometry]
+    assert_equal 2.0 * SeoulSpaceVerify::SolidOverlapInspector::CUBIC_INCH_TO_CUBIC_METER,
+                 result[:sketchup_volume]
+    assert_equal result[:sketchup_volume], result[:volume]
+    assert_equal 'rm', result[:native_type]
   end
 
   private
