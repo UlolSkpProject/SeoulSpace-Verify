@@ -542,7 +542,13 @@
       return;
     }
 
-    updateProgress(payload.current, payload.total, payload.label);
+    updateProgress(
+      payload.current,
+      payload.total,
+      payload.label,
+      payload.stage_current,
+      payload.stage_total
+    );
     updateRuleProgress(activeInspectionType, payload);
     elements.summaryCount.textContent = String(payload.issue_count);
 
@@ -559,12 +565,18 @@
     }
   }
 
-  function updateProgress(current, total, label) {
+  function updateProgress(current, total, label, detailCurrent, detailTotal) {
     var safeTotal = Math.max(Number(total) || 0, 1);
     var percent = Math.max(0, Math.min(100, Math.round((Number(current) / safeTotal) * 100)));
     elements.progressLabel.textContent = label || '점검 중';
     elements.progressValue.textContent = String(percent) + '%';
-    elements.progressDetail.textContent = String(current) + ' / ' + String(total);
+
+    var hasStageDetail = detailCurrent !== undefined && detailCurrent !== null &&
+      detailTotal !== undefined && detailTotal !== null;
+    elements.progressDetail.textContent = hasStageDetail
+      ? String(detailCurrent) + ' / ' + String(detailTotal)
+      : String(current) + ' / ' + String(total);
+
     elements.progressFill.style.width = String(percent) + '%';
     elements.progressBar.setAttribute('aria-valuenow', String(percent));
   }
@@ -586,6 +598,9 @@
     }
     if (ruleId === 'solid_overlap') {
       return Math.max(0, Number(payload.overlap_pair_count) || 0);
+    }
+    if (ruleId === 'rm_modeling_overlap') {
+      return Math.max(0, Number(payload.rm_modeling_overlap_pair_count) || 0);
     }
     return null;
   }
@@ -635,7 +650,11 @@
 
     var total = Math.max(Number(payload.rule_total) || 0, 1);
     var current = Math.max(0, Math.min(total, Number(payload.rule_current) || 0));
-    var complete = current >= total;
+    var suppliedProgress = Number(payload.rule_progress);
+    var progressRatio = Number.isFinite(suppliedProgress)
+      ? Math.max(0, Math.min(1, suppliedProgress))
+      : current / total;
+    var complete = progressRatio >= 1;
     var ruleCount = payload.rule ? Number(payload.rule.count) : NaN;
     var passed = complete && Number.isFinite(ruleCount) && ruleCount === 0;
     var warning = complete && Number.isFinite(ruleCount) && ruleCount > 0;
@@ -645,14 +664,22 @@
     row.classList.toggle('complete', complete);
     row.classList.toggle('progress-pass', passed);
     row.classList.toggle('progress-warning', warning);
-    row.style.setProperty('--rule-progress', String((current / total) * 100) + '%');
+    row.style.setProperty('--rule-progress', String(progressRatio * 100) + '%');
 
     var detail = row.querySelector('.rule-progress-detail');
     if (detail) {
-      var detailTotal = Math.max(0, Number(detail.getAttribute('data-total')) || 0);
-      var detailCurrent = detailTotal === 0
-        ? 0
-        : Math.max(0, Math.min(detailTotal, Number(payload.rule_current) || 0));
+      var hasStageDetail = payload.stage_current !== undefined && payload.stage_current !== null &&
+        payload.stage_total !== undefined && payload.stage_total !== null;
+      var detailTotal = hasStageDetail
+        ? Math.max(0, Number(payload.stage_total) || 0)
+        : Math.max(0, Number(detail.getAttribute('data-total')) || 0);
+      var detailCurrent = hasStageDetail
+        ? Math.max(0, Math.min(detailTotal, Number(payload.stage_current) || 0))
+        : (detailTotal === 0
+          ? 0
+          : Math.max(0, Math.min(detailTotal, Number(payload.rule_current) || 0)));
+
+      if (hasStageDetail) detail.setAttribute('data-total', String(detailTotal));
       detail.textContent = String(detailCurrent) + ' / ' + String(detailTotal);
     }
 
