@@ -975,11 +975,7 @@ module SeoulSpaceVerify
 
     def log_overlap_volume(record, paths, inspection_type)
       native_type = record[:native_type].to_s
-      label = if native_type == 'modeling_rm' || inspection_type.to_s == 'rm'
-                'RM-Modeling Overlap'
-              else
-                'Solid Overlap'
-              end
+      label = native_type == 'modeling_rm' ? 'RM-Modeling Overlap' : 'Solid Overlap'
       puts "[SeoulSpace Verify] #{label}"
       puts "Pair: #{paths.map(&:to_s).join(' ↔ ')}"
       if record.key?(:native_volume) || record.key?(:sketchup_volume)
