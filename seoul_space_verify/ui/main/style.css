@@ -710,32 +710,25 @@ h2 {
   padding-bottom: 24px;
 }
 
-.inspection-option.rule-progress.has-rule-progress-detail::before,
-.inspection-option.rule-progress.has-rule-progress-detail::after {
-  bottom: 14px;
-}
-
 .rule-progress-detail {
   position: absolute;
   right: 10px;
-  bottom: 2px;
+  bottom: 6px;
+  display: inline-block;
+  width: max-content;
+  max-width: calc(100% - 20px);
+  overflow: hidden;
   color: var(--muted);
   font-size: 9px;
   font-variant-numeric: tabular-nums;
   line-height: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   pointer-events: none;
 }
 
 .inspection-option.rule-progress.active .rule-progress-detail {
   color: var(--progress-blue);
-}
-
-.inspection-option.rule-progress.complete.progress-pass .rule-progress-detail {
-  color: var(--success);
-}
-
-.inspection-option.rule-progress.complete.progress-warning .rule-progress-detail {
-  color: var(--warning);
 }
 
 .inspection-option.rule-progress.complete.progress-pass::before {
@@ -791,6 +784,12 @@ h2 {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: center;
   column-gap: 8px;
+}
+
+.inspection-option > .rule-progress-detail {
+  display: inline-block;
+  flex: none;
+  grid-template-columns: none;
 }
 
 .inspection-option > span > small:not(.option-dependency-warning) {

@@ -671,7 +671,7 @@
     row.style.setProperty('--rule-progress', String(progressRatio * 100) + '%');
 
     var detail = row.querySelector('.rule-progress-detail');
-    if (detail) {
+    if (detail && !complete) {
       var hasStageDetail = payload.stage_current !== undefined && payload.stage_current !== null &&
         payload.stage_total !== undefined && payload.stage_total !== null;
       var detailTotal = hasStageDetail
@@ -687,7 +687,10 @@
       detail.textContent = String(detailCurrent) + ' / ' + String(detailTotal);
     }
 
-    if (complete) activateNextRuleProgress(type, payload.rule_id);
+    if (complete) {
+      clearRuleProgressDetail(row);
+      activateNextRuleProgress(type, payload.rule_id);
+    }
   }
 
   function activateNextRuleProgress(type, completedRuleId) {

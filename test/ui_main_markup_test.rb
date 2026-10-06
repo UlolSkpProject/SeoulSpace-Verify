@@ -416,7 +416,7 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes style, '.card-progress'
   end
 
-  def test_face_direction_and_overlap_rows_show_stage_aware_unit_progress_below_the_bar
+  def test_face_direction_and_overlap_rows_show_temporary_stage_progress_on_the_right
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
@@ -432,8 +432,12 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "detail.textContent = '0 / ' + String(detailTotal);"
     assert_includes script, "detail.textContent = String(detailCurrent) + ' / ' + String(detailTotal);"
     assert_match(/\.inspection-option\.rule-progress\.has-rule-progress-detail\s*\{[^}]*padding-bottom:\s*24px;/m, style)
-    assert_match(/\.inspection-option\.rule-progress\.has-rule-progress-detail::before,[\s\S]*?bottom:\s*14px;/, style)
-    assert_match(/\.rule-progress-detail\s*\{[^}]*right:\s*10px;[^}]*bottom:\s*2px;/m, style)
+    assert_match(/\.rule-progress-detail\s*\{[^}]*right:\s*10px;[^}]*bottom:\s*6px;/m, style)
+    assert_match(/\.rule-progress-detail\s*\{[^}]*width:\s*max-content;/m, style)
+    assert_match(/\.inspection-option\s*>\s*\.rule-progress-detail\s*\{[^}]*display:\s*inline-block;[^}]*flex:\s*none;[^}]*grid-template-columns:\s*none;/m,
+                 style)
+    assert_includes script, 'if (detail && !complete)'
+    assert_match(/if \(complete\) \{\s*clearRuleProgressDetail\(row\);/m, script)
   end
 
   def test_running_status_dot_is_blue_and_blinks
