@@ -583,6 +583,7 @@ class UIMainMarkupTest < Minitest::Test
     door_options = script[/if \(issue\.code === 'door_contact_count'\).*?\n    \}/m]
     assert_includes door_options, "view: 'top'"
     assert_includes door_options, "zoom: 'selection'"
+    assert_includes door_options, 'margin: 1.4'
     assert_includes door_options, "projection: 'parallel'"
     refute_includes door_options, 'frame_paths:'
     assert_includes script, "if (issue.code === 'door_contact_count') return '클릭하여 해당 Door가 속한 층만 표시';"
