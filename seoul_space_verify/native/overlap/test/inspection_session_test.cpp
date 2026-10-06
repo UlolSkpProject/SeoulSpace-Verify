@@ -17,8 +17,9 @@ namespace
 {
 using namespace SeoulSpaceVerifyNative;
 
-constexpr double TEST_THIN_THRESHOLD_INCHES = 1.0e-7;
-constexpr double TEST_DIRECT_OVERLAP_THRESHOLD_INCHES = 2.0e-7;
+constexpr double MILLIMETERS_PER_INCH = 25.4;
+constexpr double TEST_THIN_THRESHOLD_INCHES = 0.05 / MILLIMETERS_PER_INCH;
+constexpr double TEST_DIRECT_OVERLAP_THRESHOLD_INCHES = 0.1 / MILLIMETERS_PER_INCH;
 
 void append_u64(std::vector<std::uint8_t>& output, std::uint64_t value)
 {
@@ -219,21 +220,27 @@ void verify_contact_and_overlap_semantics()
     require_no_overlap(rotated_first, rotated_second,
                        "translated and rotated face contact was classified as overlap");
 
-    const double tiny_volume = require_overlap(
+    const double intermediate_penetration =
+        (TEST_THIN_THRESHOLD_INCHES + TEST_DIRECT_OVERLAP_THRESHOLD_INCHES) * 0.5;
+    const double intermediate_volume = require_overlap(
         cube,
-        cube.Translate(manifold::vec3(1.0 - 1.0e-6, 0.0, 0.0)),
-        "small positive penetration was not classified as overlap"
+        cube.Translate(manifold::vec3(1.0 - intermediate_penetration, 0.0, 0.0)),
+        "intermediate positive penetration was not preserved for second-stage verification"
     );
-    require(tiny_volume < 1.0e-9, "small penetration fixture is not sufficiently small");
-    require(std::abs(tiny_volume - 1.0e-6 * cubic_inch_to_cubic_meter) < 1.0e-18,
-            "small penetration volume is incorrect");
+    require(
+        std::abs(intermediate_volume - intermediate_penetration * cubic_inch_to_cubic_meter) < 1.0e-15,
+        "intermediate penetration volume is incorrect"
+    );
 
     const double ordinary_volume = require_overlap(
         cube,
         cube.Translate(manifold::vec3(0.5, 0.5, 0.5)),
         "ordinary intersection was not classified as overlap"
     );
-    require(ordinary_volume > tiny_volume, "ordinary overlap volume must exceed tiny penetration volume");
+    require(
+        ordinary_volume > intermediate_volume,
+        "ordinary overlap volume must exceed intermediate penetration volume"
+    );
     require(std::abs(ordinary_volume - 0.125 * cubic_inch_to_cubic_meter) < 1.0e-15,
             "ordinary overlap volume is incorrect");
 
