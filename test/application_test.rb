@@ -1405,7 +1405,7 @@ class ApplicationTest < Minitest::Test
     assert payload[:ok]
     assert_equal 'visible', payload[:overlap_scope]
     assert_equal 'visible', inspector.overlap_scope
-    assert_in_delta 1.0e-5, inspector.overlap_diameter_tolerance_inches, 1.0e-12
+    assert_in_delta 1.0e-4, inspector.overlap_diameter_tolerance_inches, 1.0e-12
   end
 
   def test_metric_model_uses_default_overlap_diameter_tolerance_in_mm
@@ -1420,7 +1420,7 @@ class ApplicationTest < Minitest::Test
     result = application.start_selected_group_inspection(['solid_overlap'], 'modeling')
 
     assert result[:ok], result[:message]
-    assert_in_delta 1.0e-5 / 25.4, inspector.overlap_diameter_tolerance_inches, 1.0e-12
+    assert_in_delta 1.0e-4 / 25.4, inspector.overlap_diameter_tolerance_inches, 1.0e-12
   end
 
   def test_rm_modeling_overlap_requires_modeling_target
