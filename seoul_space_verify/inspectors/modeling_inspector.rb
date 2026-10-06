@@ -553,7 +553,7 @@ module SeoulSpaceVerify
         @adjacency_session_started = true
         @door_adjacency_plan = door_adjacency_entries
       end
-      overlap_contexts = @active_rule_ids.include?(:solid_overlap) ? scoped_overlap_contexts(contexts) : []
+
       reference_contexts = []
       scoped_rm_contexts = []
       scoped_modeling_contexts = []
@@ -646,12 +646,15 @@ module SeoulSpaceVerify
       )
     end
 
-    def overlap_geometry(persistent_id_paths, _inspection_type = nil)
+    def overlap_record(persistent_id_paths, _inspection_type = nil)
       pair_key = overlap_cache_key(persistent_id_paths)
       native_type = (@native_overlap_types_by_pair || {})[pair_key]
       return nil unless native_type
 
-      @solid_overlap_inspector.overlap_geometry(native_type, pair_key)
+      record = @solid_overlap_inspector.overlap_record(native_type, pair_key)
+      return nil unless record
+
+      record.merge(native_type: native_type, pair_key: pair_key)
     end
 
     def clear_overlap_session

@@ -4,7 +4,7 @@
 module SeoulSpaceVerify
   module AdjacencyNativeBridge
     NATIVE_EXTENSION_PATH = File.expand_path(
-      File.join(__dir__, '..', 'native', 'adjacency', 'seoulspace_verify_adjacency_native.so')
+      File.join(__dir__, '..', 'native', 'adjacency', 'rm_door_adjacency_inspector.so')
     ).freeze
 
     module_function

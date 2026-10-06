@@ -341,9 +341,13 @@ class ApplicationTest < Minitest::Test
   class FakePairInspector
     attr_reader :requested_paths
 
-    def overlap_geometry(paths, _inspection_type = nil)
+    def overlap_record(paths, inspection_type = nil)
       @requested_paths = paths
-      { triangles: [:triangle], lines: [:line] }
+      {
+        volume: 0.002314,
+        geometry: { triangles: [:triangle], lines: [:line] },
+        native_type: inspection_type.to_s == 'rm' ? 'modeling_rm' : 'modeling'
+      }
     end
   end
 
@@ -363,6 +367,7 @@ class ApplicationTest < Minitest::Test
 
     def clear
       @clear_count += 1
+      @events << :clear if @events
       { ok: true, cleared: true }
     end
   end
@@ -1783,9 +1788,12 @@ class ApplicationTest < Minitest::Test
     model = FakeModel.new([])
     Sketchup.active_model = model
 
-    result = application.focus_entities(
-      { 'visible_paths' => ['10.20', '10.30'], 'overlap' => true }
-    )
+    stdout, = capture_io do
+      @overlap_focus_result = application.focus_entities(
+        { 'visible_paths' => ['10.20', '10.30'], 'overlap' => true }
+      )
+    end
+    result = @overlap_focus_result
 
     assert result[:ok]
     assert result[:overlay]
@@ -1797,11 +1805,41 @@ class ApplicationTest < Minitest::Test
       :iso,
       :parallel
     ], focus_service.framed_overlap
-    assert_equal [:focus, :overlay, :frame_overlap], events
+    assert_equal [:clear, :focus, :frame_overlap, :overlay], events
     assert_equal 1, overlay_service.clear_count
+    assert_includes stdout, '[SeoulSpace Verify] Solid Overlap'
+    assert_includes stdout, 'Pair: 10.20 ↔ 10.30'
+    assert_includes stdout, 'Volume: 0.002314 m³'
 
     application.restore_model_focus
     assert_equal 2, overlay_service.clear_count
+  end
+
+  def test_rm_modeling_overlap_uses_same_pipeline_and_labels_clicked_volume
+    inspector = FakePairInspector.new
+    events = []
+    focus_service = FakeFocusService.new(events)
+    overlay_service = FakeOverlayService.new(events)
+    application = SeoulSpaceVerify::Application.new(
+      inspector,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      overlay_service
+    )
+    Sketchup.active_model = FakeModel.new([])
+
+    stdout, = capture_io do
+      @rm_overlap_result = application.focus_entities(
+        { 'visible_paths' => ['20.1', '10.2'], 'overlap' => true },
+        'rm'
+      )
+    end
+
+    assert @rm_overlap_result[:ok]
+    assert @rm_overlap_result[:overlay]
+    assert_equal [:clear, :focus, :frame_overlap, :overlay], events
+    assert_includes stdout, '[SeoulSpace Verify] RM-Modeling Overlap'
+    assert_includes stdout, 'Volume: 0.002314 m³'
   end
 
   private

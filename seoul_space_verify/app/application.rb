@@ -790,18 +790,23 @@ module SeoulSpaceVerify
       return focus_result unless settings['overlap'] || settings[:overlap]
 
       paths = Array(settings['visible_paths'] || settings[:visible_paths])
-      if @inspector.respond_to?(:overlap_geometry)
-        geometry = @inspector.overlap_geometry(paths, inspection_type)
-      end
+      record = if @inspector.respond_to?(:overlap_record)
+                 @inspector.overlap_record(paths, inspection_type)
+               elsif @inspector.respond_to?(:overlap_geometry)
+                 geometry = @inspector.overlap_geometry(paths, inspection_type)
+                 { geometry: geometry } if geometry
+               end
+      geometry = record&.fetch(:geometry, nil)
       return focus_result.merge(overlay: false) unless geometry
 
-      overlay_result = overlay_service.show(model, geometry)
+      log_overlap_volume(record, paths, inspection_type) if record.key?(:volume)
       camera_result = focus_service.frame_overlap(
         model,
         geometry,
         view: settings['view'] || settings[:view] || :iso,
         projection: settings['projection'] || settings[:projection] || :parallel
       )
+      overlay_result = overlay_service.show(model, geometry)
       result = focus_result.merge(overlay: overlay_result[:ok], camera: camera_result[:ok])
       result[:overlay_warning] = overlay_result[:message] unless overlay_result[:ok]
       result[:camera_warning] = camera_result[:message] unless camera_result[:ok]
@@ -966,6 +971,18 @@ module SeoulSpaceVerify
 
     def inspected_ancestor_path
       @inspected_ancestor_path || []
+    end
+
+    def log_overlap_volume(record, paths, inspection_type)
+      native_type = record[:native_type].to_s
+      label = if native_type == 'modeling_rm' || inspection_type.to_s == 'rm'
+                'RM-Modeling Overlap'
+              else
+                'Solid Overlap'
+              end
+      puts "[SeoulSpace Verify] #{label}"
+      puts "Pair: #{paths.map(&:to_s).join(' ↔ ')}"
+      puts format('Volume: %.9g m³', record.fetch(:volume).to_f)
     end
 
     def bounding_box_selection_payload(model)

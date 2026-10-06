@@ -9,6 +9,9 @@ module SeoulSpaceVerify
     XRAY_KEY = 'ModelTransparency'.freeze
     CAMERA_FRAME_MARGIN = 1.25
     MIN_CAMERA_DISTANCE = 1.0e-4
+    ISO_X_AXIS = [1.0 / Math.sqrt(2.0), 1.0 / Math.sqrt(2.0), 0.0].freeze
+    ISO_Y_AXIS = [-1.0 / Math.sqrt(6.0), 1.0 / Math.sqrt(6.0), 2.0 / Math.sqrt(6.0)].freeze
+    ISO_Z_AXIS = [1.0 / Math.sqrt(3.0), -1.0 / Math.sqrt(3.0), 1.0 / Math.sqrt(3.0)].freeze
 
     def initialize(action_sender: nil, camera_factory: nil)
       @action_sender = action_sender
@@ -51,8 +54,10 @@ module SeoulSpaceVerify
 
     def frame_overlap(model, geometry, view: :iso, projection: :parallel)
       bounds = overlap_bounds(geometry)
-      apply_view_and_projection(model, view.to_s, projection.to_s)
-      frame_bounds(model, bounds)
+      normalized_view = view.to_s
+      apply_view_and_projection(model, normalized_view, projection.to_s)
+      axes = normalized_view == 'iso' ? [ISO_X_AXIS, ISO_Y_AXIS, ISO_Z_AXIS] : nil
+      frame_bounds(model, bounds, axes: axes)
       model.active_view.invalidate if model.respond_to?(:active_view) && model.active_view.respond_to?(:invalidate)
       { ok: true }
     rescue StandardError => e
@@ -146,8 +151,8 @@ module SeoulSpaceVerify
         return
       end
 
-      fit_focused_view(model) if zoom == 'extents'
       apply_view_and_projection(model, view, settings[:projection].to_s)
+      fit_focused_view(model) if zoom == 'extents'
       model.active_view.invalidate if model.respond_to?(:active_view) && model.active_view.respond_to?(:invalidate)
     end
 
@@ -320,17 +325,17 @@ module SeoulSpaceVerify
       }
     end
 
-    def frame_bounds(model, bounds)
+    def frame_bounds(model, bounds, axes: nil)
       raise ArgumentError, 'SketchUp View를 확인할 수 없습니다.' unless model.respond_to?(:active_view)
 
       view = model.active_view
-      spec = bounds_camera_spec(bounds, view.camera, aspect: viewport_aspect(view))
+      spec = bounds_camera_spec(bounds, view.camera, aspect: viewport_aspect(view), axes: axes)
       camera = build_camera(spec)
       camera.height = spec[:height]
       view.camera = camera
     end
 
-    def bounds_camera_spec(bounds, camera, aspect:)
+    def bounds_camera_spec(bounds, camera, aspect:, axes: nil)
       minimum = Array(bounds[:min]).map(&:to_f)
       maximum = Array(bounds[:max]).map(&:to_f)
       raise ArgumentError, 'Overlap bounds가 올바르지 않습니다.' unless minimum.length == 3 && maximum.length == 3
@@ -340,9 +345,11 @@ module SeoulSpaceVerify
         [minimum[1], maximum[1]],
         [minimum[2], maximum[2]]
       )
-      x_axis = normalize_coordinates(coordinates(camera.xaxis))
-      y_axis = normalize_coordinates(coordinates(camera.yaxis))
-      z_axis = normalize_coordinates(coordinates(camera.zaxis))
+      x_axis, y_axis, z_axis = axes || [
+        normalize_coordinates(coordinates(camera.xaxis)),
+        normalize_coordinates(coordinates(camera.yaxis)),
+        normalize_coordinates(coordinates(camera.zaxis))
+      ]
       offsets = corners.map { |corner| coordinate_subtract(corner, center) }
       half_width = offsets.map { |offset| coordinate_dot(offset, x_axis).abs }.max
       half_height = offsets.map { |offset| coordinate_dot(offset, y_axis).abs }.max

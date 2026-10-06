@@ -1348,9 +1348,9 @@
         frame_paths: [path],
         hide_others: true,
         active_path: path,
-        view: issue.code === 'reversed_face' ? 'iso' : 'keep',
+        view: 'iso',
         zoom: 'extents',
-        projection: issue.code === 'reversed_face' ? 'parallel' : 'keep'
+        projection: 'parallel'
       };
     }
 
@@ -1359,9 +1359,9 @@
       frame_paths: [path],
       hide_others: true,
       active_path: path,
-      view: 'keep',
+      view: 'iso',
       zoom: 'extents',
-      projection: 'keep'
+      projection: 'parallel'
     };
   }
 

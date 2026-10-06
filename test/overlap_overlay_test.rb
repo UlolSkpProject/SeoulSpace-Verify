@@ -125,4 +125,21 @@ class OverlapOverlayTest < Minitest::Test
   ensure
     Sketchup.active_model = nil
   end
+
+  def test_show_reuses_registered_overlay_and_replaces_previous_geometry
+    overlay = FakeOverlay.new
+    manager = FakeManager.new
+    view = FakeView.new
+    model = FakeModel.new(manager, view)
+    service = SeoulSpaceVerify::OverlapOverlayService.new(-> { overlay })
+
+    service.show(model, triangles: [:first])
+    result = service.show(model, triangles: [:second])
+
+    assert result[:ok]
+    assert_equal [overlay], manager.items
+    assert_equal({ triangles: [:second] }, overlay.geometry)
+    assert_equal true, overlay.enabled
+    assert_equal 2, view.invalidations
+  end
 end

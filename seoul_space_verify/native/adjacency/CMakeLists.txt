@@ -37,6 +37,7 @@ endif()
 
 set_target_properties(seoulspace_verify_adjacency_native PROPERTIES
     PREFIX ""
+    OUTPUT_NAME "rm_door_adjacency_inspector"
     SUFFIX ".so"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"

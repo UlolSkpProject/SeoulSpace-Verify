@@ -31,12 +31,19 @@ module SeoulSpaceVerify
       @native_bridge.release_solid_pools
     end
 
-    def overlap_geometry(type, pair_key)
+    def overlap_record(type, pair_key)
       result = @native_bridge.get_overlap(type, pair_key)
       return nil unless result
 
-      _volume, vertex_buffer, triangle_buffer = result
-      @native_bridge.overlay_geometry(vertex_buffer, triangle_buffer)
+      volume, vertex_buffer, triangle_buffer = result
+      {
+        volume: volume.to_f,
+        geometry: @native_bridge.overlay_geometry(vertex_buffer, triangle_buffer)
+      }
+    end
+
+    def overlap_geometry(type, pair_key)
+      overlap_record(type, pair_key)&.fetch(:geometry)
     end
 
     def clear_session

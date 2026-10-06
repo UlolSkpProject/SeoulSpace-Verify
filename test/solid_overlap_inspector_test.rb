@@ -77,6 +77,14 @@ class SolidOverlapInspectorTest < Minitest::Test
     assert_includes @bridge.calls, [:get_overlap, 'modeling_rm', '10.1:20.1']
   end
 
+  def test_overlap_record_keeps_volume_and_geometry_from_the_same_native_result
+    record = @inspector.overlap_record('modeling_rm', '10.1:20.1')
+
+    assert_equal 0.25, record[:volume]
+    assert_equal({ vertices: 'vertices', triangles: 'triangles' }, record[:geometry])
+    assert_equal [[:get_overlap, 'modeling_rm', '10.1:20.1']], @bridge.calls
+  end
+
   private
 
   def solid_context(id)

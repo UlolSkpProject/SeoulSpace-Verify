@@ -11,6 +11,9 @@
 namespace
 {
 constexpr double CUBIC_INCH_TO_CUBIC_METER = 0.000016387064;
+// Runtime-observed Manifold contact residue was 1.77e-17 m^3. Keep this
+// numerical floor far below the verified thin penetration at 3.32e-12 m^3.
+constexpr double NUMERICAL_VOLUME_FLOOR_CUBIC_METER = 1.0e-15;
 
 double linear_determinant(const double* matrix)
 {
@@ -55,6 +58,11 @@ bool apply_sketchup_transform(std::vector<double>& vertices, const double* matri
 
 namespace SeoulSpaceVerifyNative
 {
+bool is_numerically_positive_overlap_volume(double cubic_meter_volume)
+{
+    return std::isfinite(cubic_meter_volume) && cubic_meter_volume > NUMERICAL_VOLUME_FLOOR_CUBIC_METER;
+}
+
 std::optional<manifold::Manifold> build_manifold(ParsedSolid solid)
 {
     if (solid.key.empty() || solid.vertices.empty() || solid.vertices.size() % 3 != 0 ||
@@ -105,7 +113,7 @@ std::optional<OverlapResult> intersect_manifolds(const manifold::Manifold& first
         return std::nullopt;
     }
     const double volume = std::abs(intersection.Volume()) * CUBIC_INCH_TO_CUBIC_METER;
-    if (!std::isfinite(volume) || volume <= 0.0)
+    if (!is_numerically_positive_overlap_volume(volume))
     {
         return std::nullopt;
     }

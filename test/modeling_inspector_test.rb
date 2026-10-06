@@ -1407,9 +1407,9 @@ class ModelingInspectorTest < Minitest::Test
       calls << [:release]
       true
     end
-    overlap_inspector.define_singleton_method(:overlap_geometry) do |type, key|
-      calls << [:geometry, type, key]
-      { triangles: [:native_triangle], lines: [] }
+    overlap_inspector.define_singleton_method(:overlap_record) do |type, key|
+      calls << [:record, type, key]
+      { volume: 0.002314, geometry: { triangles: [:native_triangle], lines: [] } }
     end
     overlap_inspector.define_singleton_method(:clear_session) { calls << [:clear] }
     inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
@@ -1426,8 +1426,12 @@ class ModelingInspectorTest < Minitest::Test
     assert completed[:completed]
     assert_equal 1, completed[:inspection][:rules].first[:count]
     assert_equal [[:load, 2, 0], [:start, 'modeling'], [:release]], calls
-    assert_equal({ triangles: [:native_triangle], lines: [] }, inspector.overlap_geometry(paths.reverse))
-    assert_equal :geometry, calls.last.first
+    record = inspector.overlap_record(paths.reverse)
+    assert_equal 0.002314, record[:volume]
+    assert_equal({ triangles: [:native_triangle], lines: [] }, record[:geometry])
+    assert_equal 'modeling', record[:native_type]
+    assert_equal paths.sort.join(':'), record[:pair_key]
+    assert_equal :record, calls.last.first
   end
 
   private

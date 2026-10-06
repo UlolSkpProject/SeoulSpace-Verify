@@ -1,6 +1,8 @@
 #include "inspection_session.h"
+#include "manifold_adapter.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -110,12 +112,102 @@ void require(bool condition, const char* message)
         throw std::runtime_error(message);
     }
 }
+
+void require_no_overlap(const manifold::Manifold& first, const manifold::Manifold& second, const char* message)
+{
+    const manifold::Manifold intersection = first ^ second;
+    require(intersection.Status() == manifold::Manifold::Error::NoError,
+            "contact boolean operation failed");
+    require(std::abs(intersection.Volume()) == 0.0,
+            "non-overlap fixture produced a non-zero raw intersection volume");
+
+    const std::optional<OverlapResult> result = intersect_manifolds(first, second);
+    require(!result.has_value(), message);
+}
+
+double require_overlap(const manifold::Manifold& first, const manifold::Manifold& second, const char* message)
+{
+    const manifold::Manifold intersection = first ^ second;
+    require(intersection.Status() == manifold::Manifold::Error::NoError,
+            "overlap boolean operation failed");
+    require(std::abs(intersection.Volume()) > 0.0,
+            "overlap fixture did not produce a positive raw intersection volume");
+
+    const std::optional<OverlapResult> result = intersect_manifolds(first, second);
+    require(result.has_value(), message);
+    require(result->volume > 0.0, "overlap volume must be positive");
+    require(!result->vertices.empty(), "overlap vertices must be preserved");
+    require(!result->triangles.empty(), "overlap triangles must be preserved");
+    return result->volume;
+}
+
+void verify_contact_and_overlap_semantics()
+{
+    constexpr double cubic_inch_to_cubic_meter = 0.000016387064;
+    const manifold::Manifold cube = manifold::Manifold::Cube(manifold::vec3(1.0));
+
+    require(!is_numerically_positive_overlap_volume(1.769843811416649e-17),
+            "runtime-observed contact residue was classified as overlap");
+    require(is_numerically_positive_overlap_volume(3.3161432028925826e-12),
+            "verified thin penetration was removed by the numerical floor");
+
+    require_no_overlap(cube, cube.Translate(manifold::vec3(1.0, 0.0, 0.0)),
+                       "face-face contact was classified as overlap");
+
+    const double root_half = std::sqrt(0.5);
+    const manifold::Manifold edge_on_face = manifold::Manifold::Cube(manifold::vec3(1.0), true)
+        .Rotate(0.0, 0.0, 45.0)
+        .Translate(manifold::vec3(1.0 + root_half, 0.5, 0.5));
+    require_no_overlap(cube, edge_on_face, "edge-face contact was classified as overlap");
+
+    require_no_overlap(cube, cube.Translate(manifold::vec3(1.0, 1.0, 0.0)),
+                       "edge-edge contact was classified as overlap");
+    require_no_overlap(cube, cube.Translate(manifold::vec3(1.0, 1.0, 1.0)),
+                       "vertex contact was classified as overlap");
+    require_no_overlap(cube, cube.Translate(manifold::vec3(1.0 + 1.0e-6, 0.0, 0.0)),
+                       "small gap was classified as overlap");
+
+    const manifold::vec3 world_offset(-680.0, -370.0, 190.0);
+    const manifold::Manifold rotated_first = manifold::Manifold::Cube(manifold::vec3(50.0, 1.0, 45.0))
+        .Rotate(0.0, 0.0, 45.0)
+        .Translate(world_offset);
+    const manifold::Manifold rotated_second = manifold::Manifold::Cube(manifold::vec3(1.0, 25.0, 45.0))
+        .Translate(manifold::vec3(50.0, 0.0, 0.0))
+        .Rotate(0.0, 0.0, 45.0)
+        .Translate(world_offset);
+    require_no_overlap(rotated_first, rotated_second,
+                       "translated and rotated face contact was classified as overlap");
+
+    const double tiny_volume = require_overlap(
+        cube,
+        cube.Translate(manifold::vec3(1.0 - 1.0e-6, 0.0, 0.0)),
+        "small positive penetration was not classified as overlap"
+    );
+    require(tiny_volume < 1.0e-9, "small penetration fixture is not sufficiently small");
+    require(std::abs(tiny_volume - 1.0e-6 * cubic_inch_to_cubic_meter) < 1.0e-18,
+            "small penetration volume is incorrect");
+
+    const double ordinary_volume = require_overlap(
+        cube,
+        cube.Translate(manifold::vec3(0.5, 0.5, 0.5)),
+        "ordinary intersection was not classified as overlap"
+    );
+    require(ordinary_volume > tiny_volume, "ordinary overlap volume must exceed tiny penetration volume");
+    require(std::abs(ordinary_volume - 0.125 * cubic_inch_to_cubic_meter) < 1.0e-15,
+            "ordinary overlap volume is incorrect");
+
+    const double identical_volume = require_overlap(cube, cube, "identical geometry was not classified as overlap");
+    require(std::abs(identical_volume - cubic_inch_to_cubic_meter) < 1.0e-15,
+            "identical overlap volume is incorrect");
+}
 } // namespace
 
 int main()
 {
     try
     {
+        verify_contact_and_overlap_semantics();
+
         InspectionSession empty_session;
         const std::vector<std::uint8_t> empty = cube_batch({});
         require(empty_session.load_modeling_batch(empty.data(), empty.size()) == 0, "empty batch load failed");

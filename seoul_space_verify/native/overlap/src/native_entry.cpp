@@ -1,6 +1,6 @@
 #include "native_api.h"
 
-extern "C" __declspec(dllexport) void Init_seoulspace_verify_native()
+extern "C" __declspec(dllexport) void Init_solid_overlap_inspector()
 {
     VALUE root_module = rb_define_module("SeoulSpaceVerify");
     VALUE native_module = rb_define_module_under(root_module, "Native");

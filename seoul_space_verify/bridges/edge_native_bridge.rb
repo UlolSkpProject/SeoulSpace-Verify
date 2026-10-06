@@ -4,7 +4,7 @@
 module SeoulSpaceVerify
   module EdgeNativeBridge
     NATIVE_EXTENSION_PATH = File.expand_path(
-      File.join(__dir__, '..', 'native', 'edge', 'seoulspace_verify_edge_native.so')
+      File.join(__dir__, '..', 'native', 'edge', 'edge_classification_inspector.so')
     ).freeze
     NO_MATERIAL = (1 << 64) - 1
     NO_FACE = (1 << 64) - 1

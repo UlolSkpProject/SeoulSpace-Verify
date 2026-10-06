@@ -340,7 +340,8 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes overlap_options, "zoom: 'extents'"
     grouped_options = script[/if \(issue\.code === 'reversed_face'.*?\n    \}/m]
     assert_includes grouped_options, "zoom: 'extents'"
-    assert_includes grouped_options, "issue.code === 'reversed_face' ? 'iso' : 'keep'"
+    assert_includes grouped_options, "view: 'iso'"
+    assert_includes grouped_options, "projection: 'parallel'"
     assert_includes dialog, "dlg.add_action_callback('focusEntities') do |_context, options_json, inspection_type|"
     refute_includes dialog, "add_action_callback('focusModelGroup')"
     refute_includes dialog, "add_action_callback('focusModelFace')"

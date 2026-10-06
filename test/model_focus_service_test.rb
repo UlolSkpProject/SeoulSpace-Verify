@@ -694,8 +694,16 @@ class ModelFocusServiceTest < Minitest::Test
     assert result[:ok]
     camera = model.active_view.camera
     assert_equal [12.0, 23.0, 34.0], camera.spec[:target]
-    assert_equal [12.0, 23.0, 49.0], camera.spec[:eye]
-    assert_in_delta 7.5, camera.height, 1.0e-9
+    offset = camera.spec[:eye].zip(camera.spec[:target]).map { |eye, target| eye - target }
+    length = Math.sqrt(offset.sum { |value| value * value })
+    normalized = offset.map { |value| value / length }
+    SeoulSpaceVerify::ModelFocusService::ISO_Z_AXIS.zip(normalized).each do |expected, actual|
+      assert_in_delta expected, actual, 1.0e-12
+    end
+    SeoulSpaceVerify::ModelFocusService::ISO_Y_AXIS.zip(camera.spec[:up]).each do |expected, actual|
+      assert_in_delta expected, actual, 1.0e-12
+    end
+    assert_in_delta 13.26806944007555, camera.height, 1.0e-9
     assert_equal [:action, 'viewIso:'], camera_events[0]
     assert_equal [:action, 10_519], camera_events[1]
     assert_equal :camera, camera_events[2][0]
