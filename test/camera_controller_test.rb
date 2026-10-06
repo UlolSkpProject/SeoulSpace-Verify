@@ -263,6 +263,42 @@ class CameraControllerTest < Minitest::Test
     assert_in_delta expected, model.active_view.camera.height, 1.0e-12
   end
 
+  def test_selected_zoom_applies_explicit_margin_to_parallel_camera_height
+    model = FakeModel.new(camera(perspective: false))
+    controller = controller
+    target = Object.new
+
+    result = controller.apply(model, zoom: :selected, target: target, margin: 1.4)
+
+    assert result[:ok]
+    assert result[:zoom_applied]
+    assert_same target, model.active_view.zoomed
+    assert_in_delta 14.0, model.active_view.camera.height, 1.0e-12
+  end
+
+  def test_selected_zoom_keeps_existing_scale_without_explicit_margin
+    model = FakeModel.new(camera(perspective: false))
+    controller = controller
+
+    result = controller.apply(model, zoom: :selected, target: Object.new)
+
+    assert result[:ok]
+    assert_in_delta 10.0, model.active_view.camera.height, 1.0e-12
+  end
+
+  def test_removed_camera_aliases_are_rejected
+    model = FakeModel.new(camera(perspective: false))
+    controller = controller
+
+    down = controller.apply(model, orientation: :down)
+    extend = controller.apply(model, zoom: :extend)
+
+    refute down[:ok]
+    assert_includes down[:message], '지원하지 않는 Camera 방향'
+    refute extend[:ok]
+    assert_includes extend[:message], '지원하지 않는 Zoom 방식'
+  end
+
   private
 
   def controller
