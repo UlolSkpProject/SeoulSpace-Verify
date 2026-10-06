@@ -33,31 +33,31 @@ module SeoulSpaceVerify
 
     ORIENTATION_BASES = {
       top: {
-        zaxis: [0.0, 0.0, 1.0].freeze,
+        front: [0.0, 0.0, -1.0].freeze,
         up: [0.0, 1.0, 0.0].freeze
       }.freeze,
       bottom: {
-        zaxis: [0.0, 0.0, -1.0].freeze,
+        front: [0.0, 0.0, 1.0].freeze,
         up: [0.0, -1.0, 0.0].freeze
       }.freeze,
       front: {
-        zaxis: [0.0, -1.0, 0.0].freeze,
+        front: [0.0, 1.0, 0.0].freeze,
         up: [0.0, 0.0, 1.0].freeze
       }.freeze,
       back: {
-        zaxis: [0.0, 1.0, 0.0].freeze,
+        front: [0.0, -1.0, 0.0].freeze,
         up: [0.0, 0.0, 1.0].freeze
       }.freeze,
       left: {
-        zaxis: [-1.0, 0.0, 0.0].freeze,
+        front: [1.0, 0.0, 0.0].freeze,
         up: [0.0, 0.0, 1.0].freeze
       }.freeze,
       right: {
-        zaxis: [1.0, 0.0, 0.0].freeze,
+        front: [-1.0, 0.0, 0.0].freeze,
         up: [0.0, 0.0, 1.0].freeze
       }.freeze,
       iso: {
-        zaxis: [1.0 / SQRT_3, -1.0 / SQRT_3, 1.0 / SQRT_3].freeze,
+        front: [-1.0 / SQRT_3, 1.0 / SQRT_3, -1.0 / SQRT_3].freeze,
         up: [-1.0 / SQRT_6, 1.0 / SQRT_6, 2.0 / SQRT_6].freeze
       }.freeze
     }.freeze
@@ -156,7 +156,8 @@ module SeoulSpaceVerify
       distance = vector_length(coordinate_subtract(eye, target))
       distance = MIN_CAMERA_DISTANCE if distance < MIN_CAMERA_DISTANCE
 
-      new_eye = coordinate_add(target, coordinate_scale(basis.fetch(:zaxis), distance))
+      front = basis.fetch(:front)
+      new_eye = coordinate_subtract(target, coordinate_scale(front, distance))
       height = positive_camera_height(camera)
       camera.set(build_point(new_eye), build_point(target), build_vector(basis.fetch(:up)))
       camera.perspective = false
@@ -165,13 +166,13 @@ module SeoulSpaceVerify
     end
 
     def orientation_matches?(camera, basis)
-      camera_zaxis = normalize_coordinates(coordinates(camera.zaxis))
-      camera_yaxis = normalize_coordinates(coordinates(camera.yaxis))
-      requested_zaxis = basis.fetch(:zaxis)
-      requested_yaxis = basis.fetch(:up)
+      camera_front = normalize_coordinates(coordinates(camera.zaxis))
+      camera_up = normalize_coordinates(coordinates(camera.yaxis))
+      requested_front = basis.fetch(:front)
+      requested_up = basis.fetch(:up)
 
-      vector_matches?(camera_zaxis, requested_zaxis) &&
-        vector_matches?(camera_yaxis, requested_yaxis)
+      vector_matches?(camera_front, requested_front) &&
+        vector_matches?(camera_up, requested_up)
     rescue StandardError
       false
     end
@@ -236,21 +237,21 @@ module SeoulSpaceVerify
       center = 3.times.map { |axis| (minimum[axis] + maximum[axis]) * 0.5 }
       corners = bounds_corners(minimum, maximum)
 
-      xaxis = normalize_coordinates(coordinates(camera.xaxis))
-      yaxis = normalize_coordinates(coordinates(camera.yaxis))
-      zaxis = normalize_coordinates(coordinates(camera.zaxis))
+      right = normalize_coordinates(coordinates(camera.xaxis))
+      up = normalize_coordinates(coordinates(camera.yaxis))
+      front = normalize_coordinates(coordinates(camera.zaxis))
       offsets = corners.map { |corner| coordinate_subtract(corner, center) }
 
-      half_width = offsets.map { |offset| coordinate_dot(offset, xaxis).abs }.max
-      half_height = offsets.map { |offset| coordinate_dot(offset, yaxis).abs }.max
-      half_depth = offsets.map { |offset| coordinate_dot(offset, zaxis).abs }.max
+      half_width = offsets.map { |offset| coordinate_dot(offset, right).abs }.max
+      half_height = offsets.map { |offset| coordinate_dot(offset, up).abs }.max
+      half_depth = offsets.map { |offset| coordinate_dot(offset, front).abs }.max
       aspect = viewport_aspect(view, camera)
 
       height = [half_height * 2.0, half_width * 2.0 / aspect, MIN_FRAME_SIZE].max * margin
       distance = [half_depth * 2.0, height * 2.0, MIN_CAMERA_DISTANCE].max
-      eye = coordinate_add(center, coordinate_scale(zaxis, distance))
+      eye = coordinate_subtract(center, coordinate_scale(front, distance))
 
-      camera.set(build_point(eye), build_point(center), build_vector(yaxis))
+      camera.set(build_point(eye), build_point(center), build_vector(up))
       camera.perspective = false
       camera.height = height
     end
