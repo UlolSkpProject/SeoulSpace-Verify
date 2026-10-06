@@ -687,12 +687,10 @@ class ModelFocusServiceTest < Minitest::Test
     assert_equal false, model.rendering_options['ModelTransparency']
   end
 
-  def test_frame_overlap_uses_world_geometry_bounds_after_iso_and_parallel_actions
-    camera_events = []
+  def test_frame_overlap_delegates_world_bounds_to_camera_controller
     model = PairModel.new(
       entities: [],
       paths: {},
-      view_events: camera_events,
       active_path: nil,
       selection: [],
       inactive_hidden: false
@@ -706,52 +704,22 @@ class ModelFocusServiceTest < Minitest::Test
       ],
       lines: []
     }
-    action_sender = FakeActionSender.new(camera_events)
-    service = SeoulSpaceVerify::ModelFocusService.new(
-      action_sender: action_sender,
-      camera_factory: ->(spec) { FramedCamera.new(spec) }
-    )
+    camera_controller = FakeCameraController.new
+    service = build_service(camera_controller)
 
     result = service.frame_overlap(model, geometry)
 
     assert result[:ok]
-    camera = model.active_view.camera
-    assert_equal [12.0, 23.0, 34.0], camera.spec[:target]
-    offset = camera.spec[:eye].zip(camera.spec[:target]).map { |eye, target| eye - target }
-    length = Math.sqrt(offset.sum { |value| value * value })
-    normalized = offset.map { |value| value / length }
-    SeoulSpaceVerify::ModelFocusService::ISO_Z_AXIS.zip(normalized).each do |expected, actual|
-      assert_in_delta expected, actual, 1.0e-12
-    end
-    SeoulSpaceVerify::ModelFocusService::ISO_Y_AXIS.zip(camera.spec[:up]).each do |expected, actual|
-      assert_in_delta expected, actual, 1.0e-12
-    end
-    assert_in_delta 13.26806944007555, camera.height, 1.0e-9
-    assert_equal [:action, 'viewIso:'], camera_events[0]
-    assert_equal [:action, 10_519], camera_events[1]
-    assert_equal :camera, camera_events[2][0]
-    assert_equal [:invalidate], camera_events[3]
-  end
-
-  def test_overlap_bounds_camera_spec_enforces_minimum_frame_height
-    camera = FakeView::FakeCamera.new(
-      false,
-      FakeView::FakeVector.new(1.0, 0.0, 0.0),
-      FakeView::FakeVector.new(0.0, 1.0, 0.0),
-      FakeView::FakeVector.new(0.0, 0.0, 1.0)
+    camera_call = camera_controller.calls.last
+    assert_equal :iso, camera_call[:orientation]
+    assert_equal :bounds, camera_call[:zoom]
+    assert_equal(
+      {
+        min: [10.0, 20.0, 30.0],
+        max: [14.0, 26.0, 38.0]
+      },
+      camera_call[:target]
     )
-    service = build_service
-    spec = service.send(
-      :bounds_camera_spec,
-      { min: [1.0, 1.0, 1.0], max: [1.0, 1.0, 1.0] },
-      camera,
-      aspect: 1.0
-    )
-
-    assert_in_delta SeoulSpaceVerify::ModelFocusService::MIN_CAMERA_DISTANCE *
-                    SeoulSpaceVerify::ModelFocusService::CAMERA_FRAME_MARGIN,
-                    spec[:height],
-                    1.0e-12
   end
 
   def test_focus_pair_requires_two_resolvable_paths
