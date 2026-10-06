@@ -52,7 +52,7 @@ public:
 
     std::size_t load_modeling_batch(const std::uint8_t* data, std::size_t size);
     std::size_t load_rm_batch(const std::uint8_t* data, std::size_t size);
-    void start_check(CheckType type);
+    void start_check(CheckType type, double diameter_tolerance);
     ProgressSnapshot get_progress();
     const OverlapResult* get_overlap(CheckType type, const std::string& pair_key) const;
     bool release_solid_pools();
@@ -71,6 +71,7 @@ private:
         std::atomic<bool> completed{false};
         std::atomic<bool> cancel_requested{false};
         std::uint64_t total = 0;
+        double diameter_tolerance = 0.0;
         CheckType type = CheckType::Modeling;
     };
 
