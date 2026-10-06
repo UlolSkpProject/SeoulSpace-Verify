@@ -23,8 +23,8 @@ module SeoulSpaceVerify
       raise
     end
 
-    def start_check(type)
-      @native_bridge.start_check(type)
+    def start_check(type, diameter_tolerance_inches)
+      @native_bridge.start_check(type, diameter_tolerance_inches)
     end
 
     def progress
