@@ -13,6 +13,6 @@ enum class ThicknessResult
 
 ThicknessResult classify_overlap_thickness(
     const manifold::Manifold& geometry,
-    double thickness_tolerance
+    double diameter_tolerance
 );
 } // namespace SeoulSpaceVerifyNative

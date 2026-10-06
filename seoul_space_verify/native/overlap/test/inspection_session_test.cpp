@@ -150,7 +150,7 @@ void verify_contact_and_overlap_semantics()
     require(is_positive_overlap_volume(1.769843811416649e-17),
             "positive native intersection volume was rejected before thickness classification");
     require(is_positive_overlap_volume(3.3161432028925826e-12),
-            "verified thin penetration was removed by the numerical floor");
+            "positive native intersection volume was rejected before thickness classification");
 
     require_no_overlap(cube, cube.Translate(manifold::vec3(1.0, 0.0, 0.0)),
                        "face-face contact was classified as overlap");

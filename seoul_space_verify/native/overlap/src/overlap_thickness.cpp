@@ -153,11 +153,11 @@ ThicknessResult classify_component(const Manifold& component, const ProbePair& p
 
 namespace SeoulSpaceVerifyNative
 {
-ThicknessResult classify_overlap_thickness(const Manifold& geometry, double thickness_tolerance)
+ThicknessResult classify_overlap_thickness(const Manifold& geometry, double diameter_tolerance)
 {
-    if (!std::isfinite(thickness_tolerance) || thickness_tolerance <= 0.0)
+    if (!std::isfinite(diameter_tolerance) || diameter_tolerance <= 0.0)
     {
-        throw std::invalid_argument("thickness tolerance must be finite and positive");
+        throw std::invalid_argument("diameter tolerance must be finite and positive");
     }
     if (geometry.Status() != Manifold::Error::NoError)
     {
@@ -170,7 +170,7 @@ ThicknessResult classify_overlap_thickness(const Manifold& geometry, double thic
 
     try
     {
-        const ProbePair probes = build_probe_pair(thickness_tolerance * 0.5);
+        const ProbePair probes = build_probe_pair(diameter_tolerance * 0.5);
         const std::vector<Manifold> components = geometry.Decompose();
         if (components.empty())
         {
