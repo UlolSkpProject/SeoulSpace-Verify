@@ -22,7 +22,8 @@ end
 module SeoulSpaceVerify
   class ModelingInspector
     MAX_DETAILS_PER_RULE = 200
-    DEFAULT_OVERLAP_DIAMETER_TOLERANCE_INCHES = 1.0e-4
+    DEFAULT_OVERLAP_THIN_THRESHOLD_INCHES = 0.05
+    DEFAULT_DIRECT_OVERLAP_THRESHOLD_INCHES = 0.1
     TAG_FORMAT_PATTERN = /\A(?<floor>[FB]\d{2}[FB]\d{2})_(?<major>[A-Z0-9]+)_(?<minor>[A-Z0-9]+(?:_[A-Z0-9]+)*)\z/i.freeze
 
     class InspectionSession
@@ -464,7 +465,8 @@ module SeoulSpaceVerify
       reference_root = nil,
       reference_ancestor_path = [],
       building_type = 'subway',
-      overlap_diameter_tolerance_inches: DEFAULT_OVERLAP_DIAMETER_TOLERANCE_INCHES,
+      overlap_thin_threshold_inches: DEFAULT_OVERLAP_THIN_THRESHOLD_INCHES,
+      direct_overlap_threshold_inches: DEFAULT_DIRECT_OVERLAP_THRESHOLD_INCHES,
       adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
       adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
     )
@@ -477,7 +479,8 @@ module SeoulSpaceVerify
         reference_root,
         reference_ancestor_path,
         building_type,
-        overlap_diameter_tolerance_inches: overlap_diameter_tolerance_inches,
+        overlap_thin_threshold_inches: overlap_thin_threshold_inches,
+        direct_overlap_threshold_inches: direct_overlap_threshold_inches,
         adjacency_length_tolerance: adjacency_length_tolerance,
         adjacency_normal_tolerance: adjacency_normal_tolerance
       )
@@ -497,7 +500,8 @@ module SeoulSpaceVerify
       reference_root = nil,
       reference_ancestor_path = [],
       building_type = 'subway',
-      overlap_diameter_tolerance_inches: DEFAULT_OVERLAP_DIAMETER_TOLERANCE_INCHES,
+      overlap_thin_threshold_inches: DEFAULT_OVERLAP_THIN_THRESHOLD_INCHES,
+      direct_overlap_threshold_inches: DEFAULT_DIRECT_OVERLAP_THRESHOLD_INCHES,
       adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
       adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
     )
@@ -505,9 +509,14 @@ module SeoulSpaceVerify
       finish_adjacency_session if @adjacency_session_started
       @inspection_type = inspection_type.to_s == 'rm' ? 'rm' : 'modeling'
       @overlap_scope = overlap_scope.to_s == 'visible' ? 'visible' : 'all'
-      @overlap_diameter_tolerance_inches = Float(overlap_diameter_tolerance_inches)
-      unless @overlap_diameter_tolerance_inches.finite? && @overlap_diameter_tolerance_inches.positive?
-        raise ArgumentError, 'Overlap diameter tolerance must be finite and positive.'
+      @overlap_thin_threshold_inches = Float(overlap_thin_threshold_inches)
+      @direct_overlap_threshold_inches = Float(direct_overlap_threshold_inches)
+      unless @overlap_thin_threshold_inches.finite? && @overlap_thin_threshold_inches.positive?
+        raise ArgumentError, 'Overlap thin threshold must be finite and positive.'
+      end
+      unless @direct_overlap_threshold_inches.finite? &&
+             @direct_overlap_threshold_inches > @overlap_thin_threshold_inches
+        raise ArgumentError, 'Direct overlap threshold must be finite and greater than the thin threshold.'
       end
       @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
       @rules = build_rules
@@ -1109,7 +1118,11 @@ module SeoulSpaceVerify
       end
 
       unless @active_native_check == type
-        @solid_overlap_inspector.start_check(type, @overlap_diameter_tolerance_inches)
+        @solid_overlap_inspector.start_check(
+          type,
+          @overlap_thin_threshold_inches,
+          @direct_overlap_threshold_inches
+        )
         @active_native_check = type
       end
       progress = @solid_overlap_inspector.progress
@@ -1248,6 +1261,7 @@ module SeoulSpaceVerify
         non_positive_volume_count: progress.fetch(:non_positive_volume_count, 0).to_i,
         thin_count: progress.fetch(:thin_count, 0).to_i,
         thick_count: progress.fetch(:thick_count, candidate_count).to_i,
+        direct_overlap_count: progress.fetch(:direct_overlap_count, 0).to_i,
         uncertain_count: progress.fetch(:uncertain_count, 0).to_i,
         native_failed_count: progress.fetch(:failed_count, 0).to_i,
         sketchup_normal_count: 0,
@@ -1275,6 +1289,7 @@ module SeoulSpaceVerify
       puts "Native Volume <= 0: #{summary[:non_positive_volume_count]}"
       puts "Native Thin: #{summary[:thin_count]}"
       puts "Native Thick: #{summary[:thick_count]}"
+      puts "Native Direct Overlap: #{summary[:direct_overlap_count]}"
       puts "Native Uncertain: #{summary[:uncertain_count]}"
       puts "Native Failed: #{summary[:native_failed_count]}"
       puts "SketchUp Normal: #{summary[:sketchup_normal_count]}"
@@ -1366,11 +1381,12 @@ module SeoulSpaceVerify
       record = {
         volume: result[:volume].to_f,
         native_volume: result[:native_volume].to_f,
-        sketchup_volume: result[:sketchup_volume].to_f,
         geometry: result[:geometry],
         native_type: type,
-        pair_key: key
+        pair_key: key,
+        direct_overlap: result[:direct_overlap] == true
       }
+      record[:sketchup_volume] = result[:sketchup_volume].to_f if result.key?(:sketchup_volume)
       records = overlap_records_by_type
       records[@inspection_type] ||= {}
       records[@inspection_type][key] = record

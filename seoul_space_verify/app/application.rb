@@ -13,7 +13,8 @@ require_relative '../inspectors/unused_items_inspector'
 module SeoulSpaceVerify
   class Application
     DEFAULT_DOOR_OVERLAP_TOLERANCE = 0.001
-    DEFAULT_OVERLAP_DIAMETER_TOLERANCE = 1.0e-4
+    DEFAULT_OVERLAP_THIN_THRESHOLD = 0.05
+    DEFAULT_DIRECT_OVERLAP_THRESHOLD = 0.1
     INSPECTION_TYPES = {
       'modeling' => 'Modeling',
       'rm' => 'RM',
@@ -337,8 +338,11 @@ module SeoulSpaceVerify
         inspection_options = {}
         inspection_options[:adjacency_length_tolerance] = adjacency_length_tolerance if door_contact
         if (selected_rule_ids & %w[solid_overlap rm_modeling_overlap]).any?
-          inspection_options[:overlap_diameter_tolerance_inches] =
-            default_overlap_diameter_tolerance_inches(Sketchup.active_model)
+          model = Sketchup.active_model
+          inspection_options[:overlap_thin_threshold_inches] =
+            default_overlap_threshold_inches(DEFAULT_OVERLAP_THIN_THRESHOLD, model)
+          inspection_options[:direct_overlap_threshold_inches] =
+            default_overlap_threshold_inches(DEFAULT_DIRECT_OVERLAP_THRESHOLD, model)
         end
         @inspection_session = @inspector.begin_inspection(
           *inspection_arguments,
@@ -1409,10 +1413,10 @@ module SeoulSpaceVerify
       raise ArgumentError, '공간 구분을 선택하세요.'
     end
 
-    def default_overlap_diameter_tolerance_inches(model)
-      return DEFAULT_OVERLAP_DIAMETER_TOLERANCE unless model_door_tolerance_unit(model) == 'mm'
+    def default_overlap_threshold_inches(value, model)
+      return value unless model_door_tolerance_unit(model) == 'mm'
 
-      DEFAULT_OVERLAP_DIAMETER_TOLERANCE / 25.4
+      value / 25.4
     end
 
     def model_door_tolerance_unit(model)

@@ -23,8 +23,8 @@ module SeoulSpaceVerify
       raise
     end
 
-    def start_check(type, diameter_tolerance_inches)
-      @native_bridge.start_check(type, diameter_tolerance_inches)
+    def start_check(type, thin_threshold_inches, direct_overlap_threshold_inches)
+      @native_bridge.start_check(type, thin_threshold_inches, direct_overlap_threshold_inches)
     end
 
     def progress
@@ -39,10 +39,11 @@ module SeoulSpaceVerify
       result = @native_bridge.get_overlap(type, pair_key)
       return nil unless result
 
-      volume, vertex_buffer, triangle_buffer = result
+      volume, vertex_buffer, triangle_buffer, direct_overlap = result
       {
         volume: volume.to_f,
-        geometry: @native_bridge.overlay_geometry(vertex_buffer, triangle_buffer)
+        geometry: @native_bridge.overlay_geometry(vertex_buffer, triangle_buffer),
+        direct_overlap: direct_overlap == true
       }
     end
 
@@ -58,7 +59,21 @@ module SeoulSpaceVerify
       native_result = @native_bridge.get_overlap(type, pair_key)
       return verification_failure("Native overlap result is missing for #{pair_key}.") unless native_result
 
-      native_volume = native_result.first.to_f
+      native_volume, vertex_buffer, triangle_buffer, direct_overlap = native_result
+      native_volume = native_volume.to_f
+      if direct_overlap == true
+        return {
+          ok: true,
+          overlap: true,
+          native_volume: native_volume,
+          volume: native_volume,
+          geometry: @native_bridge.overlay_geometry(vertex_buffer, triangle_buffer),
+          native_type: type,
+          pair_key: pair_key,
+          direct_overlap: true
+        }
+      end
+
       result = @sketchup_verifier.inspect_pair(
         first,
         second,
@@ -74,7 +89,8 @@ module SeoulSpaceVerify
         volume: sketchup_volume,
         geometry: result[:overlay_geometry],
         native_type: type,
-        pair_key: pair_key
+        pair_key: pair_key,
+        direct_overlap: false
       )
     end
 

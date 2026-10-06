@@ -20,13 +20,21 @@ module SeoulSpaceVerify
       native.load_rm_batch(solid_batch(contexts))
     end
 
-    def start_check(type, diameter_tolerance_inches)
-      tolerance = Float(diameter_tolerance_inches)
-      unless tolerance.finite? && tolerance.positive?
-        raise ArgumentError, 'Overlap diameter tolerance must be finite and positive.'
+    def start_check(type, thin_threshold_inches, direct_overlap_threshold_inches)
+      thin_threshold = Float(thin_threshold_inches)
+      direct_overlap_threshold = Float(direct_overlap_threshold_inches)
+      unless thin_threshold.finite? && thin_threshold.positive?
+        raise ArgumentError, 'Overlap thin threshold must be finite and positive.'
+      end
+      unless direct_overlap_threshold.finite? && direct_overlap_threshold > thin_threshold
+        raise ArgumentError, 'Direct overlap threshold must be finite and greater than the thin threshold.'
       end
 
-      native.public_send(CHECK_METHODS.fetch(type.to_s), tolerance)
+      native.public_send(
+        CHECK_METHODS.fetch(type.to_s),
+        thin_threshold,
+        direct_overlap_threshold
+      )
     end
 
     def get_progress
