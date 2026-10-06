@@ -416,7 +416,7 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes style, '.card-progress'
   end
 
-  def test_face_direction_and_solid_overlap_rows_show_unit_progress_below_the_bar
+  def test_face_direction_and_overlap_rows_show_stage_aware_unit_progress_below_the_bar
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
@@ -424,6 +424,11 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'Number(payload.solid_count)'
     assert_includes script, "if (ruleId === 'solid_overlap')"
     assert_includes script, 'Number(payload.overlap_pair_count)'
+    assert_includes script, "if (ruleId === 'rm_modeling_overlap')"
+    assert_includes script, 'Number(payload.rm_modeling_overlap_pair_count)'
+    assert_includes script, 'payload.stage_current'
+    assert_includes script, 'payload.stage_total'
+    assert_includes script, 'payload.rule_progress'
     assert_includes script, "detail.textContent = '0 / ' + String(detailTotal);"
     assert_includes script, "detail.textContent = String(detailCurrent) + ' / ' + String(detailTotal);"
     assert_match(/\.inspection-option\.rule-progress\.has-rule-progress-detail\s*\{[^}]*padding-bottom:\s*24px;/m, style)
