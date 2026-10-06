@@ -55,7 +55,7 @@ bool apply_sketchup_transform(std::vector<double>& vertices, const double* matri
 
 namespace SeoulSpaceVerifyNative
 {
-bool is_numerically_positive_overlap_volume(double cubic_meter_volume)
+bool is_positive_overlap_volume(double cubic_meter_volume)
 {
     return std::isfinite(cubic_meter_volume) && cubic_meter_volume > 0.0;
 }
@@ -109,8 +109,8 @@ std::optional<OverlapResult> intersect_manifolds(const manifold::Manifold& first
     {
         return std::nullopt;
     }
-    const double volume = std::abs(intersection.Volume()) * CUBIC_INCH_TO_CUBIC_METER;
-    if (!is_numerically_positive_overlap_volume(volume))
+    const double volume = intersection.Volume() * CUBIC_INCH_TO_CUBIC_METER;
+    if (!is_positive_overlap_volume(volume))
     {
         return std::nullopt;
     }
