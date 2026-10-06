@@ -13,7 +13,7 @@ require_relative '../inspectors/unused_items_inspector'
 module SeoulSpaceVerify
   class Application
     DEFAULT_DOOR_OVERLAP_TOLERANCE = 0.001
-    DEFAULT_OVERLAP_DIAMETER_TOLERANCE = 1.0e-5
+    DEFAULT_OVERLAP_DIAMETER_TOLERANCE = 1.0e-4
     INSPECTION_TYPES = {
       'modeling' => 'Modeling',
       'rm' => 'RM',
