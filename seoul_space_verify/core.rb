@@ -180,6 +180,8 @@ end
 SeoulSpaceVerify.register_ui
 
 at_exit do
+  application = SeoulSpaceVerify.instance_variable_get(:@application)
+  application.clear_inspection_session if application&.respond_to?(:clear_inspection_session)
   SeoulSpaceVerify::NativeBridge.clear_session
   SeoulSpaceVerify::OrientationNativeBridge.clear_session
   SeoulSpaceVerify::EdgeNativeBridge.clear_session

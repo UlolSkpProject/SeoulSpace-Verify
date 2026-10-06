@@ -333,7 +333,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'global.sketchup.focusEntities('
     assert_includes script, '겹침 영역을 X-Ray로 표시'
     overlap_options = script[/if \(pairPaths\.length > 1\).*?\n    \}/m]
-    assert_includes overlap_options, "zoom: 'overlap'"
+    assert_includes overlap_options, "zoom: 'extents'"
     assert_includes overlap_options, "view: 'iso'"
     assert_includes overlap_options, "projection: 'parallel'"
     refute_includes overlap_options, 'frame_paths:'
@@ -526,7 +526,21 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "severity: 'warning'"
     assert_operator script.index("title: 'Modeling과 겹침 검사 · Error'"), :<,
                     script.index("title: 'Modeling과 겹침 검사 · Warning'")
-    assert_includes dialog, 'building_type, door_tolerance, door_tolerance_unit|'
+    assert_includes dialog, 'building_type, door_tolerance, door_tolerance_unit,'
+    assert_includes dialog, 'reset_session|'
+  end
+
+  def test_multi_card_run_resets_native_session_only_for_first_card
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, 'var inspectionRunStarting = false;'
+    assert_includes script, 'inspectionRunStarting = true;'
+    assert_includes script, 'var resetSession = inspectionRunStarting;'
+    assert_includes script, 'inspectionRunStarting = false;'
+    assert_match(/doorOverlapToleranceForType\(type\)\.unit,\s*resetSession\s*\);/, script)
+    assert_includes dialog, 'reset_session = true'
+    assert_includes dialog, '@application.clear_inspection_session'
   end
 
   def test_dependent_rules_and_parent_inspection_checkboxes_control_availability

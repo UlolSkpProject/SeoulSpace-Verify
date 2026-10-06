@@ -246,6 +246,20 @@ class CameraControllerTest < Minitest::Test
     )
   end
 
+  def test_bounds_zoom_accepts_string_keyed_hash
+    model = FakeModel.new(camera(perspective: true))
+    bounds = {
+      'min' => [-5.0, -3.0, -2.0],
+      'max' => [7.0, 11.0, 13.0]
+    }
+
+    result = controller.apply(model, orientation: :iso, zoom: :bounds, target: bounds)
+
+    assert result[:ok], result[:message]
+    assert result[:zoom_applied]
+    refute model.active_view.camera.perspective?
+  end
+
   def test_bounds_zoom_enforces_minimum_parallel_frame_height
     model = FakeModel.new(camera(perspective: false))
     controller = controller

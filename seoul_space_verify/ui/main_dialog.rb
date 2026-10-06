@@ -30,6 +30,7 @@ module SeoulSpaceVerify
       def close
         cancel_inspection
         @application.restore_model_focus
+        @application.clear_inspection_session
         @dialog.close if visible?
         @dialog = nil
       end
@@ -72,14 +73,16 @@ module SeoulSpaceVerify
           )
         end
         dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope,
-                                                            building_type, door_tolerance, door_tolerance_unit|
+                                                            building_type, door_tolerance, door_tolerance_unit,
+                                                            reset_session|
           push_inspection(
             rule_ids,
             inspection_type,
             overlap_scope,
             building_type,
             door_tolerance,
-            door_tolerance_unit
+            door_tolerance_unit,
+            reset_session
           )
         end
         dlg.add_action_callback('cancelModelingInspection') do
@@ -141,6 +144,7 @@ module SeoulSpaceVerify
         dlg.set_on_closed do
           cancel_inspection
           @application.restore_model_focus
+          @application.clear_inspection_session
           @dialog = nil
         end
         dlg
@@ -157,7 +161,8 @@ module SeoulSpaceVerify
         overlap_scope = 'all',
         building_type = nil,
         door_tolerance = nil,
-        door_tolerance_unit = nil
+        door_tolerance_unit = nil,
+        reset_session = true
       )
         cancel_inspection
         payload = @application.start_selected_group_inspection(
@@ -166,7 +171,8 @@ module SeoulSpaceVerify
           overlap_scope,
           building_type,
           door_tolerance,
-          door_tolerance_unit
+          door_tolerance_unit,
+          reset_session
         )
         unless payload[:ok]
           execute('renderInspection', payload)

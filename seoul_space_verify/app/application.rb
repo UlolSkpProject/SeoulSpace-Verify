@@ -13,7 +13,8 @@ require_relative '../inspectors/unused_items_inspector'
 module SeoulSpaceVerify
   class Application
     DEFAULT_DOOR_OVERLAP_TOLERANCE = 0.001
-    DEFAULT_OVERLAP_DIAMETER_TOLERANCE = 1.0e-4
+    # DEFAULT_OVERLAP_DIAMETER_TOLERANCE = 1.0e-4
+    DEFAULT_OVERLAP_DIAMETER_TOLERANCE = 0.5e-2
     INSPECTION_TYPES = {
       'modeling' => 'Modeling',
       'rm' => 'RM',
@@ -242,7 +243,8 @@ module SeoulSpaceVerify
       overlap_scope = 'all',
       building_type = nil,
       door_tolerance = nil,
-      door_tolerance_unit = nil
+      door_tolerance_unit = nil,
+      reset_session = true
     )
       @inspection_type = normalize_inspection_type(inspection_type)
       @overlap_scope = normalize_overlap_scope(overlap_scope)
@@ -258,7 +260,7 @@ module SeoulSpaceVerify
                             Array(rule_ids).map(&:to_s).reject(&:empty?)
                           end
       return selection_error('점검할 항목을 하나 이상 선택하세요.') if selected_rule_ids.empty?
-      @inspector.clear_overlap_session if @inspector.respond_to?(:clear_overlap_session)
+      clear_inspection_session if reset_session == true || reset_session.to_s == 'true'
       if @inspection_type == 'unused'
         unless selected_rule_ids == ['unused_items']
           return selection_error('미사용 항목 확인 규칙을 확인할 수 없습니다.')
@@ -400,10 +402,7 @@ module SeoulSpaceVerify
 
     def cancel_modeling_inspection
       session = @inspection_session
-      unless session
-        @inspector.clear_overlap_session if @inspector.respond_to?(:clear_overlap_session)
-        return selection_error("진행 중인 #{inspection_label} 점검이 없습니다.")
-      end
+      return selection_error("진행 중인 #{inspection_label} 점검이 없습니다.") unless session
 
       begin
         payload = session.cancel if session.respond_to?(:cancel)
@@ -415,6 +414,19 @@ module SeoulSpaceVerify
         inspection_type: @inspection_type,
         selections: selection_payload(@inspection_type)[:selections]
       )
+    end
+
+    def clear_inspection_session
+      session = @inspection_session
+      session.cancel if session&.respond_to?(:cancel)
+      @inspection_session = nil
+      @inspector.clear_overlap_session if @inspector.respond_to?(:clear_overlap_session)
+      overlay_service.clear
+      focus_service.restore
+      true
+    rescue StandardError
+      @inspection_session = nil
+      false
     end
 
     def remove_edge_materials(inspection_type = nil)
@@ -809,13 +821,16 @@ module SeoulSpaceVerify
       end
 
       log_overlap_volume(record, paths, inspection_type) if record.key?(:volume)
-      camera_result = focus_service.frame_overlap(
-        model,
-        geometry,
-        view: settings['view'] || settings[:view] || :iso,
-        projection: settings['projection'] || settings[:projection] || :parallel
-      )
-      log_overlap_camera_warning(camera_result, paths, inspection_type, settings) unless camera_result[:ok]
+      camera_result = { ok: true }
+      if (settings['zoom'] || settings[:zoom]).to_s == 'overlap'
+        camera_result = focus_service.frame_overlap(
+          model,
+          geometry,
+          view: settings['view'] || settings[:view] || :iso,
+          projection: settings['projection'] || settings[:projection] || :parallel
+        )
+        log_overlap_camera_warning(camera_result, paths, inspection_type, settings) unless camera_result[:ok]
+      end
       overlay_result = overlay_service.show(model, geometry)
       result = focus_result.merge(overlay: overlay_result[:ok], camera: camera_result[:ok])
       result[:overlay_warning] = overlay_result[:message] unless overlay_result[:ok]

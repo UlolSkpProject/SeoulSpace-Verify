@@ -80,14 +80,14 @@ class SolidOverlapInspectorTest < Minitest::Test
     @inspector = SeoulSpaceVerify::SolidOverlapInspector.new(@bridge)
   end
 
-  def test_load_session_clears_then_loads_one_batch_per_pool
+  def test_load_session_replaces_pools_without_clearing_full_native_session
     modeling = [solid_context('m1')]
     rm = [solid_context('r1'), solid_context('r2')]
 
     counts = @inspector.load_session(modeling_contexts: modeling, rm_contexts: rm)
 
     assert_equal({ modeling: 1, rm: 2 }, counts)
-    assert_equal [:clear, :load_modeling, :load_rm], @bridge.calls.map(&:first)
+    assert_equal [:load_modeling, :load_rm], @bridge.calls.map(&:first)
   end
 
   def test_check_progress_release_and_lazy_geometry_delegate_to_native

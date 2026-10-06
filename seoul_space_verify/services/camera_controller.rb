@@ -258,13 +258,13 @@ module SeoulSpaceVerify
     def normalize_bounds(value)
       raise ArgumentError, 'Zoom할 Bounds가 없습니다.' unless value
 
-      minimum, maximum = if value.respond_to?(:min) && value.respond_to?(:max)
-                           [coordinates(value.min), coordinates(value.max)]
-                         elsif value.respond_to?(:each_pair)
+      minimum, maximum = if value.respond_to?(:each_pair)
                            [
                              coordinates(value[:min] || value['min']),
                              coordinates(value[:max] || value['max'])
                            ]
+                         elsif value.respond_to?(:min) && value.respond_to?(:max)
+                           [coordinates(value.min), coordinates(value.max)]
                          else
                            raise ArgumentError, 'Bounds 형식을 확인할 수 없습니다.'
                          end

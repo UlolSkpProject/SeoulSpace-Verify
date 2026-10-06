@@ -9,6 +9,7 @@
   var progressRules = [];
   var targetSelections = {};
   var inspectionQueue = [];
+  var inspectionRunStarting = false;
   var inspectionRuleQueue = {};
   var inspectionResults = {};
   var activeInspectionType = 'modeling';
@@ -390,6 +391,7 @@
     inspectionRunning = false;
     progressRules = [];
     inspectionQueue = [];
+    inspectionRunStarting = false;
     inspectionRuleQueue = {};
     inspectionResults = {};
     resetRuleProgress();
@@ -436,6 +438,7 @@
 
     if (!payload.ok) {
       inspectionQueue = [];
+      inspectionRunStarting = false;
       if (payload.targets) renderSelection(payload);
       else resetResults();
       elements.selectionMessage.textContent = payload.message || '점검을 완료하지 못했습니다.';
@@ -525,6 +528,7 @@
     if (!payload.ok) {
       inspectionRunning = false;
       inspectionQueue = [];
+      inspectionRunStarting = false;
       elements.inspect.disabled = false;
       elements.inspect.textContent = '다시 점검';
       elements.cancelInspection.hidden = true;
@@ -782,6 +786,8 @@
     var type = inspectionQueue.shift();
     if (!type) return;
     var ruleIds = inspectionRuleQueue[type] || selectedRuleIds(type);
+    var resetSession = inspectionRunStarting;
+    inspectionRunStarting = false;
 
     inspectionRunning = true;
     activeInspectionType = type;
@@ -797,7 +803,8 @@
       overlapScopeForType(type),
       buildingTypeFor(type),
       doorOverlapToleranceForType(type).value,
-      doorOverlapToleranceForType(type).unit
+      doorOverlapToleranceForType(type).unit,
+      resetSession
     );
   }
 
@@ -844,6 +851,7 @@
     var cancelledType = payload.inspection_type || activeInspectionType;
     var pendingTypes = inspectionQueue.slice();
     inspectionQueue = [];
+    inspectionRunStarting = false;
     pendingTypes.forEach(function (type) {
       inspectionResults[type] = cancelledInspection(type, inspectionRuleQueue[type]);
     });
@@ -1344,7 +1352,7 @@
         hide_others: true,
         active_path: 'keep',
         view: 'iso',
-        zoom: 'overlap',
+        zoom: 'extents',
         projection: 'parallel',
         xray: true,
         overlap: true
@@ -2129,6 +2137,7 @@
       if (elements.inspect.disabled || inspectionRunning) return;
       inspectionResults = {};
       inspectionQueue = selectedInspectionTypes();
+      inspectionRunStarting = true;
       inspectionRuleQueue = {};
       inspectionQueue.forEach(function (type) {
         inspectionRuleQueue[type] = selectedRuleIds(type);

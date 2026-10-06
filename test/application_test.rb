@@ -1342,6 +1342,39 @@ class ApplicationTest < Minitest::Test
     refute application.advance_modeling_inspection[:ok]
   end
 
+  def test_full_inspection_session_is_reset_only_before_first_card
+    first_session = FakeInspectionSession.new(
+      [{ ok: true, completed: true, current: 1, total: 1, inspection: {} }],
+      1,
+      0,
+      1
+    )
+    inspector = FakeIncrementalInspector.new(first_session)
+    inspector.define_singleton_method(:clear_overlap_session) do
+      @clear_session_count = @clear_session_count.to_i + 1
+    end
+    inspector.define_singleton_method(:clear_session_count) { @clear_session_count.to_i }
+    application = SeoulSpaceVerify::Application.new(inspector)
+    model = FakeModel.new([])
+    modeling = entity('Group', 'Modeling')
+    rm = entity('Group', 'RM')
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    capture_target(application, 'rm', rm)
+
+    first = application.start_selected_group_inspection(['material'], 'modeling', 'all', nil, nil, nil, true)
+    application.advance_modeling_inspection
+    inspector.session = FakeInspectionSession.new([], 1, 0, 1)
+    second = application.start_selected_group_inspection(['material'], 'rm', 'all', nil, nil, nil, false)
+
+    assert first[:ok]
+    assert second[:ok]
+    assert_equal 1, inspector.clear_session_count
+
+    application.clear_inspection_session
+    assert_equal 2, inspector.clear_session_count
+  end
+
   def test_rm_inspection_type_is_passed_to_the_shared_inspector
     session = FakeInspectionSession.new(
       [{ ok: true, completed: true, current: 1, total: 1, inspection: {} }],
@@ -1808,7 +1841,7 @@ class ApplicationTest < Minitest::Test
 
     stdout, = capture_io do
       @overlap_focus_result = application.focus_entities(
-        { 'visible_paths' => ['10.20', '10.30'], 'overlap' => true }
+        { 'visible_paths' => ['10.20', '10.30'], 'overlap' => true, 'zoom' => 'extents' }
       )
     end
     result = @overlap_focus_result
@@ -1817,13 +1850,8 @@ class ApplicationTest < Minitest::Test
     assert result[:overlay]
     assert_equal ['10.20', '10.30'], inspector.requested_paths
     assert_equal [model, { triangles: [:triangle], lines: [:line] }], overlay_service.shown
-    assert_equal [
-      model,
-      { triangles: [:triangle], lines: [:line] },
-      :iso,
-      :parallel
-    ], focus_service.framed_overlap
-    assert_equal [:clear, :focus, :frame_overlap, :overlay], events
+    assert_nil focus_service.framed_overlap
+    assert_equal [:clear, :focus, :overlay], events
     assert_equal 1, overlay_service.clear_count
     assert_includes stdout, '[SeoulSpace Verify] Solid Overlap'
     assert_includes stdout, 'Pair: 10.20 ↔ 10.30'
@@ -1848,14 +1876,14 @@ class ApplicationTest < Minitest::Test
 
     stdout, = capture_io do
       @rm_overlap_result = application.focus_entities(
-        { 'visible_paths' => ['20.1', '10.2'], 'overlap' => true },
+        { 'visible_paths' => ['20.1', '10.2'], 'overlap' => true, 'zoom' => 'extents' },
         'rm'
       )
     end
 
     assert @rm_overlap_result[:ok]
     assert @rm_overlap_result[:overlay]
-    assert_equal [:clear, :focus, :frame_overlap, :overlay], events
+    assert_equal [:clear, :focus, :overlay], events
     assert_includes stdout, '[SeoulSpace Verify] RM-Modeling Overlap'
     assert_includes stdout, 'Volume: 0.002314 m³'
   end
@@ -1906,7 +1934,12 @@ class ApplicationTest < Minitest::Test
 
     stdout, = capture_io do
       @camera_failure_result = application.focus_entities(
-        { 'visible_paths' => ['10.20', '10.30'], 'overlap' => true, 'view' => 'iso' },
+        {
+          'visible_paths' => ['10.20', '10.30'],
+          'overlap' => true,
+          'view' => 'iso',
+          'zoom' => 'overlap'
+        },
         'modeling'
       )
     end

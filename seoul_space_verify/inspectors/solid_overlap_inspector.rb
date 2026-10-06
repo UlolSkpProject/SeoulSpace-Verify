@@ -14,7 +14,6 @@ module SeoulSpaceVerify
     end
 
     def load_session(modeling_contexts:, rm_contexts:)
-      clear_session
       modeling_count = @native_bridge.load_modeling_batch(solid_contexts(modeling_contexts))
       rm_count = @native_bridge.load_rm_batch(solid_contexts(rm_contexts))
       { modeling: modeling_count, rm: rm_count }

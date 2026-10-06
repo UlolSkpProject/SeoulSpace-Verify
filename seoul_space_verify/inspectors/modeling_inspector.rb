@@ -468,6 +468,7 @@ module SeoulSpaceVerify
       adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
       adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
     )
+      clear_overlap_session
       session = begin_inspection(
         root,
         ancestor_path,
