@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <exception>
 #include <limits>
 #include <stdexcept>
@@ -98,8 +99,12 @@ std::size_t InspectionSession::load_batch(SolidPool& pool, const std::uint8_t* d
     return pool.size();
 }
 
-void InspectionSession::start_check(CheckType type)
+void InspectionSession::start_check(CheckType type, double diameter_tolerance)
 {
+    if (!std::isfinite(diameter_tolerance) || diameter_tolerance <= 0.0)
+    {
+        throw std::invalid_argument("overlap diameter tolerance must be finite and positive");
+    }
     if (state_.running.load(std::memory_order_acquire))
     {
         throw std::runtime_error("another overlap check is already running");
@@ -125,6 +130,7 @@ void InspectionSession::start_check(CheckType type)
     }
 
     state_.type = type;
+    state_.diameter_tolerance = diameter_tolerance;
     state_.current.store(0, std::memory_order_relaxed);
     state_.next_pair.store(0, std::memory_order_relaxed);
     state_.cancel_requested.store(false, std::memory_order_relaxed);
@@ -209,6 +215,7 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
             std::optional<OverlapResult> result = intersect_manifolds(
                 first.manifold,
                 second.manifold,
+                state_.diameter_tolerance,
                 &disposition
             );
             switch (disposition)
@@ -336,6 +343,7 @@ void InspectionSession::clear()
     state_.completed.store(false, std::memory_order_relaxed);
     state_.cancel_requested.store(false, std::memory_order_relaxed);
     state_.total = 0;
+    state_.diameter_tolerance = 0.0;
     state_.type = CheckType::Modeling;
 }
 
