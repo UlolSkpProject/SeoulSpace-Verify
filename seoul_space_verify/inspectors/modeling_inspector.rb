@@ -507,6 +507,7 @@ module SeoulSpaceVerify
       @grouped_issue_items = {}
       @overlap_session_started = false
       @overlap_verification_state = nil
+      @active_native_check = nil
       @native_overlap_types = {}
       @native_pair_counts = {}
       @native_contexts_by_pool = { modeling: {}, rm: {} }
@@ -685,6 +686,8 @@ module SeoulSpaceVerify
       @rm_door_adjacency_inspector.clear_session if @rm_door_adjacency_inspector.respond_to?(:clear_session)
       @native_overlap_types_by_pair = {}
       @confirmed_overlap_records = {}
+      @overlap_verification_state = nil
+      @active_native_check = nil
       @orientation_session_started = false
       @active_orientation_check = false
       @edge_session_started = false
