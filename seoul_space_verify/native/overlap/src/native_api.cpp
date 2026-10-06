@@ -2,6 +2,7 @@
 
 #include "inspection_session.h"
 
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <limits>
@@ -88,10 +89,15 @@ VALUE load_batch(VALUE buffer, bool modeling)
     });
 }
 
-VALUE start_check(CheckType type)
+VALUE start_check(CheckType type, VALUE diameter_tolerance_value)
 {
+    const double diameter_tolerance = NUM2DBL(diameter_tolerance_value);
+    if (!std::isfinite(diameter_tolerance) || diameter_tolerance <= 0.0)
+    {
+        rb_raise(rb_eArgError, "overlap diameter tolerance must be finite and positive");
+    }
     return protect_native_call([&]() {
-        session().start_check(type);
+        session().start_check(type, diameter_tolerance);
         return Qtrue;
     });
 }
@@ -109,22 +115,22 @@ VALUE native_load_rm_batch(VALUE self, VALUE buffer)
     return load_batch(buffer, false);
 }
 
-VALUE native_check_modeling_overlap(VALUE self)
+VALUE native_check_modeling_overlap(VALUE self, VALUE diameter_tolerance)
 {
     (void)self;
-    return start_check(CheckType::Modeling);
+    return start_check(CheckType::Modeling, diameter_tolerance);
 }
 
-VALUE native_check_rm_overlap(VALUE self)
+VALUE native_check_rm_overlap(VALUE self, VALUE diameter_tolerance)
 {
     (void)self;
-    return start_check(CheckType::RM);
+    return start_check(CheckType::RM, diameter_tolerance);
 }
 
-VALUE native_check_modeling_rm_overlap(VALUE self)
+VALUE native_check_modeling_rm_overlap(VALUE self, VALUE diameter_tolerance)
 {
     (void)self;
-    return start_check(CheckType::ModelingRM);
+    return start_check(CheckType::ModelingRM, diameter_tolerance);
 }
 
 VALUE native_get_progress(VALUE self)
