@@ -22,7 +22,7 @@ end
 module SeoulSpaceVerify
   class ModelingInspector
     MAX_DETAILS_PER_RULE = 200
-    DEFAULT_OVERLAP_DIAMETER_TOLERANCE_INCHES = 1.0e-5
+    DEFAULT_OVERLAP_DIAMETER_TOLERANCE_INCHES = 1.0e-4
     TAG_FORMAT_PATTERN = /\A(?<floor>[FB]\d{2}[FB]\d{2})_(?<major>[A-Z0-9]+)_(?<minor>[A-Z0-9]+(?:_[A-Z0-9]+)*)\z/i.freeze
 
     class InspectionSession
