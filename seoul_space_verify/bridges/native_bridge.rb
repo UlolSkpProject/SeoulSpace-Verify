@@ -20,8 +20,13 @@ module SeoulSpaceVerify
       native.load_rm_batch(solid_batch(contexts))
     end
 
-    def start_check(type)
-      native.public_send(CHECK_METHODS.fetch(type.to_s))
+    def start_check(type, diameter_tolerance_inches)
+      tolerance = Float(diameter_tolerance_inches)
+      unless tolerance.finite? && tolerance.positive?
+        raise ArgumentError, 'Overlap diameter tolerance must be finite and positive.'
+      end
+
+      native.public_send(CHECK_METHODS.fetch(type.to_s), tolerance)
     end
 
     def get_progress
