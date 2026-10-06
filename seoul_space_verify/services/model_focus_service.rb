@@ -295,18 +295,6 @@ module SeoulSpaceVerify
       @pair_rendering_states = {}
     end
 
-    def fit_focused_view(model)
-      return unless model.respond_to?(:active_view)
-
-      view = model.active_view
-      return unless view&.respond_to?(:zoom_extents)
-
-      view.zoom_extents
-      view.invalidate if view.respond_to?(:invalidate)
-    rescue StandardError
-      nil
-    end
-
     def overlap_bounds(geometry)
       points = Array(geometry&.fetch(:triangles, nil))
       points = Array(geometry&.fetch(:lines, nil)) if points.empty?
