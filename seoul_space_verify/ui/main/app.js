@@ -1360,6 +1360,7 @@
         active_path: 'selection_parent',
         view: 'top',
         zoom: 'selection',
+        margin: 1.4,
         projection: 'parallel',
         reveal_visible_subtrees: true
       };
