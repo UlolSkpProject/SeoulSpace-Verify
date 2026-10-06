@@ -89,15 +89,20 @@ VALUE load_batch(VALUE buffer, bool modeling)
     });
 }
 
-VALUE start_check(CheckType type, VALUE diameter_tolerance_value)
+VALUE start_check(CheckType type, VALUE thin_threshold_value, VALUE direct_overlap_threshold_value)
 {
-    const double diameter_tolerance = NUM2DBL(diameter_tolerance_value);
-    if (!std::isfinite(diameter_tolerance) || diameter_tolerance <= 0.0)
+    const double thin_threshold = NUM2DBL(thin_threshold_value);
+    const double direct_overlap_threshold = NUM2DBL(direct_overlap_threshold_value);
+    if (!std::isfinite(thin_threshold) || thin_threshold <= 0.0)
     {
-        rb_raise(rb_eArgError, "overlap diameter tolerance must be finite and positive");
+        rb_raise(rb_eArgError, "overlap thin threshold must be finite and positive");
+    }
+    if (!std::isfinite(direct_overlap_threshold) || direct_overlap_threshold <= thin_threshold)
+    {
+        rb_raise(rb_eArgError, "direct overlap threshold must be greater than the thin threshold");
     }
     return protect_native_call([&]() {
-        session().start_check(type, diameter_tolerance);
+        session().start_check(type, thin_threshold, direct_overlap_threshold);
         return Qtrue;
     });
 }
@@ -115,22 +120,22 @@ VALUE native_load_rm_batch(VALUE self, VALUE buffer)
     return load_batch(buffer, false);
 }
 
-VALUE native_check_modeling_overlap(VALUE self, VALUE diameter_tolerance)
+VALUE native_check_modeling_overlap(VALUE self, VALUE thin_threshold, VALUE direct_overlap_threshold)
 {
     (void)self;
-    return start_check(CheckType::Modeling, diameter_tolerance);
+    return start_check(CheckType::Modeling, thin_threshold, direct_overlap_threshold);
 }
 
-VALUE native_check_rm_overlap(VALUE self, VALUE diameter_tolerance)
+VALUE native_check_rm_overlap(VALUE self, VALUE thin_threshold, VALUE direct_overlap_threshold)
 {
     (void)self;
-    return start_check(CheckType::RM, diameter_tolerance);
+    return start_check(CheckType::RM, thin_threshold, direct_overlap_threshold);
 }
 
-VALUE native_check_modeling_rm_overlap(VALUE self, VALUE diameter_tolerance)
+VALUE native_check_modeling_rm_overlap(VALUE self, VALUE thin_threshold, VALUE direct_overlap_threshold)
 {
     (void)self;
-    return start_check(CheckType::ModelingRM, diameter_tolerance);
+    return start_check(CheckType::ModelingRM, thin_threshold, direct_overlap_threshold);
 }
 
 VALUE native_get_progress(VALUE self)
@@ -153,6 +158,11 @@ VALUE native_get_progress(VALUE self)
             );
             rb_hash_aset(result, ID2SYM(rb_intern("thin_count")), ULL2NUM(progress.statistics.thin_count));
             rb_hash_aset(result, ID2SYM(rb_intern("thick_count")), ULL2NUM(progress.statistics.thick_count));
+            rb_hash_aset(
+                result,
+                ID2SYM(rb_intern("direct_overlap_count")),
+                ULL2NUM(progress.statistics.direct_overlap_count)
+            );
             rb_hash_aset(
                 result,
                 ID2SYM(rb_intern("uncertain_count")),
@@ -188,10 +198,11 @@ VALUE native_get_overlap(VALUE self, VALUE type_value, VALUE pair_key_value)
         {
             return Qnil;
         }
-        VALUE value = rb_ary_new_capa(3);
+        VALUE value = rb_ary_new_capa(4);
         rb_ary_push(value, DBL2NUM(result->volume));
         rb_ary_push(value, vector_to_binary_string(result->vertices));
         rb_ary_push(value, vector_to_binary_string(result->triangles));
+        rb_ary_push(value, result->direct_overlap ? Qtrue : Qfalse);
         return value;
     });
 }

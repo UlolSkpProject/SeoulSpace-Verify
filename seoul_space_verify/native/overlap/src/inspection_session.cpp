@@ -99,11 +99,19 @@ std::size_t InspectionSession::load_batch(SolidPool& pool, const std::uint8_t* d
     return pool.size();
 }
 
-void InspectionSession::start_check(CheckType type, double diameter_tolerance)
+void InspectionSession::start_check(
+    CheckType type,
+    double thin_threshold,
+    double direct_overlap_threshold
+)
 {
-    if (!std::isfinite(diameter_tolerance) || diameter_tolerance <= 0.0)
+    if (!std::isfinite(thin_threshold) || thin_threshold <= 0.0)
     {
-        throw std::invalid_argument("overlap diameter tolerance must be finite and positive");
+        throw std::invalid_argument("overlap thin threshold must be finite and positive");
+    }
+    if (!std::isfinite(direct_overlap_threshold) || direct_overlap_threshold <= thin_threshold)
+    {
+        throw std::invalid_argument("direct overlap threshold must be greater than the thin threshold");
     }
     if (state_.running.load(std::memory_order_acquire))
     {
@@ -130,7 +138,8 @@ void InspectionSession::start_check(CheckType type, double diameter_tolerance)
     }
 
     state_.type = type;
-    state_.diameter_tolerance = diameter_tolerance;
+    state_.thin_threshold = thin_threshold;
+    state_.direct_overlap_threshold = direct_overlap_threshold;
     state_.current.store(0, std::memory_order_relaxed);
     state_.next_pair.store(0, std::memory_order_relaxed);
     state_.cancel_requested.store(false, std::memory_order_relaxed);
@@ -215,7 +224,8 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
             std::optional<OverlapResult> result = intersect_manifolds(
                 first.manifold,
                 second.manifold,
-                state_.diameter_tolerance,
+                state_.thin_threshold,
+                state_.direct_overlap_threshold,
                 &disposition
             );
             switch (disposition)
@@ -228,6 +238,9 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
                 break;
             case OverlapDisposition::Thick:
                 ++local_statistics.thick_count;
+                break;
+            case OverlapDisposition::DirectOverlap:
+                ++local_statistics.direct_overlap_count;
                 break;
             case OverlapDisposition::Uncertain:
                 ++local_statistics.uncertain_count;
@@ -262,6 +275,7 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
         statistics_.non_positive_volume_count += local_statistics.non_positive_volume_count;
         statistics_.thin_count += local_statistics.thin_count;
         statistics_.thick_count += local_statistics.thick_count;
+        statistics_.direct_overlap_count += local_statistics.direct_overlap_count;
         statistics_.uncertain_count += local_statistics.uncertain_count;
         statistics_.failed_count += local_statistics.failed_count;
     }
@@ -343,7 +357,8 @@ void InspectionSession::clear()
     state_.completed.store(false, std::memory_order_relaxed);
     state_.cancel_requested.store(false, std::memory_order_relaxed);
     state_.total = 0;
-    state_.diameter_tolerance = 0.0;
+    state_.thin_threshold = 0.0;
+    state_.direct_overlap_threshold = 0.0;
     state_.type = CheckType::Modeling;
 }
 
