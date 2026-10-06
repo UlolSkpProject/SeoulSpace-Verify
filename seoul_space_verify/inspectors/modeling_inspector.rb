@@ -1141,9 +1141,20 @@ module SeoulSpaceVerify
 
       @active_native_check = nil
       keys = ordered_overlap_keys(rule_id, Array(progress[:overlap_keys]))
+      direct_key_lookup = Array(progress[:direct_overlap_keys]).each_with_object({}) do |key, lookup|
+        lookup[key.to_s] = true
+      end
+      direct_keys = keys.select { |key| direct_key_lookup[key.to_s] }
+      verification_keys = keys.reject { |key| direct_key_lookup[key.to_s] }
       summary = native_overlap_summary(progress, total, keys.length)
       @overlap_summaries[rule_id] = summary
-      if keys.empty?
+
+      direct_keys.each do |key|
+        verification = verify_overlap_key(rule_id, type, key)
+        increment_direct_overlap_summary(summary, verification)
+      end
+
+      if verification_keys.empty?
         log_overlap_summary(rule_id, type, summary)
         return overlap_progress_payload(
           pending: false,
@@ -1158,7 +1169,7 @@ module SeoulSpaceVerify
       @overlap_verification_state = {
         rule_id: rule_id,
         type: type,
-        keys: keys,
+        keys: verification_keys,
         index: 0,
         label: label,
         summary: summary
@@ -1168,7 +1179,7 @@ module SeoulSpaceVerify
         label: label,
         stage: 2,
         current: 0,
-        total: keys.length
+        total: verification_keys.length
       )
     rescue LoadError, StandardError
       end_overlap_verification
@@ -1268,6 +1279,14 @@ module SeoulSpaceVerify
         sketchup_failed_count: 0,
         final_overlap_count: 0
       }
+    end
+
+    def increment_direct_overlap_summary(summary, verification)
+      if verification == :overlap
+        summary[:final_overlap_count] += 1
+      else
+        summary[:native_failed_count] += 1
+      end
     end
 
     def increment_overlap_verification_summary(summary, verification)
