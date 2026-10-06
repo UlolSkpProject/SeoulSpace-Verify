@@ -144,7 +144,14 @@ module SeoulSpaceVerify
       orientation = normalize_camera_orientation(settings.fetch(:view, :keep))
       camera_zoom = normalize_camera_zoom(zoom)
       target = camera_zoom == :selected ? selection_target(selection) : nil
-      result = @camera_controller.apply(model, orientation: orientation, zoom: camera_zoom, target: target)
+      margin = settings[:margin]
+      result = @camera_controller.apply(
+        model,
+        orientation: orientation,
+        zoom: camera_zoom,
+        target: target,
+        margin: margin
+      )
       raise result[:message] unless result[:ok]
     end
 
