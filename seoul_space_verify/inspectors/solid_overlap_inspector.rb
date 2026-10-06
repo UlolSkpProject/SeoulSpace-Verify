@@ -2,11 +2,15 @@
 # encoding: UTF-8
 
 require_relative '../bridges/native_bridge'
+require_relative 'sketchup_solid_overlap_verifier'
 
 module SeoulSpaceVerify
   class SolidOverlapInspector
-    def initialize(native_bridge = NativeBridge)
+    CUBIC_INCH_TO_CUBIC_METER = 0.000016387064
+
+    def initialize(native_bridge = NativeBridge, sketchup_verifier: SketchupSolidOverlapVerifier.new)
       @native_bridge = native_bridge
+      @sketchup_verifier = sketchup_verifier
     end
 
     def load_session(modeling_contexts:, rm_contexts:)
@@ -46,7 +50,44 @@ module SeoulSpaceVerify
       overlap_record(type, pair_key)&.fetch(:geometry)
     end
 
+    def begin_verification_session(contexts, target_entities)
+      @sketchup_verifier.begin_session(solid_contexts(contexts), target_entities)
+    end
+
+    def verify_candidate(type, pair_key, first, second, target_entities, overlay_parent_transformation = nil)
+      native_result = @native_bridge.get_overlap(type, pair_key)
+      return verification_failure("Native overlap result is missing for #{pair_key}.") unless native_result
+
+      native_volume = native_result.first.to_f
+      result = @sketchup_verifier.inspect_pair(
+        first,
+        second,
+        target_entities,
+        overlay_parent_transformation
+      )
+      return result.merge(native_volume: native_volume, native_type: type, pair_key: pair_key) unless result[:ok]
+
+      sketchup_volume = result[:volume_in3].to_f * CUBIC_INCH_TO_CUBIC_METER
+      result.merge(
+        native_volume: native_volume,
+        sketchup_volume: sketchup_volume,
+        volume: sketchup_volume,
+        geometry: result[:overlay_geometry],
+        native_type: type,
+        pair_key: pair_key
+      )
+    end
+
+    def end_verification_session
+      @sketchup_verifier.end_session
+    end
+
     def clear_session
+      begin
+        @sketchup_verifier.end_session
+      rescue StandardError
+        nil
+      end
       @native_bridge.clear_session
     end
 
@@ -54,6 +95,16 @@ module SeoulSpaceVerify
 
     def solid_contexts(contexts)
       Array(contexts).select { |context| context[:leaf] && context[:solid] }
+    end
+
+    def verification_failure(message)
+      {
+        ok: false,
+        overlap: false,
+        volume_in3: 0.0,
+        volume_mm3: 0.0,
+        message: message
+      }
     end
   end
 end
