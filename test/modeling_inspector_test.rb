@@ -1459,13 +1459,42 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 1.0, completed[:rule_progress]
     assert_equal 1, completed[:inspection][:rules].first[:count]
     assert_equal [:load, :start, :verify_begin, :verify, :verify_end, :release], calls.map(&:first)
-    record = inspector.overlap_record(paths.reverse)
+    record = inspector.overlap_record(paths.reverse, 'modeling')
     assert_equal 0.001, record[:volume]
     assert_equal 0.002314, record[:native_volume]
     assert_equal 0.001, record[:sketchup_volume]
     assert_equal({ triangles: [:sketchup_triangle], lines: [] }, record[:geometry])
     assert_equal 'modeling', record[:native_type]
     assert_equal paths.sort.join(':'), record[:pair_key]
+  end
+
+  def test_overlap_records_are_partitioned_by_inspection_type
+    inspector = SeoulSpaceVerify::ModelingInspector.new
+    modeling_result = {
+      volume: 1.0,
+      native_volume: 1.1,
+      sketchup_volume: 1.0,
+      geometry: { triangles: [:modeling], lines: [] }
+    }
+    rm_result = {
+      volume: 2.0,
+      native_volume: 2.1,
+      sketchup_volume: 2.0,
+      geometry: { triangles: [:rm], lines: [] }
+    }
+
+    inspector.instance_variable_set(:@inspection_type, 'modeling')
+    inspector.send(:cache_confirmed_overlap, '10:20', 'modeling', modeling_result)
+    inspector.instance_variable_set(:@inspection_type, 'rm')
+    inspector.send(:cache_confirmed_overlap, '10:20', 'rm', rm_result)
+
+    modeling_record = inspector.overlap_record(%w[20 10], 'modeling')
+    rm_record = inspector.overlap_record(%w[10 20], 'rm')
+
+    assert_equal 1.0, modeling_record[:volume]
+    assert_equal({ triangles: [:modeling], lines: [] }, modeling_record[:geometry])
+    assert_equal 2.0, rm_record[:volume]
+    assert_equal({ triangles: [:rm], lines: [] }, rm_record[:geometry])
   end
 
   def test_sketchup_overlap_stage_advances_one_candidate_per_session_tick
