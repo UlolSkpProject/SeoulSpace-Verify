@@ -4,6 +4,7 @@
 require_relative '../domain/model_building_type'
 require_relative '../inspectors/modeling_inspector'
 require_relative '../services/modeling_material_service'
+require_relative '../services/camera_controller'
 require_relative '../services/model_focus_service'
 require_relative '../services/overlap_overlay'
 require_relative '../inspectors/bounding_box_inspector'
@@ -22,14 +23,16 @@ module SeoulSpaceVerify
     def initialize(
       inspector = ModelingInspector.new,
       material_service = ModelingMaterialService.new,
-      focus_service = ModelFocusService.new,
+      focus_service = nil,
       overlay_service = OverlapOverlayService.new,
       bounding_box_inspector = BoundingBoxInspector.new,
-      unused_items_inspector = UnusedItemsInspector.new
+      unused_items_inspector = UnusedItemsInspector.new,
+      camera_controller = CameraController.new
     )
       @inspector = inspector
       @material_service = material_service
-      @focus_service = focus_service
+      @camera_controller = camera_controller
+      @focus_service = focus_service || ModelFocusService.new(camera_controller: @camera_controller)
       @overlay_service = overlay_service
       @bounding_box_inspector = bounding_box_inspector
       @unused_items_inspector = unused_items_inspector
@@ -962,7 +965,11 @@ module SeoulSpaceVerify
     end
 
     def focus_service
-      @focus_service ||= ModelFocusService.new
+      @focus_service ||= ModelFocusService.new(camera_controller: camera_controller)
+    end
+
+    def camera_controller
+      @camera_controller ||= CameraController.new
     end
 
     def overlay_service
