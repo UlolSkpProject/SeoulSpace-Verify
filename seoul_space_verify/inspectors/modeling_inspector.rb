@@ -1317,7 +1317,9 @@ module SeoulSpaceVerify
         native_type: type,
         pair_key: key
       }
-      overlap_records_by_type[@inspection_type][key] = record
+      records = overlap_records_by_type
+      records[@inspection_type] ||= {}
+      records[@inspection_type][key] = record
       @native_overlap_types_by_pair[key] = type
     end
 
