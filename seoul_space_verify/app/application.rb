@@ -973,7 +973,7 @@ module SeoulSpaceVerify
       @inspected_ancestor_path || []
     end
 
-    def log_overlap_volume(record, paths, inspection_type)
+    def log_overlap_volume(record, paths, _inspection_type)
       native_type = record[:native_type].to_s
       label = native_type == 'modeling_rm' ? 'RM-Modeling Overlap' : 'Solid Overlap'
       puts "[SeoulSpace Verify] #{label}"
