@@ -1,6 +1,12 @@
 {
-    "cmake.sourceDirectory": "${workspaceFolder}/seoul_space_verify/native/overlap",
-    "cmake.buildDirectory": "${workspaceFolder}/seoul_space_verify/native/overlap/build",
+    "cmake.sourceDirectory": [
+        "${workspaceFolder}/seoul_space_verify/native/adjacency",
+        "${workspaceFolder}/seoul_space_verify/native/edge",
+        "${workspaceFolder}/seoul_space_verify/native/orientation",
+        "${workspaceFolder}/seoul_space_verify/native/overlap"
+    ],
+    "cmake.buildDirectory": "${sourceDirectory}/build",
+    // "cmake.buildDirectory": "${workspaceFolder}/seoul_space_verify/native/overlap/build",
     "cmake.configureOnOpen": false,
     "cmake.buildBeforeRun": true,
     "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
