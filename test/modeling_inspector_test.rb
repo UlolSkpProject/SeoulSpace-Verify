@@ -1394,7 +1394,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = modeling_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: modeling_solids.length, rm: rm_solids.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |type| calls << [:start, type] }
+    overlap_inspector.define_singleton_method(:start_check) { |type, _diameter_tolerance| calls << [:start, type] }
     overlap_inspector.define_singleton_method(:progress) do
       progress_calls += 1
       if progress_calls == 1
@@ -1529,7 +1529,7 @@ class ModelingInspectorTest < Minitest::Test
       ]
       { modeling: solids.length, rm: rm_contexts.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
     overlap_inspector.define_singleton_method(:progress) do
       { current: 3, total: 3, running: false, completed: true, overlap_keys: @test_overlap_keys }
     end
@@ -1585,7 +1585,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = modeling_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: modeling_solids.length, rm: rm_contexts.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
     overlap_inspector.define_singleton_method(:progress) do
       { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
     end
@@ -1624,7 +1624,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = rm_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: modeling_contexts.length, rm: rm_solids.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
     overlap_inspector.define_singleton_method(:progress) do
       { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
     end
@@ -1663,7 +1663,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = [modeling_solids.first[:persistent_id_path], rm_solids.first[:persistent_id_path]].map(&:to_s).sort.join(':')
       { modeling: modeling_solids.length, rm: rm_solids.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
     overlap_inspector.define_singleton_method(:progress) do
       { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
     end
@@ -1716,7 +1716,7 @@ class ModelingInspectorTest < Minitest::Test
       @test_overlap_key = solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: solids.length, rm: rm_contexts.length }
     end
-    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:start_check) { |_type, _diameter_tolerance| true }
     overlap_inspector.define_singleton_method(:progress) do
       {
         current: 1,
