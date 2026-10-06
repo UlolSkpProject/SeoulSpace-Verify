@@ -46,13 +46,13 @@ class CameraControllerTest < Minitest::Test
     end
 
     def xaxis
-      y = coordinates(yaxis)
-      z = coordinates(zaxis)
+      front = coordinates(zaxis)
+      up = coordinates(yaxis)
       vector(
         [
-          y[1] * z[2] - y[2] * z[1],
-          y[2] * z[0] - y[0] * z[2],
-          y[0] * z[1] - y[1] * z[0]
+          front[1] * up[2] - front[2] * up[1],
+          front[2] * up[0] - front[0] * up[2],
+          front[0] * up[1] - front[1] * up[0]
         ]
       )
     end
@@ -62,7 +62,7 @@ class CameraControllerTest < Minitest::Test
     end
 
     def zaxis
-      vector(normalize(subtract(coordinates(@eye), coordinates(@target))))
+      vector(normalize(subtract(coordinates(@target), coordinates(@eye))))
     end
 
     def copy
@@ -200,17 +200,50 @@ class CameraControllerTest < Minitest::Test
     assert_same original_b, model_b.active_view.camera
   end
 
-  def test_iso_orientation_matches_controller_basis
-    model = FakeModel.new(camera(perspective: false))
-    controller = controller
+  def test_orientation_presets_match_sketchup_camera_axes
+    expectations = {
+      top: { front: [0.0, 0.0, -1.0], up: [0.0, 1.0, 0.0] },
+      bottom: { front: [0.0, 0.0, 1.0], up: [0.0, -1.0, 0.0] },
+      front: { front: [0.0, 1.0, 0.0], up: [0.0, 0.0, 1.0] },
+      back: { front: [0.0, -1.0, 0.0], up: [0.0, 0.0, 1.0] },
+      left: { front: [1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0] },
+      right: { front: [-1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0] },
+      iso: {
+        front: [-1.0 / Math.sqrt(3.0), 1.0 / Math.sqrt(3.0), -1.0 / Math.sqrt(3.0)],
+        up: [-1.0 / Math.sqrt(6.0), 1.0 / Math.sqrt(6.0), 2.0 / Math.sqrt(6.0)]
+      }
+    }
 
-    result = controller.apply(model, orientation: :iso)
+    expectations.each do |orientation, expected|
+      model = FakeModel.new(camera(perspective: false))
+      result = controller.apply(model, orientation: orientation)
+
+      assert result[:ok]
+      assert result[:orientation_changed]
+      assert_vector expected.fetch(:front), model.active_view.camera.zaxis
+      assert_vector expected.fetch(:up), model.active_view.camera.yaxis
+    end
+  end
+
+  def test_bounds_zoom_preserves_requested_orientation
+    model = FakeModel.new(camera(perspective: false))
+    bounds = {
+      min: [-5.0, -3.0, -2.0],
+      max: [7.0, 11.0, 13.0]
+    }
+
+    result = controller.apply(model, orientation: :iso, zoom: :bounds, target: bounds)
 
     assert result[:ok]
-    assert result[:orientation_changed]
-    expected = SeoulSpaceVerify::CameraController::ORIENTATION_BASES.fetch(:iso)
-    assert_vector expected.fetch(:zaxis), model.active_view.camera.zaxis
-    assert_vector expected.fetch(:up), model.active_view.camera.yaxis
+    assert result[:zoom_applied]
+    assert_vector(
+      [-1.0 / Math.sqrt(3.0), 1.0 / Math.sqrt(3.0), -1.0 / Math.sqrt(3.0)],
+      model.active_view.camera.zaxis
+    )
+    assert_vector(
+      [-1.0 / Math.sqrt(6.0), 1.0 / Math.sqrt(6.0), 2.0 / Math.sqrt(6.0)],
+      model.active_view.camera.yaxis
+    )
   end
 
   def test_bounds_zoom_enforces_minimum_parallel_frame_height
