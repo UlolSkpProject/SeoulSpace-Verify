@@ -147,8 +147,8 @@ void verify_contact_and_overlap_semantics()
     constexpr double cubic_inch_to_cubic_meter = 0.000016387064;
     const manifold::Manifold cube = manifold::Manifold::Cube(manifold::vec3(1.0));
 
-    require(!is_numerically_positive_overlap_volume(1.769843811416649e-17),
-            "runtime-observed contact residue was classified as overlap");
+    require(is_numerically_positive_overlap_volume(1.769843811416649e-17),
+            "positive native intersection volume was rejected before thickness classification");
     require(is_numerically_positive_overlap_volume(3.3161432028925826e-12),
             "verified thin penetration was removed by the numerical floor");
 
@@ -167,6 +167,12 @@ void verify_contact_and_overlap_semantics()
                        "vertex contact was classified as overlap");
     require_no_overlap(cube, cube.Translate(manifold::vec3(1.0 + 1.0e-6, 0.0, 0.0)),
                        "small gap was classified as overlap");
+
+    require_no_overlap(
+        cube,
+        cube.Translate(manifold::vec3(1.0 - OVERLAP_DIAMETER_TOLERANCE_INCHES * 0.5, 0.0, 0.0)),
+        "sub-tolerance positive penetration was not removed by native thickness classification"
+    );
 
     const manifold::vec3 world_offset(-680.0, -370.0, 190.0);
     const manifold::Manifold rotated_first = manifold::Manifold::Cube(manifold::vec3(50.0, 1.0, 45.0))

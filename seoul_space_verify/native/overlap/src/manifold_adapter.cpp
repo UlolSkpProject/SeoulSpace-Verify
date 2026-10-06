@@ -1,4 +1,5 @@
 #include "manifold_adapter.h"
+#include "overlap_thickness.h"
 
 #include <manifold/mesh.h>
 
@@ -11,10 +12,6 @@
 namespace
 {
 constexpr double CUBIC_INCH_TO_CUBIC_METER = 0.000016387064;
-// Runtime-observed Manifold contact residue was 1.77e-17 m^3. Keep this
-// numerical floor far below the verified thin penetration at 3.32e-12 m^3.
-constexpr double NUMERICAL_VOLUME_FLOOR_CUBIC_METER = 1.0e-15;
-
 double linear_determinant(const double* matrix)
 {
     return matrix[0] * (matrix[5] * matrix[10] - matrix[9] * matrix[6])
@@ -60,7 +57,7 @@ namespace SeoulSpaceVerifyNative
 {
 bool is_numerically_positive_overlap_volume(double cubic_meter_volume)
 {
-    return std::isfinite(cubic_meter_volume) && cubic_meter_volume > NUMERICAL_VOLUME_FLOOR_CUBIC_METER;
+    return std::isfinite(cubic_meter_volume) && cubic_meter_volume > 0.0;
 }
 
 std::optional<manifold::Manifold> build_manifold(ParsedSolid solid)
@@ -114,6 +111,15 @@ std::optional<OverlapResult> intersect_manifolds(const manifold::Manifold& first
     }
     const double volume = std::abs(intersection.Volume()) * CUBIC_INCH_TO_CUBIC_METER;
     if (!is_numerically_positive_overlap_volume(volume))
+    {
+        return std::nullopt;
+    }
+
+    const ThicknessResult thickness = classify_overlap_thickness(
+        intersection,
+        OVERLAP_DIAMETER_TOLERANCE_INCHES
+    );
+    if (thickness == ThicknessResult::Thin)
     {
         return std::nullopt;
     }
