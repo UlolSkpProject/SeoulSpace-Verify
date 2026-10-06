@@ -1505,14 +1505,14 @@ class ModelingInspectorTest < Minitest::Test
     session = inspector.begin_inspection(root, [], ['solid_overlap'])
 
     ready = session.advance
-    first = session.advance
 
-    assert_equal 0, verify_calls.length if ready[:stage_current] != 0
+    assert_equal 0, verify_calls.length
     assert_equal 2, ready[:stage]
     assert_equal 0, ready[:stage_current]
     assert_equal 2, ready[:stage_total]
     assert_equal 0.5, ready[:rule_progress]
 
+    first = session.advance
     assert_equal 1, verify_calls.length
     refute first[:completed]
     assert_equal 1, first[:stage_current]
