@@ -487,6 +487,9 @@ module SeoulSpaceVerify
       @native_pair_counts = {}
       @native_contexts_by_pool = { modeling: {}, rm: {} }
       @native_overlap_types_by_pair = {}
+      @confirmed_overlap_records = {}
+      @overlap_target_entities = overlap_workspace_entities(root)
+      @overlap_parent_transformation = nil
       @orientation_session_started = false
       @active_orientation_check = false
       @orientation_contexts = []
@@ -648,13 +651,7 @@ module SeoulSpaceVerify
 
     def overlap_record(persistent_id_paths, _inspection_type = nil)
       pair_key = overlap_cache_key(persistent_id_paths)
-      native_type = (@native_overlap_types_by_pair || {})[pair_key]
-      return nil unless native_type
-
-      record = @solid_overlap_inspector.overlap_record(native_type, pair_key)
-      return nil unless record
-
-      record.merge(native_type: native_type, pair_key: pair_key)
+      (@confirmed_overlap_records || {})[pair_key]
     end
 
     def clear_overlap_session
@@ -663,6 +660,7 @@ module SeoulSpaceVerify
       @edge_native_bridge.clear_session if @edge_native_bridge.respond_to?(:clear_session)
       @rm_door_adjacency_inspector.clear_session if @rm_door_adjacency_inspector.respond_to?(:clear_session)
       @native_overlap_types_by_pair = {}
+      @confirmed_overlap_records = {}
       @orientation_session_started = false
       @active_orientation_check = false
       @edge_session_started = false
@@ -1090,22 +1088,37 @@ module SeoulSpaceVerify
     end
 
     def complete_native_overlap(rule_id, type, overlap_keys)
-      if rule_id == :rm_modeling_overlap
-        order = RmModelingTagCatalog::RM_KIND_ORDER
-        overlap_keys.sort_by do |key|
-          _modeling, rm = native_cross_contexts(key)
-          [order.index(rm&.dig(:rm_overlap_kind)) || order.length, key]
-        end.each { |key| add_native_rm_modeling_overlap(key, type) }
-        return
-      end
+      keys = Array(overlap_keys)
+      return if keys.empty?
 
-      pool = type == 'rm' ? :rm : :modeling
-      overlap_keys.each do |key|
-        first, second = native_same_pool_contexts(pool, key)
-        next unless first && second
+      begin_overlap_verification
+      begin
+        if rule_id == :rm_modeling_overlap
+          order = RmModelingTagCatalog::RM_KIND_ORDER
+          keys.sort_by do |key|
+            _modeling, rm = native_cross_contexts(key)
+            [order.index(rm&.dig(:rm_overlap_kind)) || order.length, key]
+          end.each { |key| add_native_rm_modeling_overlap(key, type) }
+          return
+        end
 
-        displayed = add_overlap_issue(first, second)
-        @native_overlap_types_by_pair[key] = type if displayed
+        pool = type == 'rm' ? :rm : :modeling
+        keys.each do |key|
+          first, second = native_same_pool_contexts(pool, key)
+          next unless first && second
+
+          result = verify_native_overlap_candidate(type, key, first, second)
+          unless result[:ok]
+            add_overlap_failure(first, second, result[:message])
+            next
+          end
+          next unless result[:overlap]
+
+          displayed = add_overlap_issue(first, second)
+          cache_confirmed_overlap(key, type, result) if displayed
+        end
+      ensure
+        end_overlap_verification
       end
     end
 
@@ -1117,6 +1130,13 @@ module SeoulSpaceVerify
       obstacle_kind = modeling_context[:rm_modeling_obstacle_kind]
       return unless kind && obstacle_kind
 
+      result = verify_native_overlap_candidate(type, key, modeling_context, rm_context)
+      unless result[:ok]
+        add_rm_modeling_overlap_failure(rm_context, modeling_context, kind, result[:message])
+        return
+      end
+      return unless result[:overlap]
+
       disposition = rm_modeling_overlap_disposition(kind, obstacle_kind)
       return if disposition == :normal
 
@@ -1126,7 +1146,51 @@ module SeoulSpaceVerify
         kind,
         disposition
       )
-      @native_overlap_types_by_pair[key] = type if displayed
+      cache_confirmed_overlap(key, type, result) if displayed
+    end
+
+    def begin_overlap_verification
+      unless @solid_overlap_inspector.respond_to?(:begin_verification_session) &&
+             @solid_overlap_inspector.respond_to?(:verify_candidate) &&
+             @solid_overlap_inspector.respond_to?(:end_verification_session)
+        raise 'SketchUp Solid Overlap 2차 검증기를 사용할 수 없습니다.'
+      end
+      raise 'SketchUp Solid Overlap 임시 작업 공간을 찾을 수 없습니다.' unless @overlap_target_entities
+
+      contexts = @native_contexts_by_pool.values.flat_map(&:values).uniq
+      @solid_overlap_inspector.begin_verification_session(contexts, @overlap_target_entities)
+    end
+
+    def end_overlap_verification
+      return unless @solid_overlap_inspector.respond_to?(:end_verification_session)
+
+      @solid_overlap_inspector.end_verification_session
+    rescue StandardError
+      nil
+    end
+
+    def verify_native_overlap_candidate(type, key, first, second)
+      @solid_overlap_inspector.verify_candidate(
+        type,
+        key,
+        first,
+        second,
+        @overlap_target_entities,
+        @overlap_parent_transformation
+      )
+    end
+
+    def cache_confirmed_overlap(key, type, result)
+      record = {
+        volume: result[:volume].to_f,
+        native_volume: result[:native_volume].to_f,
+        sketchup_volume: result[:sketchup_volume].to_f,
+        geometry: result[:geometry],
+        native_type: type,
+        pair_key: key
+      }
+      @confirmed_overlap_records[key] = record
+      @native_overlap_types_by_pair[key] = type
     end
 
     def native_same_pool_contexts(pool, key)
@@ -1250,6 +1314,7 @@ module SeoulSpaceVerify
       @solid_overlap_inspector.clear_session
       @overlap_session_started = false
       @native_overlap_types_by_pair = {}
+      @confirmed_overlap_records = {}
     end
 
     def cancel_orientation_session
@@ -1291,6 +1356,28 @@ module SeoulSpaceVerify
         first,
         second,
         '두 Solid Entity가 체적으로 겹칩니다.'
+      )
+    end
+
+    def add_overlap_failure(first, second, message)
+      add_pair_issue(
+        :solid_overlap,
+        'solid_overlap_check_failed',
+        first,
+        second,
+        "Solid 교차 검사를 완료하지 못했습니다: #{message}"
+      )
+    end
+
+    def add_rm_modeling_overlap_failure(rm_context, modeling_context, kind, message)
+      label = InspectionSession::RM_KIND_LABELS.fetch(kind)
+      add_pair_issue(
+        :rm_modeling_overlap,
+        'rm_modeling_overlap_check_failed',
+        rm_context,
+        modeling_context,
+        "#{label}과 Modeling의 교차 검사를 완료하지 못했습니다: #{message}",
+        severity: :error
       )
     end
 
@@ -2381,6 +2468,20 @@ module SeoulSpaceVerify
         current = current.respond_to?(:folder) ? current.folder : nil
       end
       true
+    end
+
+    def overlap_workspace_entities(entity)
+      model = entity.model if entity.respond_to?(:model)
+      return model.entities if model&.respond_to?(:entities)
+
+      if defined?(Sketchup) && Sketchup.respond_to?(:active_model)
+        active_model = Sketchup.active_model
+        return active_model.entities if active_model&.respond_to?(:entities)
+      end
+
+      parent_entities(entity)
+    rescue StandardError
+      parent_entities(entity)
     end
 
     def parent_entities(entity)
