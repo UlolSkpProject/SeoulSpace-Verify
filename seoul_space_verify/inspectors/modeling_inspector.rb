@@ -1243,14 +1243,7 @@ module SeoulSpaceVerify
     end
 
     def overlap_progress_payload(pending:, label:, stage:, current:, total:)
-      stage_progress = if total.to_i.positive?
-                         [[current.to_f / total.to_f, 0.0].max, 1.0].min
-                       elsif stage == 2
-                         1.0
-                       else
-                         0.0
-                       end
-      overall_progress = ((stage - 1).to_f + stage_progress) / 2.0
+      stage_count = 2
       stage_label = stage == 1 ? 'Native' : 'SketchUp 2차 검증'
 
       {
@@ -1258,12 +1251,26 @@ module SeoulSpaceVerify
         current: current,
         total: total,
         stage: stage,
-        stage_count: 2,
+        stage_count: stage_count,
         stage_current: current,
         stage_total: total,
-        progress_ratio: overall_progress,
+        progress_ratio: staged_progress_ratio(stage, stage_count, current, total),
         label: "#{label} · #{stage_label} #{current} / #{total} Pair"
       }
+    end
+
+    def staged_progress_ratio(stage, stage_count, current, total)
+      count = [stage_count.to_i, 1].max
+      index = [[stage.to_i, 1].max, count].min
+      stage_progress = if total.to_i.positive?
+                         [[current.to_f / total.to_f, 0.0].max, 1.0].min
+                       elsif index == count
+                         1.0
+                       else
+                         0.0
+                       end
+
+      ((index - 1).to_f + stage_progress) / count.to_f
     end
 
     def begin_overlap_verification
