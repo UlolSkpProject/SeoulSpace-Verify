@@ -14,8 +14,9 @@ module SeoulSpaceVerify
         @test_rm_count = Array(contexts).length
       end
 
-      def start_check(type)
+      def start_check(type, diameter_tolerance_inches)
         @test_check_type = type.to_s
+        @test_diameter_tolerance_inches = diameter_tolerance_inches.to_f
         true
       end
 
