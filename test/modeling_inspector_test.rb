@@ -1497,6 +1497,27 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal({ triangles: [:rm], lines: [] }, rm_record[:geometry])
   end
 
+  def test_begin_inspection_resets_only_current_overlap_cache
+    inspector = SeoulSpaceVerify::ModelingInspector.new
+    result = {
+      volume: 1.0,
+      native_volume: 1.0,
+      sketchup_volume: 1.0,
+      geometry: { triangles: [:triangle], lines: [] }
+    }
+
+    inspector.instance_variable_set(:@inspection_type, 'modeling')
+    inspector.send(:cache_confirmed_overlap, '10:20', 'modeling', result)
+    inspector.instance_variable_set(:@inspection_type, 'rm')
+    inspector.send(:cache_confirmed_overlap, '30:40', 'rm', result)
+
+    root = group('Modeling', entities: [group('Solid', entities: [entity('Face')], solid: true)])
+    inspector.begin_inspection(root, [], ['solid'], 'modeling')
+
+    assert_nil inspector.overlap_record(%w[10 20], 'modeling')
+    refute_nil inspector.overlap_record(%w[30 40], 'rm')
+  end
+
   def test_sketchup_overlap_stage_advances_one_candidate_per_session_tick
     verify_calls = []
     overlap_inspector = Object.new
