@@ -17,6 +17,11 @@ jobs:
         with:
           ref: dev-native
 
+      - name: Setup Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.2"
+
       - name: Configure
         shell: pwsh
         run: cmake -S seoul_space_verify/native/overlap -B build/overlap -A x64 -DBUILD_TESTING=ON
@@ -25,9 +30,17 @@ jobs:
         shell: pwsh
         run: cmake --build build/overlap --config Release
 
-      - name: Test
+      - name: Native tests
         shell: pwsh
         run: ctest --test-dir build/overlap -C Release --output-on-failure
+
+      - name: Ruby tests
+        shell: pwsh
+        run: |
+          ruby -Itest test/native_bridge_test.rb
+          ruby -Itest test/solid_overlap_inspector_test.rb
+          ruby -Itest test/modeling_inspector_test.rb
+          ruby -Itest test/application_test.rb
 
       - name: Commit native binary
         shell: pwsh
