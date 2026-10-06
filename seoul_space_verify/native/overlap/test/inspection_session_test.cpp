@@ -316,8 +316,18 @@ int main()
         session.start_check(CheckType::Modeling, TEST_THIN_THRESHOLD_INCHES, TEST_DIRECT_OVERLAP_THRESHOLD_INCHES);
         ProgressSnapshot modeling_progress = wait_for_completion(session);
         require(modeling_progress.total == 1 && modeling_progress.current == 1, "modeling progress is invalid");
-        require(modeling_progress.statistics.thick_count + modeling_progress.statistics.uncertain_count == 1,
-                "modeling overlap classification statistics are invalid");
+        require(
+            modeling_progress.statistics.thick_count +
+                modeling_progress.statistics.direct_overlap_count +
+                modeling_progress.statistics.uncertain_count == 1,
+            "modeling overlap classification statistics are invalid"
+        );
+        require(modeling_progress.statistics.direct_overlap_count == 1,
+                "modeling overlap was not classified as direct overlap");
+        require(modeling_progress.direct_overlap_keys.size() == 1,
+                "direct overlap key was not reported");
+        require(modeling_progress.direct_overlap_keys.front() == "10.21.123:10.25.456",
+                "direct overlap key is incorrect");
         require(session.get_overlap(CheckType::Modeling, "10.21.123:10.25.456") != nullptr, "modeling overlap missing");
 
         session.start_check(CheckType::RM, TEST_THIN_THRESHOLD_INCHES, TEST_DIRECT_OVERLAP_THRESHOLD_INCHES);

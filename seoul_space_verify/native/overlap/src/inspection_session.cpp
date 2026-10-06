@@ -301,11 +301,19 @@ ProgressSnapshot InspectionSession::get_progress()
         snapshot.overlap_count = static_cast<std::uint64_t>(table.size());
         snapshot.statistics = statistics_;
         snapshot.overlap_keys.reserve(table.size());
+        snapshot.direct_overlap_keys.reserve(
+            static_cast<std::size_t>(snapshot.statistics.direct_overlap_count)
+        );
         for (const auto& entry : table)
         {
             snapshot.overlap_keys.push_back(entry.first);
+            if (entry.second.direct_overlap)
+            {
+                snapshot.direct_overlap_keys.push_back(entry.first);
+            }
         }
         std::sort(snapshot.overlap_keys.begin(), snapshot.overlap_keys.end());
+        std::sort(snapshot.direct_overlap_keys.begin(), snapshot.direct_overlap_keys.end());
     }
     return snapshot;
 }

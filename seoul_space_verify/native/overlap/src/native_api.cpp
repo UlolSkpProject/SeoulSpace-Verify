@@ -175,6 +175,13 @@ VALUE native_get_progress(VALUE self)
                 rb_ary_push(keys, rb_str_new(key.data(), static_cast<long>(key.size())));
             }
             rb_hash_aset(result, ID2SYM(rb_intern("overlap_keys")), keys);
+
+            VALUE direct_keys = rb_ary_new_capa(static_cast<long>(progress.direct_overlap_keys.size()));
+            for (const std::string& key : progress.direct_overlap_keys)
+            {
+                rb_ary_push(direct_keys, rb_str_new(key.data(), static_cast<long>(key.size())));
+            }
+            rb_hash_aset(result, ID2SYM(rb_intern("direct_overlap_keys")), direct_keys);
         }
         return result;
     });

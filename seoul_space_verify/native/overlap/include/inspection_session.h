@@ -40,6 +40,7 @@ struct ProgressSnapshot
     bool running = false;
     bool completed = false;
     std::vector<std::string> overlap_keys;
+    std::vector<std::string> direct_overlap_keys;
 };
 
 class InspectionSession
