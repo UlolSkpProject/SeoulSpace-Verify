@@ -117,13 +117,21 @@ void require(bool condition, const char* message)
     }
 }
 
-void require_no_overlap(const manifold::Manifold& first, const manifold::Manifold& second, const char* message)
+void require_no_overlap(
+    const manifold::Manifold& first,
+    const manifold::Manifold& second,
+    const char* message,
+    bool require_zero_raw_volume = true
+)
 {
     const manifold::Manifold intersection = first ^ second;
     require(intersection.Status() == manifold::Manifold::Error::NoError,
             "contact boolean operation failed");
-    require(std::abs(intersection.Volume()) == 0.0,
-            "non-overlap fixture produced a non-zero raw intersection volume");
+    if (require_zero_raw_volume)
+    {
+        require(std::abs(intersection.Volume()) == 0.0,
+                "non-overlap fixture produced a non-zero raw intersection volume");
+    }
 
     const std::optional<OverlapResult> result = intersect_manifolds(
         first,
@@ -196,7 +204,8 @@ void verify_contact_and_overlap_semantics()
     require_no_overlap(
         cube,
         cube.Translate(manifold::vec3(1.0 - TEST_THIN_THRESHOLD_INCHES * 0.5, 0.0, 0.0)),
-        "sub-tolerance positive penetration was not removed by native thickness classification"
+        "sub-tolerance positive penetration was not removed by native thickness classification",
+        false
     );
 
     const manifold::vec3 world_offset(-680.0, -370.0, 190.0);
