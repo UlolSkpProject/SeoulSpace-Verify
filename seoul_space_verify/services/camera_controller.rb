@@ -1,0 +1,454 @@
+# frozen_string_literal: true
+# encoding: UTF-8
+
+module SeoulSpaceVerify
+  class CameraController
+    DEFAULT_MARGIN = 1.25
+    MIN_FRAME_SIZE = 1.0e-4
+    MIN_CAMERA_DISTANCE = 1.0e-4
+    ORIENTATION_DOT_TOLERANCE = 1.0e-6
+
+    ORIENTATIONS = %i[
+      none
+      top
+      bottom
+      down
+      front
+      back
+      left
+      right
+      iso
+    ].freeze
+
+    ZOOM_MODES = %i[
+      none
+      selected
+      extents
+      extend
+      bounds
+    ].freeze
+
+    SQRT_3 = Math.sqrt(3.0)
+    SQRT_6 = Math.sqrt(6.0)
+
+    ORIENTATION_BASES = {
+      top: {
+        zaxis: [0.0, 0.0, 1.0].freeze,
+        up: [0.0, 1.0, 0.0].freeze
+      }.freeze,
+      bottom: {
+        zaxis: [0.0, 0.0, -1.0].freeze,
+        up: [0.0, -1.0, 0.0].freeze
+      }.freeze,
+      front: {
+        zaxis: [0.0, -1.0, 0.0].freeze,
+        up: [0.0, 0.0, 1.0].freeze
+      }.freeze,
+      back: {
+        zaxis: [0.0, 1.0, 0.0].freeze,
+        up: [0.0, 0.0, 1.0].freeze
+      }.freeze,
+      left: {
+        zaxis: [-1.0, 0.0, 0.0].freeze,
+        up: [0.0, 0.0, 1.0].freeze
+      }.freeze,
+      right: {
+        zaxis: [1.0, 0.0, 0.0].freeze,
+        up: [0.0, 0.0, 1.0].freeze
+      }.freeze,
+      iso: {
+        zaxis: [1.0 / SQRT_3, -1.0 / SQRT_3, 1.0 / SQRT_3].freeze,
+        up: [-1.0 / SQRT_6, 1.0 / SQRT_6, 2.0 / SQRT_6].freeze
+      }.freeze
+    }.freeze
+
+    def initialize(camera_factory: nil)
+      @camera_factory = camera_factory
+      clear_state
+    end
+
+    def apply(model, orientation: :none, zoom: :none, target: nil, margin: DEFAULT_MARGIN)
+      orientation = normalize_orientation(orientation)
+      zoom = normalize_zoom(zoom)
+      margin = normalize_margin(margin)
+      validate_model!(model)
+      target = resolve_zoom_target(model, zoom, target)
+
+      ensure_focus(model)
+      projection_changed = ensure_parallel(model)
+      orientation_changed = apply_orientation(model, orientation)
+      zoom_applied = apply_zoom(model, zoom, target, margin)
+      invalidate(model)
+
+      {
+        ok: true,
+        projection_changed: projection_changed,
+        orientation_changed: orientation_changed,
+        zoom_applied: zoom_applied
+      }
+    rescue StandardError => e
+      error("Camera 적용 중 오류가 발생했습니다: #{e.message}")
+    end
+
+    def restore
+      return { ok: true, restored: false } unless @model && @original_state
+
+      model = @model
+      original_state = @original_state
+      unless valid_model?(model)
+        clear_state
+        return { ok: true, restored: false }
+      end
+
+      view = active_view(model)
+      view.camera = original_state.fetch(:camera)
+      invalidate(model)
+      clear_state
+      { ok: true, restored: true }
+    rescue StandardError => e
+      clear_state
+      error("Camera 복원 중 오류가 발생했습니다: #{e.message}")
+    end
+
+    private
+
+    def ensure_focus(model)
+      if @model && !@model.equal?(model)
+        result = restore
+        raise result[:message] unless result[:ok]
+      end
+      return if @model.equal?(model) && @original_state
+
+      begin_focus(model)
+    end
+
+    def begin_focus(model)
+      view = active_view(model)
+      original_camera = view.camera
+      raise '현재 Camera를 확인할 수 없습니다.' unless original_camera
+
+      working_camera = copy_camera(original_camera)
+      @model = model
+      @original_state = { camera: original_camera }
+      view.camera = working_camera
+    rescue StandardError
+      clear_state
+      raise
+    end
+
+    def ensure_parallel(model)
+      camera = active_camera(model)
+      return false unless camera.perspective?
+
+      camera.perspective = false
+      true
+    end
+
+    def apply_orientation(model, orientation)
+      return false if orientation == :none
+
+      camera = active_camera(model)
+      basis = ORIENTATION_BASES.fetch(orientation)
+      return false if orientation_matches?(camera, basis)
+
+      eye = coordinates(camera.eye)
+      target = coordinates(camera.target)
+      distance = vector_length(coordinate_subtract(eye, target))
+      distance = MIN_CAMERA_DISTANCE if distance < MIN_CAMERA_DISTANCE
+
+      new_eye = coordinate_add(target, coordinate_scale(basis.fetch(:zaxis), distance))
+      height = positive_camera_height(camera)
+      camera.set(build_point(new_eye), build_point(target), build_vector(basis.fetch(:up)))
+      camera.perspective = false
+      camera.height = height if height
+      true
+    end
+
+    def orientation_matches?(camera, basis)
+      camera_zaxis = normalize_coordinates(coordinates(camera.zaxis))
+      camera_yaxis = normalize_coordinates(coordinates(camera.yaxis))
+      requested_zaxis = basis.fetch(:zaxis)
+      requested_yaxis = basis.fetch(:up)
+
+      vector_matches?(camera_zaxis, requested_zaxis) &&
+        vector_matches?(camera_yaxis, requested_yaxis)
+    rescue StandardError
+      false
+    end
+
+    def vector_matches?(first, second)
+      coordinate_dot(first, second) >= 1.0 - ORIENTATION_DOT_TOLERANCE
+    end
+
+    def apply_zoom(model, zoom, target, margin)
+      case zoom
+      when :none
+        false
+      when :selected
+        active_view(model).zoom(target)
+        true
+      when :extents
+        active_view(model).zoom_extents
+        true
+      when :bounds
+        frame_bounds(model, target, margin)
+        true
+      else
+        raise ArgumentError, "지원하지 않는 Zoom 방식입니다: #{zoom}"
+      end
+    end
+
+    def resolve_zoom_target(model, zoom, target)
+      case zoom
+      when :selected
+        selected = target || model_selection(model)
+        raise ArgumentError, 'Zoom할 선택 Entity가 없습니다.' if empty_zoom_target?(selected)
+
+        selected
+      when :bounds
+        normalize_bounds(target)
+      else
+        target
+      end
+    end
+
+    def model_selection(model)
+      return nil unless model.respond_to?(:selection)
+
+      selection = model.selection
+      return selection.to_a if selection.respond_to?(:to_a)
+
+      selection
+    end
+
+    def empty_zoom_target?(target)
+      return true if target.nil?
+      return target.empty? if target.respond_to?(:empty?)
+
+      false
+    end
+
+    def frame_bounds(model, bounds, margin)
+      view = active_view(model)
+      camera = active_camera(model)
+      minimum = bounds.fetch(:min)
+      maximum = bounds.fetch(:max)
+      center = 3.times.map { |axis| (minimum[axis] + maximum[axis]) * 0.5 }
+      corners = bounds_corners(minimum, maximum)
+
+      xaxis = normalize_coordinates(coordinates(camera.xaxis))
+      yaxis = normalize_coordinates(coordinates(camera.yaxis))
+      zaxis = normalize_coordinates(coordinates(camera.zaxis))
+      offsets = corners.map { |corner| coordinate_subtract(corner, center) }
+
+      half_width = offsets.map { |offset| coordinate_dot(offset, xaxis).abs }.max
+      half_height = offsets.map { |offset| coordinate_dot(offset, yaxis).abs }.max
+      half_depth = offsets.map { |offset| coordinate_dot(offset, zaxis).abs }.max
+      aspect = viewport_aspect(view, camera)
+
+      height = [half_height * 2.0, half_width * 2.0 / aspect, MIN_FRAME_SIZE].max * margin
+      distance = [half_depth * 2.0, height * 2.0, MIN_CAMERA_DISTANCE].max
+      eye = coordinate_add(center, coordinate_scale(zaxis, distance))
+
+      camera.set(build_point(eye), build_point(center), build_vector(yaxis))
+      camera.perspective = false
+      camera.height = height
+    end
+
+    def normalize_bounds(value)
+      raise ArgumentError, 'Zoom할 Bounds가 없습니다.' unless value
+
+      minimum, maximum = if value.respond_to?(:min) && value.respond_to?(:max)
+                           [coordinates(value.min), coordinates(value.max)]
+                         elsif value.respond_to?(:each_pair)
+                           [
+                             coordinates(value[:min] || value['min']),
+                             coordinates(value[:max] || value['max'])
+                           ]
+                         else
+                           raise ArgumentError, 'Bounds 형식을 확인할 수 없습니다.'
+                         end
+
+      unless minimum.length == 3 && maximum.length == 3
+        raise ArgumentError, 'Bounds는 min/max 3차원 좌표가 필요합니다.'
+      end
+      unless (minimum + maximum).all? { |coordinate| coordinate.finite? }
+        raise ArgumentError, 'Bounds에 유효하지 않은 좌표가 있습니다.'
+      end
+      unless 3.times.all? { |axis| minimum[axis] <= maximum[axis] }
+        raise ArgumentError, 'Bounds의 min/max 순서가 올바르지 않습니다.'
+      end
+
+      { min: minimum, max: maximum }
+    end
+
+    def bounds_corners(minimum, maximum)
+      [minimum[0], maximum[0]].product(
+        [minimum[1], maximum[1]],
+        [minimum[2], maximum[2]]
+      )
+    end
+
+    def normalize_orientation(value)
+      orientation = value.to_s.downcase.to_sym
+      raise ArgumentError, "지원하지 않는 Camera 방향입니다: #{value}" unless ORIENTATIONS.include?(orientation)
+
+      orientation == :down ? :bottom : orientation
+    end
+
+    def normalize_zoom(value)
+      zoom = value.to_s.downcase.to_sym
+      raise ArgumentError, "지원하지 않는 Zoom 방식입니다: #{value}" unless ZOOM_MODES.include?(zoom)
+
+      zoom == :extend ? :extents : zoom
+    end
+
+    def normalize_margin(value)
+      margin = Float(value)
+      raise ArgumentError, 'Camera margin은 0보다 커야 합니다.' unless margin.finite? && margin.positive?
+
+      margin
+    rescue TypeError, ArgumentError => e
+      raise e if e.message.start_with?('Camera margin')
+
+      raise ArgumentError, 'Camera margin은 0보다 큰 숫자여야 합니다.'
+    end
+
+    def copy_camera(camera)
+      return @camera_factory.call(camera) if @camera_factory
+
+      copy = Sketchup::Camera.new(
+        camera.eye,
+        camera.target,
+        camera.up,
+        camera.perspective?,
+        camera.fov
+      )
+      if !camera.perspective? && copy.respond_to?(:height=)
+        height = positive_camera_height(camera)
+        copy.height = height if height
+      end
+      if copy.respond_to?(:aspect_ratio=) && camera.respond_to?(:aspect_ratio)
+        copy.aspect_ratio = camera.aspect_ratio
+      end
+      copy
+    end
+
+    def positive_camera_height(camera)
+      return nil unless camera.respond_to?(:height)
+      return nil if camera.respond_to?(:perspective?) && camera.perspective?
+
+      height = camera.height.to_f
+      height.positive? && height.finite? ? height : nil
+    rescue StandardError
+      nil
+    end
+
+    def viewport_aspect(view, camera)
+      camera_aspect = camera.aspect_ratio.to_f if camera.respond_to?(:aspect_ratio)
+      return camera_aspect if camera_aspect&.positive?
+
+      width = view.respond_to?(:vpwidth) ? view.vpwidth.to_f : 0.0
+      height = view.respond_to?(:vpheight) ? view.vpheight.to_f : 0.0
+      return 1.0 unless width.positive? && height.positive?
+
+      width / height
+    end
+
+    def active_view(model)
+      raise 'SketchUp Model을 확인할 수 없습니다.' unless valid_model?(model)
+      raise 'SketchUp View를 확인할 수 없습니다.' unless model.respond_to?(:active_view)
+
+      view = model.active_view
+      raise 'SketchUp View를 확인할 수 없습니다.' unless view
+
+      view
+    end
+
+    def active_camera(model)
+      view = active_view(model)
+      raise '현재 Camera를 확인할 수 없습니다.' unless view.respond_to?(:camera)
+
+      camera = view.camera
+      raise '현재 Camera를 확인할 수 없습니다.' unless camera
+
+      camera
+    end
+
+    def validate_model!(model)
+      raise ArgumentError, 'SketchUp Model이 없습니다.' unless model
+      raise ArgumentError, 'SketchUp Model이 유효하지 않습니다.' unless valid_model?(model)
+
+      active_view(model)
+    end
+
+    def valid_model?(model)
+      return false unless model
+      return model.valid? if model.respond_to?(:valid?)
+
+      true
+    rescue StandardError
+      false
+    end
+
+    def invalidate(model)
+      view = active_view(model)
+      view.invalidate if view.respond_to?(:invalidate)
+    end
+
+    def coordinates(value)
+      if value.respond_to?(:x) && value.respond_to?(:y) && value.respond_to?(:z)
+        return [value.x.to_f, value.y.to_f, value.z.to_f]
+      end
+
+      coordinates = Array(value).map(&:to_f)
+      raise ArgumentError, '3차원 좌표가 필요합니다.' unless coordinates.length == 3
+
+      coordinates
+    end
+
+    def normalize_coordinates(vector)
+      length = vector_length(vector)
+      raise ArgumentError, 'Camera 축의 길이가 0입니다.' if length < MIN_CAMERA_DISTANCE
+
+      coordinate_scale(vector, 1.0 / length)
+    end
+
+    def vector_length(vector)
+      Math.sqrt(coordinate_dot(vector, vector))
+    end
+
+    def coordinate_dot(first, second)
+      first[0] * second[0] + first[1] * second[1] + first[2] * second[2]
+    end
+
+    def coordinate_add(first, second)
+      [first[0] + second[0], first[1] + second[1], first[2] + second[2]]
+    end
+
+    def coordinate_subtract(first, second)
+      [first[0] - second[0], first[1] - second[1], first[2] - second[2]]
+    end
+
+    def coordinate_scale(vector, scale)
+      [vector[0] * scale, vector[1] * scale, vector[2] * scale]
+    end
+
+    def build_point(coordinates)
+      Geom::Point3d.new(*coordinates)
+    end
+
+    def build_vector(coordinates)
+      Geom::Vector3d.new(*coordinates)
+    end
+
+    def clear_state
+      @model = nil
+      @original_state = nil
+    end
+
+    def error(message)
+      { ok: false, message: message }
+    end
+  end
+end
