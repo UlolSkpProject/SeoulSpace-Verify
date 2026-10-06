@@ -91,13 +91,13 @@ class SolidOverlapInspectorTest < Minitest::Test
   end
 
   def test_check_progress_release_and_lazy_geometry_delegate_to_native
-    @inspector.start_check('modeling_rm', 1.0e-5)
+    @inspector.start_check('modeling_rm', 1.0e-4)
     assert @inspector.progress[:completed]
     assert @inspector.release_solid_pools
     geometry = @inspector.overlap_geometry('modeling_rm', '10.1:20.1')
 
     assert_equal({ vertices: 'vertices', triangles: 'triangles' }, geometry)
-    assert_includes @bridge.calls, [:check, 'modeling_rm', 1.0e-5]
+    assert_includes @bridge.calls, [:check, 'modeling_rm', 1.0e-4]
     assert_includes @bridge.calls, [:get_overlap, 'modeling_rm', '10.1:20.1']
   end
 
