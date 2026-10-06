@@ -129,8 +129,8 @@ module SeoulSpaceVerify
         rule[:status] = 'running'
         action_result = step[:action].call
         if action_result.is_a?(Hash) && action_result[:pending]
-          native_current = [action_result[:current].to_i, step[:weight]].min
-          current = @completed_work + native_current
+          step_progress = action_step_progress(action_result, step)
+          current = @completed_work + (step.fetch(:weight, 1).to_f * step_progress)
           return {
             ok: true,
             completed: false,
@@ -141,6 +141,11 @@ module SeoulSpaceVerify
             rule_id: step[:rule_id].to_s,
             rule_current: action_result[:current].to_i,
             rule_total: action_result[:total].to_i,
+            rule_progress: step_progress,
+            stage: action_result[:stage],
+            stage_count: action_result[:stage_count],
+            stage_current: action_result[:stage_current],
+            stage_total: action_result[:stage_total],
             issue_count: @inspector.send(:current_issue_count),
             rule: nil
           }
@@ -160,6 +165,11 @@ module SeoulSpaceVerify
           rule_id: step[:rule_id].to_s,
           rule_current: action_result[:current] || step[:rule_current],
           rule_total: action_result[:total] || step[:rule_total],
+          rule_progress: action_result.key?(:progress_ratio) ? clamp_progress(action_result[:progress_ratio]) : 1.0,
+          stage: action_result[:stage],
+          stage_count: action_result[:stage_count],
+          stage_current: action_result[:stage_current],
+          stage_total: action_result[:stage_total],
           issue_count: @inspector.send(:current_issue_count),
           rule: step[:publish] ? @inspector.send(:rule_result, step[:rule_id]) : nil
         }
@@ -169,6 +179,19 @@ module SeoulSpaceVerify
       rescue StandardError
         finish
         raise
+      end
+
+      def action_step_progress(action_result, step)
+        return clamp_progress(action_result[:progress_ratio]) if action_result.key?(:progress_ratio)
+
+        weight = step.fetch(:weight, 1).to_f
+        return 0.0 unless weight.positive?
+
+        clamp_progress(action_result[:current].to_f / weight)
+      end
+
+      def clamp_progress(value)
+        [[value.to_f, 0.0].max, 1.0].min
       end
 
       def complete?
@@ -483,6 +506,7 @@ module SeoulSpaceVerify
       @edge_fix_entity_ids = nil
       @grouped_issue_items = {}
       @overlap_session_started = false
+      @overlap_verification_state = nil
       @native_overlap_types = {}
       @native_pair_counts = {}
       @native_contexts_by_pool = { modeling: {}, rm: {} }
@@ -1065,6 +1089,10 @@ module SeoulSpaceVerify
     end
 
     def advance_native_overlap(rule_id, type, pair_count)
+      if overlap_verification_active?(rule_id, type)
+        return advance_overlap_verification
+      end
+
       unless @active_native_check == type
         @solid_overlap_inspector.start_check(type)
         @active_native_check = type
@@ -1072,57 +1100,102 @@ module SeoulSpaceVerify
       progress = @solid_overlap_inspector.progress
       current = progress.fetch(:current, 0).to_i
       total = progress.fetch(:total, pair_count).to_i
-      label = rule_id == :rm_modeling_overlap ? 'Modeling과 겹침 검사' : 'Solid 겹침 검사'
+      label = overlap_rule_label(rule_id)
       unless progress[:completed]
-        return {
+        return overlap_progress_payload(
           pending: true,
+          label: label,
+          stage: 1,
           current: current,
-          total: total,
-          label: "#{label} #{current} / #{total} Pair"
-        }
+          total: total
+        )
       end
 
-      complete_native_overlap(rule_id, type, Array(progress[:overlap_keys]))
       @active_native_check = nil
-      { pending: false, current: total, total: total, label: "#{label} #{total} / #{total} Pair" }
-    end
-
-    def complete_native_overlap(rule_id, type, overlap_keys)
-      keys = Array(overlap_keys)
-      return if keys.empty?
+      keys = ordered_overlap_keys(rule_id, Array(progress[:overlap_keys]))
+      if keys.empty?
+        return overlap_progress_payload(
+          pending: false,
+          label: label,
+          stage: 2,
+          current: 0,
+          total: 0
+        )
+      end
 
       begin_overlap_verification
-      begin
-        if rule_id == :rm_modeling_overlap
-          order = RmModelingTagCatalog::RM_KIND_ORDER
-          keys.sort_by do |key|
-            _modeling, rm = native_cross_contexts(key)
-            [order.index(rm&.dig(:rm_overlap_kind)) || order.length, key]
-          end.each { |key| add_native_rm_modeling_overlap(key, type) }
-          return
-        end
-
-        pool = type == 'rm' ? :rm : :modeling
-        keys.each do |key|
-          first, second = native_same_pool_contexts(pool, key)
-          next unless first && second
-
-          result = verify_native_overlap_candidate(type, key, first, second)
-          unless result[:ok]
-            add_overlap_failure(first, second, result[:message])
-            next
-          end
-          next unless result[:overlap]
-
-          displayed = add_overlap_issue(first, second)
-          cache_confirmed_overlap(key, type, result) if displayed
-        end
-      ensure
-        end_overlap_verification
-      end
+      @overlap_verification_state = {
+        rule_id: rule_id,
+        type: type,
+        keys: keys,
+        index: 0,
+        label: label
+      }
+      overlap_progress_payload(
+        pending: true,
+        label: label,
+        stage: 2,
+        current: 0,
+        total: keys.length
+      )
+    rescue LoadError, StandardError
+      end_overlap_verification
+      @overlap_verification_state = nil
+      @active_native_check = nil
+      raise
     end
 
-    def add_native_rm_modeling_overlap(key, type)
+    def advance_overlap_verification
+      state = @overlap_verification_state
+      raise 'SketchUp Solid Overlap 2차 검증 상태가 없습니다.' unless state
+
+      key = state[:keys].fetch(state[:index])
+      verify_overlap_key(state[:rule_id], state[:type], key)
+      state[:index] += 1
+      current = state[:index]
+      total = state[:keys].length
+      completed = current >= total
+
+      if completed
+        end_overlap_verification
+        @overlap_verification_state = nil
+      end
+
+      overlap_progress_payload(
+        pending: !completed,
+        label: state[:label],
+        stage: 2,
+        current: current,
+        total: total
+      )
+    rescue LoadError, StandardError
+      end_overlap_verification
+      @overlap_verification_state = nil
+      raise
+    end
+
+    def verify_overlap_key(rule_id, type, key)
+      if rule_id == :rm_modeling_overlap
+        verify_rm_modeling_overlap_key(type, key)
+        return
+      end
+
+      pool = type == 'rm' ? :rm : :modeling
+      first, second = native_same_pool_contexts(pool, key)
+      return unless first && second
+
+      result = verify_native_overlap_candidate(type, key, first, second)
+      unless result[:ok]
+        add_overlap_failure(first, second, result[:message])
+        return
+      end
+      return unless result[:overlap]
+
+      displayed = add_overlap_issue(first, second)
+      cache_confirmed_overlap(key, type, result) if displayed
+    end
+
+    def verify_rm_modeling_overlap_key(type, key)
       modeling_context, rm_context = native_cross_contexts(key)
       return unless modeling_context && rm_context
 
@@ -1147,6 +1220,50 @@ module SeoulSpaceVerify
         disposition
       )
       cache_confirmed_overlap(key, type, result) if displayed
+    end
+
+    def ordered_overlap_keys(rule_id, overlap_keys)
+      keys = Array(overlap_keys)
+      return keys unless rule_id == :rm_modeling_overlap
+
+      order = RmModelingTagCatalog::RM_KIND_ORDER
+      keys.sort_by do |key|
+        _modeling, rm = native_cross_contexts(key)
+        [order.index(rm&.dig(:rm_overlap_kind)) || order.length, key]
+      end
+    end
+
+    def overlap_verification_active?(rule_id, type)
+      state = @overlap_verification_state
+      state && state[:rule_id] == rule_id && state[:type] == type
+    end
+
+    def overlap_rule_label(rule_id)
+      rule_id == :rm_modeling_overlap ? 'Modeling과 겹침 검사' : 'Solid 겹침 검사'
+    end
+
+    def overlap_progress_payload(pending:, label:, stage:, current:, total:)
+      stage_progress = if total.to_i.positive?
+                         [[current.to_f / total.to_f, 0.0].max, 1.0].min
+                       elsif stage == 2
+                         1.0
+                       else
+                         0.0
+                       end
+      overall_progress = ((stage - 1).to_f + stage_progress) / 2.0
+      stage_label = stage == 1 ? 'Native' : 'SketchUp 2차 검증'
+
+      {
+        pending: pending,
+        current: current,
+        total: total,
+        stage: stage,
+        stage_count: 2,
+        stage_current: current,
+        stage_total: total,
+        progress_ratio: overall_progress,
+        label: "#{label} · #{stage_label} #{current} / #{total} Pair"
+      }
     end
 
     def begin_overlap_verification
@@ -1311,6 +1428,8 @@ module SeoulSpaceVerify
       @overlap_session_cancelled = true
       @solid_overlap_inspector.clear_session
       @overlap_session_started = false
+      @overlap_verification_state = nil
+      @active_native_check = nil
       @native_overlap_types_by_pair = {}
       @confirmed_overlap_records = {}
     end
