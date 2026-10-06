@@ -1433,12 +1433,30 @@ class ModelingInspectorTest < Minitest::Test
     root = group('Modeling', entities: [first, second])
 
     session = inspector.begin_inspection(root, [], ['solid_overlap'])
-    pending = session.advance
+    native_pending = session.advance
+    sketchup_ready = session.advance
     completed = session.advance
     paths = completed[:inspection][:rules].first[:items].first[:focus_pid_paths]
 
-    refute pending[:completed]
+    refute native_pending[:completed]
+    assert_equal 1, native_pending[:stage]
+    assert_equal 2, native_pending[:stage_count]
+    assert_equal 0, native_pending[:stage_current]
+    assert_equal 1, native_pending[:stage_total]
+    assert_equal 0.0, native_pending[:rule_progress]
+
+    refute sketchup_ready[:completed]
+    assert_equal 2, sketchup_ready[:stage]
+    assert_equal 0, sketchup_ready[:stage_current]
+    assert_equal 1, sketchup_ready[:stage_total]
+    assert_equal 0.5, sketchup_ready[:rule_progress]
+    assert_includes sketchup_ready[:label], 'SketchUp 2차 검증'
+
     assert completed[:completed]
+    assert_equal 2, completed[:stage]
+    assert_equal 1, completed[:stage_current]
+    assert_equal 1, completed[:stage_total]
+    assert_equal 1.0, completed[:rule_progress]
     assert_equal 1, completed[:inspection][:rules].first[:count]
     assert_equal [:load, :start, :verify_begin, :verify, :verify_end, :release], calls.map(&:first)
     record = inspector.overlap_record(paths.reverse)
@@ -1448,6 +1466,65 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal({ triangles: [:sketchup_triangle], lines: [] }, record[:geometry])
     assert_equal 'modeling', record[:native_type]
     assert_equal paths.sort.join(':'), record[:pair_key]
+  end
+
+  def test_sketchup_overlap_stage_advances_one_candidate_per_session_tick
+    verify_calls = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      solids = modeling_contexts.select { |context| context[:leaf] && context[:solid] }
+      @test_overlap_keys = [
+        [solids[0][:persistent_id_path], solids[1][:persistent_id_path]].map(&:to_s).sort.join(':'),
+        [solids[1][:persistent_id_path], solids[2][:persistent_id_path]].map(&:to_s).sort.join(':')
+      ]
+      { modeling: solids.length, rm: rm_contexts.length }
+    end
+    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:progress) do
+      { current: 3, total: 3, running: false, completed: true, overlap_keys: @test_overlap_keys }
+    end
+    overlap_inspector.define_singleton_method(:begin_verification_session) { |_contexts, _target| true }
+    overlap_inspector.define_singleton_method(:verify_candidate) do |_type, key, _first, _second, _target, _parent|
+      verify_calls << key
+      {
+        ok: true,
+        overlap: false,
+        native_volume: 1.0e-12,
+        sketchup_volume: 0.0,
+        volume: 0.0,
+        geometry: nil
+      }
+    end
+    overlap_inspector.define_singleton_method(:end_verification_session) { true }
+    overlap_inspector.define_singleton_method(:release_solid_pools) { true }
+    overlap_inspector.define_singleton_method(:clear_session) { true }
+
+    inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
+    solids = 3.times.map { |index| group("Solid #{index}", entities: [entity('Face')], solid: true) }
+    root = group('Modeling', entities: solids)
+    session = inspector.begin_inspection(root, [], ['solid_overlap'])
+
+    ready = session.advance
+    first = session.advance
+
+    assert_equal 0, verify_calls.length if ready[:stage_current] != 0
+    assert_equal 2, ready[:stage]
+    assert_equal 0, ready[:stage_current]
+    assert_equal 2, ready[:stage_total]
+    assert_equal 0.5, ready[:rule_progress]
+
+    assert_equal 1, verify_calls.length
+    refute first[:completed]
+    assert_equal 1, first[:stage_current]
+    assert_equal 2, first[:stage_total]
+    assert_equal 0.75, first[:rule_progress]
+
+    completed = session.advance
+    assert_equal 2, verify_calls.length
+    assert completed[:completed]
+    assert_equal 2, completed[:stage_current]
+    assert_equal 2, completed[:stage_total]
+    assert_equal 1.0, completed[:rule_progress]
   end
 
   def test_native_modeling_overlap_candidate_rejected_by_sketchup_is_not_reported
