@@ -1155,8 +1155,6 @@ module SeoulSpaceVerify
              @solid_overlap_inspector.respond_to?(:end_verification_session)
         raise 'SketchUp Solid Overlap 2차 검증기를 사용할 수 없습니다.'
       end
-      raise 'SketchUp Solid Overlap 임시 작업 공간을 찾을 수 없습니다.' unless @overlap_target_entities
-
       contexts = @native_contexts_by_pool.values.flat_map(&:values).uniq
       @solid_overlap_inspector.begin_verification_session(contexts, @overlap_target_entities)
     end
