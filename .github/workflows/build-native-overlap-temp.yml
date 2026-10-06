@@ -1,0 +1,43 @@
+name: Build Native Overlap Temp
+
+on:
+  push:
+    branches:
+      - dev-native
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: dev-native
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S seoul_space_verify/native/overlap -B build/overlap -A x64 -DBUILD_TESTING=ON
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build/overlap --config Release
+
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build/overlap -C Release --output-on-failure
+
+      - name: Commit native binary
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add seoul_space_verify/native/overlap/solid_overlap_inspector.so
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            exit 0
+          }
+          git commit -m "[skip ci] Rebuild overlap native binary"
+          git push origin HEAD:dev-native
