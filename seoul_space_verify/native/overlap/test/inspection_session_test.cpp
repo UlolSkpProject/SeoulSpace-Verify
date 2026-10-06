@@ -17,6 +17,8 @@ namespace
 {
 using namespace SeoulSpaceVerifyNative;
 
+constexpr double TEST_TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES = 1.0e-7;
+
 void append_u64(std::vector<std::uint8_t>& output, std::uint64_t value)
 {
     for (unsigned int index = 0; index < 8; ++index)
@@ -122,7 +124,7 @@ void require_no_overlap(const manifold::Manifold& first, const manifold::Manifol
     require(std::abs(intersection.Volume()) == 0.0,
             "non-overlap fixture produced a non-zero raw intersection volume");
 
-    const std::optional<OverlapResult> result = intersect_manifolds(first, second);
+    const std::optional<OverlapResult> result = intersect_manifolds(first, second, TEST_TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
     require(!result.has_value(), message);
 }
 
@@ -134,7 +136,7 @@ double require_overlap(const manifold::Manifold& first, const manifold::Manifold
     require(std::abs(intersection.Volume()) > 0.0,
             "overlap fixture did not produce a positive raw intersection volume");
 
-    const std::optional<OverlapResult> result = intersect_manifolds(first, second);
+    const std::optional<OverlapResult> result = intersect_manifolds(first, second, TEST_TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
     require(result.has_value(), message);
     require(result->volume > 0.0, "overlap volume must be positive");
     require(!result->vertices.empty(), "overlap vertices must be preserved");
@@ -156,6 +158,7 @@ void verify_contact_and_overlap_semantics()
     const std::optional<OverlapResult> separated = intersect_manifolds(
         cube,
         cube.Translate(manifold::vec3(2.0, 0.0, 0.0)),
+        TEST_TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES,
         &disposition
     );
     require(!separated.has_value(), "separated cubes produced an overlap result");
@@ -180,7 +183,7 @@ void verify_contact_and_overlap_semantics()
 
     require_no_overlap(
         cube,
-        cube.Translate(manifold::vec3(1.0 - OVERLAP_DIAMETER_TOLERANCE_INCHES * 0.5, 0.0, 0.0)),
+        cube.Translate(manifold::vec3(1.0 - TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES * 0.5, 0.0, 0.0)),
         "sub-tolerance positive penetration was not removed by native thickness classification"
     );
 
@@ -280,7 +283,7 @@ int main()
         InspectionSession empty_session;
         const std::vector<std::uint8_t> empty = cube_batch({});
         require(empty_session.load_modeling_batch(empty.data(), empty.size()) == 0, "empty batch load failed");
-        empty_session.start_check(CheckType::Modeling);
+        empty_session.start_check(CheckType::Modeling, TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
         ProgressSnapshot empty_progress = empty_session.get_progress();
         require(empty_progress.completed, "empty check did not complete");
         require(empty_progress.total == 0 && empty_progress.current == 0, "empty progress is invalid");
@@ -298,19 +301,19 @@ int main()
         require(session.load_modeling_batch(modeling.data(), modeling.size()) == 2, "modeling batch load failed");
         require(session.load_rm_batch(rm.data(), rm.size()) == 2, "RM batch load failed");
 
-        session.start_check(CheckType::Modeling);
+        session.start_check(CheckType::Modeling, TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
         ProgressSnapshot modeling_progress = wait_for_completion(session);
         require(modeling_progress.total == 1 && modeling_progress.current == 1, "modeling progress is invalid");
         require(modeling_progress.statistics.thick_count + modeling_progress.statistics.uncertain_count == 1,
                 "modeling overlap classification statistics are invalid");
         require(session.get_overlap(CheckType::Modeling, "10.21.123:10.25.456") != nullptr, "modeling overlap missing");
 
-        session.start_check(CheckType::RM);
+        session.start_check(CheckType::RM, TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
         ProgressSnapshot rm_progress = wait_for_completion(session);
         require(rm_progress.total == 1 && rm_progress.current == 1, "RM progress is invalid");
         require(session.get_overlap(CheckType::RM, "20.1:20.2") != nullptr, "RM overlap missing");
 
-        session.start_check(CheckType::ModelingRM);
+        session.start_check(CheckType::ModelingRM, TEST_OVERLAP_DIAMETER_TOLERANCE_INCHES);
         ProgressSnapshot cross_progress = wait_for_completion(session);
         require(cross_progress.total == 4 && cross_progress.current == 4, "cross progress is invalid");
         require(!cross_progress.overlap_keys.empty(), "cross overlap missing");
