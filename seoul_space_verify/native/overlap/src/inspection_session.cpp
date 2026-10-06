@@ -136,6 +136,7 @@ void InspectionSession::start_check(CheckType type)
         std::lock_guard<std::mutex> lock(result_mutex_);
         result_table(type).clear();
         failed_pairs_.clear();
+        statistics_ = {};
     }
 
     pair_row_offsets_.clear();
@@ -175,6 +176,7 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
     (void)worker_index;
     std::vector<std::pair<std::string, OverlapResult>> local_results;
     std::vector<std::string> local_failures;
+    OverlapStatistics local_statistics;
     while (!state_.cancel_requested.load(std::memory_order_acquire))
     {
         const std::uint64_t pair_index = state_.next_pair.fetch_add(1, std::memory_order_relaxed);
@@ -203,7 +205,27 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
         const std::string key = pair_key(first.key, second.key);
         try
         {
-            std::optional<OverlapResult> result = intersect_manifolds(first.manifold, second.manifold);
+            OverlapDisposition disposition = OverlapDisposition::NonPositiveVolume;
+            std::optional<OverlapResult> result = intersect_manifolds(
+                first.manifold,
+                second.manifold,
+                &disposition
+            );
+            switch (disposition)
+            {
+            case OverlapDisposition::NonPositiveVolume:
+                ++local_statistics.non_positive_volume_count;
+                break;
+            case OverlapDisposition::Thin:
+                ++local_statistics.thin_count;
+                break;
+            case OverlapDisposition::Thick:
+                ++local_statistics.thick_count;
+                break;
+            case OverlapDisposition::Uncertain:
+                ++local_statistics.uncertain_count;
+                break;
+            }
             if (result)
             {
                 local_results.emplace_back(key, std::move(*result));
@@ -211,10 +233,12 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
         }
         catch (const std::exception&)
         {
+            ++local_statistics.failed_count;
             local_failures.push_back(key);
         }
         catch (...)
         {
+            ++local_statistics.failed_count;
             local_failures.push_back(key);
         }
         state_.current.fetch_add(1, std::memory_order_release);
@@ -228,6 +252,11 @@ void InspectionSession::worker_loop(std::size_t worker_index, const SolidPool* f
             table.emplace(std::move(entry.first), std::move(entry.second));
         }
         failed_pairs_.insert(failed_pairs_.end(), local_failures.begin(), local_failures.end());
+        statistics_.non_positive_volume_count += local_statistics.non_positive_volume_count;
+        statistics_.thin_count += local_statistics.thin_count;
+        statistics_.thick_count += local_statistics.thick_count;
+        statistics_.uncertain_count += local_statistics.uncertain_count;
+        statistics_.failed_count += local_statistics.failed_count;
     }
     if (state_.active_workers.fetch_sub(1, std::memory_order_acq_rel) == 1)
     {
@@ -249,6 +278,7 @@ ProgressSnapshot InspectionSession::get_progress()
         std::lock_guard<std::mutex> lock(result_mutex_);
         const ResultTable& table = result_table(state_.type);
         snapshot.overlap_count = static_cast<std::uint64_t>(table.size());
+        snapshot.statistics = statistics_;
         snapshot.overlap_keys.reserve(table.size());
         for (const auto& entry : table)
         {
@@ -296,6 +326,7 @@ void InspectionSession::clear()
         modeling_rm_results_.clear();
         rejected_solids_.clear();
         failed_pairs_.clear();
+        statistics_ = {};
     }
     pair_row_offsets_.clear();
     state_.current.store(0, std::memory_order_relaxed);

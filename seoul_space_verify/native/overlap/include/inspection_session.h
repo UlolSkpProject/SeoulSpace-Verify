@@ -21,11 +21,21 @@ enum class CheckType
     ModelingRM
 };
 
+struct OverlapStatistics
+{
+    std::uint64_t non_positive_volume_count = 0;
+    std::uint64_t thin_count = 0;
+    std::uint64_t thick_count = 0;
+    std::uint64_t uncertain_count = 0;
+    std::uint64_t failed_count = 0;
+};
+
 struct ProgressSnapshot
 {
     std::uint64_t current = 0;
     std::uint64_t total = 0;
     std::uint64_t overlap_count = 0;
+    OverlapStatistics statistics;
     bool running = false;
     bool completed = false;
     std::vector<std::string> overlap_keys;
@@ -81,6 +91,7 @@ private:
     mutable std::mutex result_mutex_;
     std::vector<std::thread> workers_;
     std::vector<std::uint64_t> pair_row_offsets_;
+    OverlapStatistics statistics_;
     CheckState state_;
 };
 } // namespace SeoulSpaceVerifyNative

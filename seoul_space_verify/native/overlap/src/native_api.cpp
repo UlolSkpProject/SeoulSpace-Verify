@@ -140,6 +140,19 @@ VALUE native_get_progress(VALUE self)
         if (progress.completed)
         {
             rb_hash_aset(result, ID2SYM(rb_intern("overlap_count")), ULL2NUM(progress.overlap_count));
+            rb_hash_aset(
+                result,
+                ID2SYM(rb_intern("non_positive_volume_count")),
+                ULL2NUM(progress.statistics.non_positive_volume_count)
+            );
+            rb_hash_aset(result, ID2SYM(rb_intern("thin_count")), ULL2NUM(progress.statistics.thin_count));
+            rb_hash_aset(result, ID2SYM(rb_intern("thick_count")), ULL2NUM(progress.statistics.thick_count));
+            rb_hash_aset(
+                result,
+                ID2SYM(rb_intern("uncertain_count")),
+                ULL2NUM(progress.statistics.uncertain_count)
+            );
+            rb_hash_aset(result, ID2SYM(rb_intern("failed_count")), ULL2NUM(progress.statistics.failed_count));
             VALUE keys = rb_ary_new_capa(static_cast<long>(progress.overlap_keys.size()));
             for (const std::string& key : progress.overlap_keys)
             {

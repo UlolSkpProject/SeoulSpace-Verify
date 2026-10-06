@@ -1709,6 +1709,62 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'modeling_rm', calls.first[1]
   end
 
+  def test_overlap_completion_logs_native_and_sketchup_summary
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      solids = modeling_contexts.select { |context| context[:leaf] && context[:solid] }
+      @test_overlap_key = solids.map { |context| context[:persistent_id_path] }.sort.join(':')
+      { modeling: solids.length, rm: rm_contexts.length }
+    end
+    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:progress) do
+      {
+        current: 1,
+        total: 1,
+        running: false,
+        completed: true,
+        overlap_keys: [@test_overlap_key],
+        non_positive_volume_count: 0,
+        thin_count: 0,
+        thick_count: 1,
+        uncertain_count: 0,
+        failed_count: 0
+      }
+    end
+    overlap_inspector.define_singleton_method(:begin_verification_session) { |_contexts, _target| true }
+    overlap_inspector.define_singleton_method(:verify_candidate) do |_type, _key, _first, _second, _target, _parent|
+      {
+        ok: true,
+        overlap: false,
+        native_volume: 1.0e-6,
+        sketchup_volume: 0.0,
+        volume: 0.0,
+        geometry: nil
+      }
+    end
+    overlap_inspector.define_singleton_method(:end_verification_session) { true }
+    overlap_inspector.define_singleton_method(:release_solid_pools) { true }
+    overlap_inspector.define_singleton_method(:clear_session) { true }
+
+    inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
+    first = group('First', entities: [entity('Face')], solid: true)
+    second = group('Second', entities: [entity('Face')], solid: true)
+    root = group('Modeling', entities: [first, second])
+
+    output, = capture_io do
+      inspector.inspect(root, [], ['solid_overlap'])
+    end
+
+    assert_includes output, '[SeoulSpace Verify] Overlap Inspection Summary'
+    assert_includes output, 'Native Volume <= 0: 0'
+    assert_includes output, 'Native Thin: 0'
+    assert_includes output, 'Native Thick: 1'
+    assert_includes output, 'Native Uncertain: 0'
+    assert_includes output, 'SketchUp Normal: 1'
+    assert_includes output, 'Final Overlap: 0'
+  end
+
+
   private
 
   def format_only_tag_catalog

@@ -152,6 +152,16 @@ void verify_contact_and_overlap_semantics()
     require(is_positive_overlap_volume(3.3161432028925826e-12),
             "positive native intersection volume was rejected before thickness classification");
 
+    OverlapDisposition disposition = OverlapDisposition::Uncertain;
+    const std::optional<OverlapResult> separated = intersect_manifolds(
+        cube,
+        cube.Translate(manifold::vec3(2.0, 0.0, 0.0)),
+        &disposition
+    );
+    require(!separated.has_value(), "separated cubes produced an overlap result");
+    require(disposition == OverlapDisposition::NonPositiveVolume,
+            "separated cubes were not counted as non-positive volume");
+
     require_no_overlap(cube, cube.Translate(manifold::vec3(1.0, 0.0, 0.0)),
                        "face-face contact was classified as overlap");
 
@@ -291,6 +301,8 @@ int main()
         session.start_check(CheckType::Modeling);
         ProgressSnapshot modeling_progress = wait_for_completion(session);
         require(modeling_progress.total == 1 && modeling_progress.current == 1, "modeling progress is invalid");
+        require(modeling_progress.statistics.thick_count + modeling_progress.statistics.uncertain_count == 1,
+                "modeling overlap classification statistics are invalid");
         require(session.get_overlap(CheckType::Modeling, "10.21.123:10.25.456") != nullptr, "modeling overlap missing");
 
         session.start_check(CheckType::RM);

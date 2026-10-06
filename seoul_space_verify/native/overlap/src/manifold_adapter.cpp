@@ -98,7 +98,11 @@ std::optional<manifold::Manifold> build_manifold(ParsedSolid solid)
     return result;
 }
 
-std::optional<OverlapResult> intersect_manifolds(const manifold::Manifold& first, const manifold::Manifold& second)
+std::optional<OverlapResult> intersect_manifolds(
+    const manifold::Manifold& first,
+    const manifold::Manifold& second,
+    OverlapDisposition* disposition
+)
 {
     manifold::Manifold intersection = first ^ second;
     if (intersection.Status() != manifold::Manifold::Error::NoError)
@@ -107,11 +111,19 @@ std::optional<OverlapResult> intersect_manifolds(const manifold::Manifold& first
     }
     if (intersection.IsEmpty())
     {
+        if (disposition)
+        {
+            *disposition = OverlapDisposition::NonPositiveVolume;
+        }
         return std::nullopt;
     }
     const double volume = intersection.Volume() * CUBIC_INCH_TO_CUBIC_METER;
     if (!is_positive_overlap_volume(volume))
     {
+        if (disposition)
+        {
+            *disposition = OverlapDisposition::NonPositiveVolume;
+        }
         return std::nullopt;
     }
 
@@ -121,7 +133,17 @@ std::optional<OverlapResult> intersect_manifolds(const manifold::Manifold& first
     );
     if (thickness == ThicknessResult::Thin)
     {
+        if (disposition)
+        {
+            *disposition = OverlapDisposition::Thin;
+        }
         return std::nullopt;
+    }
+    if (disposition)
+    {
+        *disposition = thickness == ThicknessResult::Thick
+            ? OverlapDisposition::Thick
+            : OverlapDisposition::Uncertain;
     }
 
     manifold::MeshGL64 mesh = intersection.GetMeshGL64();

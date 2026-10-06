@@ -508,6 +508,7 @@ module SeoulSpaceVerify
       @grouped_issue_items = {}
       @overlap_session_started = false
       @overlap_verification_state = nil
+      @overlap_summaries = {}
       @active_native_check = nil
       @native_overlap_types = {}
       @native_pair_counts = {}
@@ -1119,7 +1120,10 @@ module SeoulSpaceVerify
 
       @active_native_check = nil
       keys = ordered_overlap_keys(rule_id, Array(progress[:overlap_keys]))
+      summary = native_overlap_summary(progress, total, keys.length)
+      @overlap_summaries[rule_id] = summary
       if keys.empty?
+        log_overlap_summary(rule_id, type, summary)
         return overlap_progress_payload(
           pending: false,
           label: label,
@@ -1135,7 +1139,8 @@ module SeoulSpaceVerify
         type: type,
         keys: keys,
         index: 0,
-        label: label
+        label: label,
+        summary: summary
       }
       overlap_progress_payload(
         pending: true,
@@ -1156,7 +1161,8 @@ module SeoulSpaceVerify
       raise 'SketchUp Solid Overlap 2차 검증 상태가 없습니다.' unless state
 
       key = state[:keys].fetch(state[:index])
-      verify_overlap_key(state[:rule_id], state[:type], key)
+      verification = verify_overlap_key(state[:rule_id], state[:type], key)
+      increment_overlap_verification_summary(state[:summary], verification)
       state[:index] += 1
       current = state[:index]
       total = state[:keys].length
@@ -1164,6 +1170,7 @@ module SeoulSpaceVerify
 
       if completed
         end_overlap_verification
+        log_overlap_summary(state[:rule_id], state[:type], state[:summary])
         @overlap_verification_state = nil
       end
 
@@ -1181,43 +1188,41 @@ module SeoulSpaceVerify
     end
 
     def verify_overlap_key(rule_id, type, key)
-      if rule_id == :rm_modeling_overlap
-        verify_rm_modeling_overlap_key(type, key)
-        return
-      end
+      return verify_rm_modeling_overlap_key(type, key) if rule_id == :rm_modeling_overlap
 
       pool = type == 'rm' ? :rm : :modeling
       first, second = native_same_pool_contexts(pool, key)
-      return unless first && second
+      return :failed unless first && second
 
       result = verify_native_overlap_candidate(type, key, first, second)
       unless result[:ok]
         add_overlap_failure(first, second, result[:message])
-        return
+        return :failed
       end
-      return unless result[:overlap]
+      return :normal unless result[:overlap]
 
       displayed = add_overlap_issue(first, second)
       cache_confirmed_overlap(key, type, result) if displayed
+      :overlap
     end
 
     def verify_rm_modeling_overlap_key(type, key)
       modeling_context, rm_context = native_cross_contexts(key)
-      return unless modeling_context && rm_context
+      return :failed unless modeling_context && rm_context
 
       kind = rm_context[:rm_overlap_kind]
       obstacle_kind = modeling_context[:rm_modeling_obstacle_kind]
-      return unless kind && obstacle_kind
+      return :failed unless kind && obstacle_kind
 
       result = verify_native_overlap_candidate(type, key, modeling_context, rm_context)
       unless result[:ok]
         add_rm_modeling_overlap_failure(rm_context, modeling_context, kind, result[:message])
-        return
+        return :failed
       end
-      return unless result[:overlap]
+      return :normal unless result[:overlap]
 
       disposition = rm_modeling_overlap_disposition(kind, obstacle_kind)
-      return if disposition == :normal
+      return :overlap if disposition == :normal
 
       displayed = add_rm_modeling_overlap_issue(
         rm_context,
@@ -1226,6 +1231,47 @@ module SeoulSpaceVerify
         disposition
       )
       cache_confirmed_overlap(key, type, result) if displayed
+      :overlap
+    end
+
+    def native_overlap_summary(progress, total, candidate_count)
+      {
+        total_pair_count: total.to_i,
+        non_positive_volume_count: progress.fetch(:non_positive_volume_count, 0).to_i,
+        thin_count: progress.fetch(:thin_count, 0).to_i,
+        thick_count: progress.fetch(:thick_count, candidate_count).to_i,
+        uncertain_count: progress.fetch(:uncertain_count, 0).to_i,
+        native_failed_count: progress.fetch(:failed_count, 0).to_i,
+        sketchup_normal_count: 0,
+        sketchup_failed_count: 0,
+        final_overlap_count: 0
+      }
+    end
+
+    def increment_overlap_verification_summary(summary, verification)
+      case verification
+      when :normal
+        summary[:sketchup_normal_count] += 1
+      when :overlap
+        summary[:final_overlap_count] += 1
+      else
+        summary[:sketchup_failed_count] += 1
+      end
+    end
+
+    def log_overlap_summary(rule_id, type, summary)
+      puts '[SeoulSpace Verify] Overlap Inspection Summary'
+      puts "Rule: #{overlap_rule_label(rule_id)}"
+      puts "Type: #{type}"
+      puts "Total Pairs: #{summary[:total_pair_count]}"
+      puts "Native Volume <= 0: #{summary[:non_positive_volume_count]}"
+      puts "Native Thin: #{summary[:thin_count]}"
+      puts "Native Thick: #{summary[:thick_count]}"
+      puts "Native Uncertain: #{summary[:uncertain_count]}"
+      puts "Native Failed: #{summary[:native_failed_count]}"
+      puts "SketchUp Normal: #{summary[:sketchup_normal_count]}"
+      puts "SketchUp Failed: #{summary[:sketchup_failed_count]}"
+      puts "Final Overlap: #{summary[:final_overlap_count]}"
     end
 
     def ordered_overlap_keys(rule_id, overlap_keys)
