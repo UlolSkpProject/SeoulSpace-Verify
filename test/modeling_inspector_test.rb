@@ -1383,7 +1383,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal invalid_door.persistent_id, item[:entity_id]
   end
 
-  def test_native_overlap_is_polled_and_geometry_is_loaded_only_when_requested
+  def test_native_overlap_is_polled_then_confirmed_by_sketchup_and_cached
     calls = []
     progress_calls = 0
     overlap_inspector = Object.new
@@ -1403,13 +1403,28 @@ class ModelingInspectorTest < Minitest::Test
         { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
       end
     end
+    overlap_inspector.define_singleton_method(:begin_verification_session) do |contexts, target_entities|
+      calls << [:verify_begin, contexts.length, target_entities]
+      true
+    end
+    overlap_inspector.define_singleton_method(:verify_candidate) do |type, key, _first, _second, _target, _parent|
+      calls << [:verify, type, key]
+      {
+        ok: true,
+        overlap: true,
+        native_volume: 0.002314,
+        sketchup_volume: 0.001,
+        volume: 0.001,
+        geometry: { triangles: [:sketchup_triangle], lines: [] }
+      }
+    end
+    overlap_inspector.define_singleton_method(:end_verification_session) do
+      calls << [:verify_end]
+      true
+    end
     overlap_inspector.define_singleton_method(:release_solid_pools) do
       calls << [:release]
       true
-    end
-    overlap_inspector.define_singleton_method(:overlap_record) do |type, key|
-      calls << [:record, type, key]
-      { volume: 0.002314, geometry: { triangles: [:native_triangle], lines: [] } }
     end
     overlap_inspector.define_singleton_method(:clear_session) { calls << [:clear] }
     inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
@@ -1425,13 +1440,146 @@ class ModelingInspectorTest < Minitest::Test
     refute pending[:completed]
     assert completed[:completed]
     assert_equal 1, completed[:inspection][:rules].first[:count]
-    assert_equal [[:load, 2, 0], [:start, 'modeling'], [:release]], calls
+    assert_equal [:load, :start, :verify_begin, :verify, :verify_end, :release], calls.map(&:first)
     record = inspector.overlap_record(paths.reverse)
-    assert_equal 0.002314, record[:volume]
-    assert_equal({ triangles: [:native_triangle], lines: [] }, record[:geometry])
+    assert_equal 0.001, record[:volume]
+    assert_equal 0.002314, record[:native_volume]
+    assert_equal 0.001, record[:sketchup_volume]
+    assert_equal({ triangles: [:sketchup_triangle], lines: [] }, record[:geometry])
     assert_equal 'modeling', record[:native_type]
     assert_equal paths.sort.join(':'), record[:pair_key]
-    assert_equal :record, calls.last.first
+  end
+
+  def test_native_modeling_overlap_candidate_rejected_by_sketchup_is_not_reported
+    calls = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      modeling_solids = modeling_contexts.select { |context| context[:leaf] && context[:solid] }
+      @test_overlap_key = modeling_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
+      { modeling: modeling_solids.length, rm: rm_contexts.length }
+    end
+    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:progress) do
+      { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
+    end
+    overlap_inspector.define_singleton_method(:begin_verification_session) { |_contexts, _target| true }
+    overlap_inspector.define_singleton_method(:verify_candidate) do |type, key, _first, _second, _target, _parent|
+      calls << [:verify, type, key]
+      {
+        ok: true,
+        overlap: false,
+        native_volume: 8.16e-14,
+        sketchup_volume: 0.0,
+        volume: 0.0,
+        geometry: nil
+      }
+    end
+    overlap_inspector.define_singleton_method(:end_verification_session) { true }
+    overlap_inspector.define_singleton_method(:release_solid_pools) { true }
+    overlap_inspector.define_singleton_method(:clear_session) { true }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
+    first = group('First', entities: [entity('Face')], solid: true)
+    second = group('Second', entities: [entity('Face')], solid: true)
+    root = group('Modeling', entities: [first, second])
+
+    result = inspector.inspect(root, [], ['solid_overlap'])
+
+    assert_equal 0, result[:rules].first[:count]
+    assert_equal 0, result[:issue_count]
+    assert_equal 'modeling', calls.first[1]
+  end
+
+  def test_native_rm_overlap_candidate_is_confirmed_by_same_sketchup_stage
+    calls = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      rm_solids = rm_contexts.select { |context| context[:leaf] && context[:solid] }
+      @test_overlap_key = rm_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
+      { modeling: modeling_contexts.length, rm: rm_solids.length }
+    end
+    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:progress) do
+      { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
+    end
+    overlap_inspector.define_singleton_method(:begin_verification_session) { |_contexts, _target| true }
+    overlap_inspector.define_singleton_method(:verify_candidate) do |type, key, _first, _second, _target, _parent|
+      calls << [:verify, type, key]
+      {
+        ok: true,
+        overlap: true,
+        native_volume: 0.002,
+        sketchup_volume: 0.001,
+        volume: 0.001,
+        geometry: { triangles: [:rm_intersection], lines: [] }
+      }
+    end
+    overlap_inspector.define_singleton_method(:end_verification_session) { true }
+    overlap_inspector.define_singleton_method(:release_solid_pools) { true }
+    overlap_inspector.define_singleton_method(:clear_session) { true }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
+    first = group('RM First', entities: [entity('Face')], solid: true)
+    second = group('RM Second', entities: [entity('Face')], solid: true)
+    root = group('RM', entities: [first, second])
+
+    result = inspector.inspect(root, [], ['solid_overlap'], 'rm')
+
+    assert_equal 1, result[:rules].first[:count]
+    assert_equal 'rm', calls.first[1]
+  end
+
+  def test_native_rm_modeling_candidate_is_confirmed_by_same_sketchup_stage
+    calls = []
+    overlap_inspector = Object.new
+    overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      modeling_solids = modeling_contexts.select { |context| context[:leaf] && context[:solid] }
+      rm_solids = rm_contexts.select { |context| context[:leaf] && context[:solid] }
+      @test_overlap_key = [modeling_solids.first[:persistent_id_path], rm_solids.first[:persistent_id_path]].map(&:to_s).sort.join(':')
+      { modeling: modeling_solids.length, rm: rm_solids.length }
+    end
+    overlap_inspector.define_singleton_method(:start_check) { |_type| true }
+    overlap_inspector.define_singleton_method(:progress) do
+      { current: 1, total: 1, running: false, completed: true, overlap_keys: [@test_overlap_key] }
+    end
+    overlap_inspector.define_singleton_method(:begin_verification_session) { |_contexts, _target| true }
+    overlap_inspector.define_singleton_method(:verify_candidate) do |type, key, _first, _second, _target, _parent|
+      calls << [:verify, type, key]
+      {
+        ok: true,
+        overlap: true,
+        native_volume: 0.002,
+        sketchup_volume: 0.001,
+        volume: 0.001,
+        geometry: { triangles: [:cross_intersection], lines: [] }
+      }
+    end
+    overlap_inspector.define_singleton_method(:end_verification_session) { true }
+    overlap_inspector.define_singleton_method(:release_solid_pools) { true }
+    overlap_inspector.define_singleton_method(:clear_session) { true }
+
+    catalog = Object.new
+    catalog.define_singleton_method(:normalize_building_type) { |_type| 'subway' }
+    catalog.define_singleton_method(:rm_kind) { |_tag, building_type:| building_type && :door }
+    catalog.define_singleton_method(:modeling_kind) { |_tag, building_type:| building_type && :structure }
+
+    inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector, -> { catalog })
+    rm_solid = group('RM Solid', entities: [entity('Face')], solid: true)
+    modeling_solid = group('Modeling Solid', entities: [entity('Face')], solid: true)
+    rm_root = group('RM', entities: [rm_solid])
+    modeling_root = group('Modeling', entities: [modeling_solid])
+
+    result = inspector.inspect(
+      rm_root,
+      [],
+      ['rm_modeling_overlap'],
+      'rm',
+      'all',
+      modeling_root,
+      [],
+      'subway'
+    )
+
+    assert_equal 1, result[:rules].first[:count]
+    assert_equal 'modeling_rm', calls.first[1]
   end
 
   private
