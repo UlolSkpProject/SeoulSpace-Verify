@@ -22,6 +22,7 @@ end
 module SeoulSpaceVerify
   class ModelingInspector
     MAX_DETAILS_PER_RULE = 200
+    DEFAULT_OVERLAP_DIAMETER_TOLERANCE_INCHES = 1.0e-5
     TAG_FORMAT_PATTERN = /\A(?<floor>[FB]\d{2}[FB]\d{2})_(?<major>[A-Z0-9]+)_(?<minor>[A-Z0-9]+(?:_[A-Z0-9]+)*)\z/i.freeze
 
     class InspectionSession
@@ -463,6 +464,7 @@ module SeoulSpaceVerify
       reference_root = nil,
       reference_ancestor_path = [],
       building_type = 'subway',
+      overlap_diameter_tolerance_inches: DEFAULT_OVERLAP_DIAMETER_TOLERANCE_INCHES,
       adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
       adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
     )
@@ -475,6 +477,7 @@ module SeoulSpaceVerify
         reference_root,
         reference_ancestor_path,
         building_type,
+        overlap_diameter_tolerance_inches: overlap_diameter_tolerance_inches,
         adjacency_length_tolerance: adjacency_length_tolerance,
         adjacency_normal_tolerance: adjacency_normal_tolerance
       )
@@ -494,6 +497,7 @@ module SeoulSpaceVerify
       reference_root = nil,
       reference_ancestor_path = [],
       building_type = 'subway',
+      overlap_diameter_tolerance_inches: DEFAULT_OVERLAP_DIAMETER_TOLERANCE_INCHES,
       adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
       adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
     )
@@ -501,6 +505,10 @@ module SeoulSpaceVerify
       finish_adjacency_session if @adjacency_session_started
       @inspection_type = inspection_type.to_s == 'rm' ? 'rm' : 'modeling'
       @overlap_scope = overlap_scope.to_s == 'visible' ? 'visible' : 'all'
+      @overlap_diameter_tolerance_inches = Float(overlap_diameter_tolerance_inches)
+      unless @overlap_diameter_tolerance_inches.finite? && @overlap_diameter_tolerance_inches.positive?
+        raise ArgumentError, 'Overlap diameter tolerance must be finite and positive.'
+      end
       @active_rule_ids = normalize_rule_ids(enabled_rule_ids)
       @rules = build_rules
       @material_transparency = MaterialTransparencyCache.new
@@ -1101,7 +1109,7 @@ module SeoulSpaceVerify
       end
 
       unless @active_native_check == type
-        @solid_overlap_inspector.start_check(type)
+        @solid_overlap_inspector.start_check(type, @overlap_diameter_tolerance_inches)
         @active_native_check = type
       end
       progress = @solid_overlap_inspector.progress
