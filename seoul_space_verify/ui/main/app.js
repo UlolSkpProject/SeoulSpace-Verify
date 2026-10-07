@@ -1087,6 +1087,7 @@
     if (isUnusedItemsCheck(check)) return unusedItemsCheckMarkup(check);
 
     var passed = check.count === 0;
+    if (passed && check.id.indexOf('door_contact_') === 0) return '';
     var warning = !passed && check.severity === 'warning';
     var details = check.id === 'edge_material' ? '' : issueListMarkup(check, passed);
     var collapsible = details !== '';
@@ -1179,8 +1180,10 @@
       button = '<button id="disable-soft-edges-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 해제</button>';
     } else if (!passed && check.id === 'unnecessary_edge') {
       button = '<button id="remove-unnecessary-edges-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>일괄 제거</button>';
-    } else if (!passed && check.id.indexOf('door_contact_') === 0) {
-      button = '<button class="primary-button compact attempt-door-adjacency-repair-button" data-card-action="true" type="button"' + disabled + '>일괄 자동수정 시도</button>';
+    } else if (!passed && check.id.indexOf('door_contact_') === 0 &&
+        Array.isArray(check.repairable_entity_ids) && check.repairable_entity_ids.length) {
+      button = '<button class="primary-button compact attempt-door-adjacency-repair-button" data-card-action="true" data-entity-ids="' +
+        escapeHtml(JSON.stringify(check.repairable_entity_ids.map(String))) + '" type="button"' + disabled + '>일괄 자동수정 시도</button>';
     } else if (!passed && check.id === 'disconnected_solid') {
       button = '<button id="split-all-disconnected-solids-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 분리</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
@@ -1549,6 +1552,9 @@
     }
 
     if (issue.code.indexOf('door_contact_') === 0) {
+      if (issue.repairable !== true) {
+        return '<span class="issue-action-note">수동 수정</span>';
+      }
       return '<button class="primary-button compact attempt-door-adjacency-repair-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>자동 수정 시도</button>';
     }
 
@@ -1757,6 +1763,18 @@
     });
     elements.ruleList.querySelectorAll('.attempt-door-adjacency-repair-button').forEach(function (button) {
       button.addEventListener('click', function () {
+        var entityIds = [];
+        if (button.hasAttribute('data-entity-id')) {
+          entityIds = [button.getAttribute('data-entity-id')];
+        } else if (button.hasAttribute('data-entity-ids')) {
+          try {
+            entityIds = JSON.parse(button.getAttribute('data-entity-ids')).map(String);
+          } catch (_error) {
+            entityIds = [];
+          }
+        }
+        if (!entityIds.length) return;
+
         button.disabled = true;
         startActionProgress(button);
         var tolerance = doorOverlapToleranceForType(activeInspectionType);
@@ -1764,7 +1782,7 @@
           activeInspectionType,
           tolerance.value,
           tolerance.unit,
-          button.hasAttribute('data-entity-id') ? [button.getAttribute('data-entity-id')] : []
+          entityIds
         );
       });
     });
