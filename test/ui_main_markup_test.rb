@@ -515,6 +515,15 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'id="attempt-door-adjacency-repair-button"'
     assert_includes script, '>자동 수정 시도</button>'
     assert_includes script, 'global.sketchup.attemptDoorAdjacencyRepair('
+    assert_includes script, "check.id === 'disconnected_solid'"
+    assert_includes script, 'id="split-all-disconnected-solids-button"'
+    assert_includes script, '>일괄 분리</button>'
+    assert_includes script, 'class="primary-button compact split-disconnected-solid-button"'
+    assert_includes script, '>분리</button>'
+    assert_includes script, 'global.sketchup.splitDisconnectedSolid('
+    assert_includes script, 'global.sketchup.splitAllDisconnectedSolids(activeInspectionType);'
+    assert_includes dialog, "dlg.add_action_callback('splitDisconnectedSolid')"
+    assert_includes dialog, "dlg.add_action_callback('splitAllDisconnectedSolids')"
     assert_includes dialog, "dlg.add_action_callback('disableSoftEdges')"
     assert_includes dialog, "dlg.add_action_callback('removeUnnecessaryEdges')"
     assert_includes dialog, "dlg.add_action_callback('attemptDoorAdjacencyRepair')"
