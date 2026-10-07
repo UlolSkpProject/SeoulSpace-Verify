@@ -1714,6 +1714,11 @@ class ModelingInspectorTest < Minitest::Test
 
       { adjacent_count: 1, door_face_set_count: 2 }
     end
+    door_inspector.define_singleton_method(:repairable_door_entity_ids) do |doors, rooms|
+      raise 'repair target missing' unless rooms.length == 1
+
+      doors.map { |door| door.dig(:context, :group, :persistent_id).to_s }
+    end
     door_inspector.define_singleton_method(:clear_session) { calls << :clear }
     inspector = SeoulSpaceVerify::ModelingInspector.new(
       SeoulSpaceVerify::SolidOverlapInspector.new,
@@ -1741,6 +1746,8 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal %i[start clear], calls
     assert_equal 'door_contact_one_rm_multiple_face_sets', item[:code]
     assert_equal invalid_door.persistent_id, item[:entity_id]
+    assert item[:repairable]
+    assert_equal [invalid_door.persistent_id], check[:repairable_entity_ids]
   end
 
   def test_native_overlap_is_polled_then_confirmed_by_sketchup_and_cached
