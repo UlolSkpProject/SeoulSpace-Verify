@@ -114,6 +114,21 @@ class ModelingMaterialServiceTest < Minitest::Test
     assert_equal 0, @service.remove_back_material_entity(face)
   end
 
+  def test_copies_front_material_to_missing_back_material_only
+    front = Object.new
+    face = entity('Face', material: front)
+    painted = entity('Face', material: :other_front, back_material: :existing_back)
+    unpainted = entity('Face')
+
+    assert_equal 1, @service.copy_front_material_to_back_entity(face)
+    assert_same front, face.back_material
+    assert_equal 0, @service.copy_front_material_to_back_entity(face)
+    assert_equal 0, @service.copy_front_material_to_back_entity(painted)
+    assert_equal :existing_back, painted.back_material
+    assert_equal 0, @service.copy_front_material_to_back_entity(unpainted)
+    assert_nil unpainted.back_material
+  end
+
   def test_group_material_inheritance_flows_through_unpainted_groups_and_respects_overrides
     material_1 = Object.new
     material_2 = Object.new
