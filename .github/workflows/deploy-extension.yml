@@ -32,5 +32,6 @@ jobs:
       distribution: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.distribution || '' }}
       category: SeoulSpace
       release_note_url: "https://github.com/UlolSkpProject/SeoulSpace-Verify/releases"
+      native_so_only: true
     secrets:
       DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
