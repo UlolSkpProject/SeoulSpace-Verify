@@ -760,7 +760,7 @@ module SeoulSpaceVerify
       end
     end
 
-    def repair_door_adjacency(root, ancestor_path, building_type, length_tolerance)
+    def repair_door_adjacency(root, ancestor_path, building_type, length_tolerance, door_entity_ids = nil)
       contexts = []
       collect_group_contexts(
         root,
@@ -779,7 +779,8 @@ module SeoulSpaceVerify
         rm_solid_group_contexts(contexts),
         catalog: catalog,
         building_type: normalized_building_type,
-        length_tolerance: length_tolerance
+        length_tolerance: length_tolerance,
+        door_entity_ids: door_entity_ids
       )
     end
 

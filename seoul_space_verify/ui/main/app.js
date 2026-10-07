@@ -1180,7 +1180,7 @@
     } else if (!passed && check.id === 'unnecessary_edge') {
       button = '<button id="remove-unnecessary-edges-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>일괄 제거</button>';
     } else if (!passed && check.id.indexOf('door_contact_') === 0) {
-      button = '<button class="primary-button compact attempt-door-adjacency-repair-button" data-card-action="true" type="button"' + disabled + '>자동 수정 시도</button>';
+      button = '<button class="primary-button compact attempt-door-adjacency-repair-button" data-card-action="true" type="button"' + disabled + '>일괄 자동수정 시도</button>';
     } else if (!passed && check.id === 'disconnected_solid') {
       button = '<button id="split-all-disconnected-solids-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 분리</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
@@ -1548,6 +1548,10 @@
       return '<button class="primary-button compact cleanup-tag-merge-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>정리</button>';
     }
 
+    if (issue.code.indexOf('door_contact_') === 0) {
+      return '<button class="primary-button compact attempt-door-adjacency-repair-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>자동 수정 시도</button>';
+    }
+
     return '';
   }
 
@@ -1759,7 +1763,8 @@
         global.sketchup.attemptDoorAdjacencyRepair(
           activeInspectionType,
           tolerance.value,
-          tolerance.unit
+          tolerance.unit,
+          button.hasAttribute('data-entity-id') ? [button.getAttribute('data-entity-id')] : []
         );
       });
     });

@@ -520,8 +520,12 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'global.sketchup.removeUnnecessaryEdges(activeInspectionType);'
     assert_includes script, "check.id.indexOf('door_contact_') === 0"
     assert_includes script, 'class="primary-button compact attempt-door-adjacency-repair-button"'
+    assert_includes script, "if (issue.code.indexOf('door_contact_') === 0) {"
+    assert_includes script, %q{data-entity-id="' + escapeHtml(String(issue.entity_id))}
+    assert_includes script, '>일괄 자동수정 시도</button>'
     assert_includes script, '>자동 수정 시도</button>'
     assert_includes script, 'global.sketchup.attemptDoorAdjacencyRepair('
+    assert_includes script, "button.hasAttribute('data-entity-id') ? [button.getAttribute('data-entity-id')] : []"
     assert_includes script, "check.id === 'disconnected_solid'"
     assert_includes script, 'id="split-all-disconnected-solids-button"'
     assert_includes script, '>일괄 분리</button>'
@@ -534,6 +538,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes dialog, "dlg.add_action_callback('disableSoftEdges')"
     assert_includes dialog, "dlg.add_action_callback('removeUnnecessaryEdges')"
     assert_includes dialog, "dlg.add_action_callback('attemptDoorAdjacencyRepair')"
+    assert_includes dialog, 'entity_ids = nil|'
+    assert_includes dialog, 'attempt_door_adjacency_repair(inspection_type, tolerance, unit, entity_ids)'
     refute_includes script, 'Soften Coplanar'
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
     assert_includes dialog, "dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|"

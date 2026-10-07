@@ -487,26 +487,44 @@ module SeoulSpaceVerify
       end
     end
 
-    def attempt_door_adjacency_repair(inspection_type, tolerance, unit)
+    def attempt_door_adjacency_repair(inspection_type, tolerance, unit, door_entity_ids = nil)
       type = normalize_inspection_type(inspection_type || @inspection_type)
       return selection_error('Door 자동 수정은 RM 검사에서만 사용할 수 있습니다.') unless type == 'rm'
+      return selection_error('검사가 완료된 후 Door를 수정하세요.') if @inspection_session
 
       length_tolerance = door_tolerance_inches(tolerance, unit, Sketchup.active_model)
       @inspection_adjacency_tolerances[type] = length_tolerance
-      perform_model_operation(
-        'Attempt Door Adjacency Repair',
-        type,
-        'Door',
-        rerun_rule_ids: ['door_contact']
-      ) do |root|
-        result = @inspector.repair_door_adjacency(
-          root,
-          inspected_ancestor_path,
-          @inspection_building_types[type],
-          length_tolerance
-        )
-        result.merge(message: door_repair_message(result))
-      end
+      invalidate_targets(Sketchup.active_model)
+      context = activate_inspection_context(type)
+      return context unless context[:ok]
+
+      root = @inspected_root
+      return selection_error("먼저 #{inspection_label} Group 검사를 실행하세요.") unless valid_entity?(root)
+
+      model = Sketchup.active_model
+      return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
+
+      overlay_service.clear
+      focus_service.restore
+      result = @inspector.repair_door_adjacency(
+        root,
+        inspected_ancestor_path,
+        @inspection_building_types[type],
+        length_tolerance,
+        door_entity_ids
+      )
+      inspection = rerun_inspection(root, ['door_contact'])
+      {
+        ok: true,
+        inspection: inspection,
+        partial_inspection: true,
+        message: door_repair_message(result)
+      }.merge(result)
+    rescue StandardError => e
+      {
+        ok: false,
+        message: "Door 수정 중 오류가 발생했습니다: #{e.message}"
+      }
     end
 
     def remove_bounding_box_materials(inspection_type = nil)
@@ -1042,9 +1060,11 @@ module SeoulSpaceVerify
       repaired = result.fetch(:repaired_doors, 0).to_i
       moved = result.fetch(:moved_faces, 0).to_i
       skipped_locked = result.fetch(:skipped_locked, 0).to_i
+      failed = result.fetch(:failed_doors, 0).to_i
       message = "Door #{repaired}개에서 Face #{moved}개 자동 수정을 시도했습니다."
       skips = []
       skips << "잠긴 Door #{skipped_locked}개" if skipped_locked.positive?
+      skips << "오류 Door #{failed}개" if failed.positive?
       skips.empty? ? message : "#{message} #{skips.join(', ')}는 제외했습니다."
     end
 

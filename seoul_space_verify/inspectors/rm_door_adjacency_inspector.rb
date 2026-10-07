@@ -99,22 +99,25 @@ module SeoulSpaceVerify
       }
     end
 
-    def repair_near_misses(contexts, catalog:, building_type:, length_tolerance: ADJACENCY_TOLERANCE)
+    def repair_near_misses(
+      contexts,
+      catalog:,
+      building_type:,
+      length_tolerance: ADJACENCY_TOLERANCE,
+      door_entity_ids: nil
+    )
       base_tolerance = valid_tolerance(length_tolerance, 'length_tolerance')
       return empty_repair_result if base_tolerance.zero?
 
       classified = classified_entries(contexts, catalog, building_type)
       doors = classified.select { |entry| entry[:kind] == :door }
+      requested_ids = Array(door_entity_ids).map(&:to_s).reject(&:empty?).uniq
+      unless requested_ids.empty?
+        doors.select! { |entry| requested_ids.include?(entry_identifier(entry).to_s) }
+      end
       rooms = classified.reject { |entry| %i[door window].include?(entry[:kind]) }
       repair_limit = repair_distance_limit
-      plans, skipped_locked = repair_plans(doors, rooms, base_tolerance, repair_limit)
-      moved_faces = apply_repair_plans(plans, repair_limit)
-      validate_repaired_doors!(plans)
-      {
-        repaired_doors: plans.map { |plan| plan.dig(:door, :context, :group) }.uniq.length,
-        moved_faces: moved_faces,
-        skipped_locked: skipped_locked
-      }
+      repair_doors_individually(doors, rooms, base_tolerance, repair_limit)
     ensure
       @length_tolerance = base_tolerance if base_tolerance
     end
@@ -168,7 +171,47 @@ module SeoulSpaceVerify
     end
 
     def empty_repair_result
-      { repaired_doors: 0, moved_faces: 0, skipped_locked: 0 }
+      { repaired_doors: 0, moved_faces: 0, skipped_locked: 0, failed_doors: 0, failures: [] }
+    end
+
+    def repair_doors_individually(doors, rooms, base_tolerance, repair_limit)
+      result = empty_repair_result
+      model = @model_provider.call
+      raise 'SketchUp model is not available.' unless model
+
+      Array(doors).each do |door|
+        operation_started = false
+        begin
+          plans, skipped_locked = repair_plans([door], rooms, base_tolerance, repair_limit)
+          result[:skipped_locked] += skipped_locked
+          next if plans.empty?
+
+          model.start_operation('Attempt Door Adjacency Repair', true)
+          operation_started = true
+          moved_faces = apply_repair_plans(plans, repair_limit)
+          validate_repaired_doors!(plans)
+          model.commit_operation
+          operation_started = false
+          result[:repaired_doors] += 1
+          result[:moved_faces] += moved_faces
+        rescue StandardError => e
+          model.abort_operation if operation_started && model.respond_to?(:abort_operation)
+          result[:failed_doors] += 1
+          result[:failures] << {
+            entity_id: entry_identifier(door),
+            message: e.message.to_s
+          }
+        end
+      end
+      result
+    end
+
+    def entry_identifier(entry)
+      group = entry.dig(:context, :group)
+      return group.persistent_id if group&.respond_to?(:persistent_id)
+      return group.entityID if group&.respond_to?(:entityID)
+
+      nil
     end
 
     def classified_entries(contexts, catalog, building_type)

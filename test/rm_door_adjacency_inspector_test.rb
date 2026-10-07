@@ -231,6 +231,52 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     assert_in_delta 0.0005, option[:maximum_distance], 1.0e-12
   end
 
+  def test_repair_rolls_back_only_failed_door_and_continues
+    model = door_repair_model
+    doors = [door_repair_entry(101), door_repair_entry(102)]
+    inspector = door_repair_test_inspector(model, doors, failing_id: 101)
+
+    result = inspector.repair_near_misses(
+      [],
+      catalog: Object.new,
+      building_type: 'subway',
+      length_tolerance: 0.001
+    )
+
+    assert_equal 1, result[:repaired_doors]
+    assert_equal 1, result[:moved_faces]
+    assert_equal 1, result[:failed_doors]
+    assert_equal 101, result[:failures].first[:entity_id]
+    assert_equal 'repair failed', result[:failures].first[:message]
+    assert_equal [
+      [:start, 'Attempt Door Adjacency Repair', true],
+      [:abort],
+      [:start, 'Attempt Door Adjacency Repair', true],
+      [:commit]
+    ], model.operations
+  end
+
+  def test_repair_can_target_one_door_by_entity_id
+    model = door_repair_model
+    doors = [door_repair_entry(201), door_repair_entry(202)]
+    inspector = door_repair_test_inspector(model, doors)
+
+    result = inspector.repair_near_misses(
+      [],
+      catalog: Object.new,
+      building_type: 'subway',
+      length_tolerance: 0.001,
+      door_entity_ids: ['202']
+    )
+
+    assert_equal 1, result[:repaired_doors]
+    assert_equal [202], inspector.instance_variable_get(:@tested_door_ids)
+    assert_equal [
+      [:start, 'Attempt Door Adjacency Repair', true],
+      [:commit]
+    ], model.operations
+  end
+
   def test_sweep_and_prune_only_returns_aabb_candidates
     door = entry('door', [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])
     touching = entry('touching', [1.0, 0.0, 0.0], [2.0, 1.0, 1.0])
@@ -346,6 +392,43 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
   end
 
   private
+
+  def door_repair_model
+    operations = []
+    Object.new.tap do |model|
+      model.define_singleton_method(:operations) { operations }
+      model.define_singleton_method(:start_operation) do |name, disable_ui|
+        operations << [:start, name, disable_ui]
+      end
+      model.define_singleton_method(:commit_operation) { operations << [:commit] }
+      model.define_singleton_method(:abort_operation) { operations << [:abort] }
+    end
+  end
+
+  def door_repair_entry(persistent_id)
+    group = Struct.new(:persistent_id).new(persistent_id)
+    { kind: :door, context: { group: group } }
+  end
+
+  def door_repair_test_inspector(model, doors, failing_id: nil)
+    inspector = SeoulSpaceVerify::RmDoorAdjacencyInspector.new(model_provider: -> { model })
+    inspector.instance_variable_set(:@tested_door_ids, [])
+    inspector.define_singleton_method(:classified_entries) { |_contexts, _catalog, _building_type| doors }
+    inspector.define_singleton_method(:repair_distance_limit) { 0.1 }
+    inspector.define_singleton_method(:repair_plans) do |selected_doors, _rooms, _base_tolerance, _repair_limit|
+      door = selected_doors.fetch(0)
+      @tested_door_ids << door.dig(:context, :group, :persistent_id)
+      [[{ door: door }], 0]
+    end
+    inspector.define_singleton_method(:apply_repair_plans) do |plans, _repair_limit|
+      persistent_id = plans.fetch(0).dig(:door, :context, :group, :persistent_id)
+      raise 'repair failed' if persistent_id == failing_id
+
+      1
+    end
+    inspector.define_singleton_method(:validate_repaired_doors!) { |_plans| true }
+    inspector
+  end
 
   def inspector_for_length_unit(length_unit)
     units = { 'UnitsOptions' => { 'LengthUnit' => length_unit } }
