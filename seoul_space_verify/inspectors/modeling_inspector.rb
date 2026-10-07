@@ -1851,6 +1851,15 @@ module SeoulSpaceVerify
 
     def inspect_door_contact(entry)
       summary = @rm_door_adjacency_inspector.contact_summary(entry)
+      if summary[:adjacent_count].to_i < 2 &&
+         @rm_door_adjacency_inspector.respond_to?(:repairable_door_entity_ids)
+        repairable_ids = @rm_door_adjacency_inspector.repairable_door_entity_ids(
+          [entry],
+          Array(entry[:repair_targets])
+        )
+        group = entry.dig(:context, :group)
+        summary[:repairable] = repairable_ids.include?(entity_identifier(group).to_s)
+      end
       inspect_door_contact_summary(entry, summary)
     end
 
@@ -1890,19 +1899,41 @@ module SeoulSpaceVerify
       result_table = results.each_with_object({}) do |(key, value), normalized|
         normalized[key.to_s] = value
       end
-      @door_adjacency_plan.fetch(:doors_by_key).each do |key, entry|
+      doors_by_key = @door_adjacency_plan.fetch(:doors_by_key)
+      targets_by_key = @door_adjacency_plan.fetch(:targets_by_key, {})
+      repairable_lookup = {}
+      if @rm_door_adjacency_inspector.respond_to?(:repairable_door_entity_ids)
+        repairable_doors = doors_by_key.filter_map do |key, entry|
+          value = result_table[key.to_s]
+          next unless value
+
+          contact_count = (value[:adjacent_count] || value['adjacent_count']).to_i
+          entry if contact_count < 2
+        end
+        repairable_lookup = @rm_door_adjacency_inspector.repairable_door_entity_ids(
+          repairable_doors,
+          targets_by_key.values
+        ).each_with_object({}) { |entity_id, lookup| lookup[entity_id.to_s] = true }
+      end
+
+      doors_by_key.each do |key, entry|
         raise "Native adjacency result is missing for #{key}." unless result_table.key?(key.to_s)
 
         value = result_table.fetch(key.to_s)
         contact_count = (value[:adjacent_count] || value['adjacent_count']).to_i
-        summary = { adjacent_count: contact_count, door_face_set_count: nil }
+        group = entry.dig(:context, :group)
+        summary = {
+          adjacent_count: contact_count,
+          door_face_set_count: nil,
+          repairable: repairable_lookup[entity_identifier(group).to_s] == true
+        }
         if contact_count == 1
           target_keys = Array(value[:adjacent_target_keys] || value['adjacent_target_keys']).map(&:to_s)
-          targets_by_key = @door_adjacency_plan.fetch(:targets_by_key, {})
           targets = target_keys.filter_map { |target_key| targets_by_key[target_key] }
           raise "Native adjacency target is missing for #{key}." unless targets.length == 1
 
-          summary = @rm_door_adjacency_inspector.contact_summary(entry, candidates: targets)
+          face_summary = @rm_door_adjacency_inspector.contact_summary(entry, candidates: targets)
+          summary[:door_face_set_count] = face_summary[:door_face_set_count]
         end
         inspect_door_contact_summary(entry, summary)
       end
@@ -1937,7 +1968,8 @@ module SeoulSpaceVerify
         context[:path],
         message,
         focus_path: context[:instance_path],
-        display_path: context[:path].join(' / ')
+        display_path: context[:path].join(' / '),
+        repairable: contact_count < 2 && summary[:repairable] == true
       )
     end
 
@@ -2939,7 +2971,8 @@ module SeoulSpaceVerify
       focus_path: nil,
       display_path: nil,
       tag_badges: nil,
-      placements: nil
+      placements: nil,
+      repairable: nil
     )
       rule = @rules.fetch(rule_id)
       rule[:count] += 1
@@ -2949,6 +2982,12 @@ module SeoulSpaceVerify
       entity_id = entity_identifier(entity)
       detail_rule[:entity_ids] ||= []
       detail_rule[:entity_ids] << entity_id unless detail_rule[:entity_ids].include?(entity_id)
+      if repairable == true
+        detail_rule[:repairable_entity_ids] ||= []
+        unless detail_rule[:repairable_entity_ids].include?(entity_id)
+          detail_rule[:repairable_entity_ids] << entity_id
+        end
+      end
       return if detail_rule[:show_details] == false
 
       if detail_rule[:items].length >= MAX_DETAILS_PER_RULE
@@ -2965,6 +3004,7 @@ module SeoulSpaceVerify
         focus_pid_path: persistent_id_path(focus_path)
       }
       item[:tag_badges] = tag_badges if tag_badges && !tag_badges.empty?
+      item[:repairable] = repairable unless repairable.nil?
       attach_placements(item, placements)
       detail_rule[:items] << item
     end
