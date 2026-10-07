@@ -127,6 +127,9 @@ module SeoulSpaceVerify
         dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|
           material_action(@application.remove_all_back_face_materials(inspection_type, entity_ids))
         end
+        dlg.add_action_callback('copyMissingBackFaceMaterialsFromFront') do |_context, inspection_type, entity_ids|
+          material_action(@application.copy_missing_back_face_materials_from_front(inspection_type, entity_ids))
+        end
         dlg.add_action_callback('inheritGroupMaterial') do |_context, entity_id, inspection_type|
           material_action(@application.inherit_group_material(entity_id, inspection_type))
         end
