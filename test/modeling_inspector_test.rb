@@ -891,6 +891,7 @@ class ModelingInspectorTest < Minitest::Test
     refute_includes codes, 'annotation'
 
     edge_check = rules.fetch('edge')[:checks].find { |check| check[:id] == 'edge_material' }
+    assert_equal 'warning', edge_check[:severity]
     assert_equal 0, edge_check[:count]
     assert_empty edge_check[:items]
 
@@ -967,6 +968,10 @@ class ModelingInspectorTest < Minitest::Test
     refute_includes check_ids, 'back_face_material'
     assert_equal 1, material[:count]
     assert_equal 1, missing_check[:count]
+    assert_equal 'warning', missing_check[:severity]
+    assert result[:passed]
+    assert_equal 0, result[:error_count]
+    assert_equal 1, result[:warning_count]
     assert_equal root.persistent_id, missing_check[:items].first[:entity_id]
     assert_equal [missing_back.persistent_id], missing_check[:items].first[:entity_ids]
     assert_equal root.persistent_id.to_s, missing_check[:items].first[:focus_pid_path]
