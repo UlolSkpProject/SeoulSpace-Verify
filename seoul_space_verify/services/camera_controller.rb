@@ -329,14 +329,11 @@ module SeoulSpaceVerify
     def copy_camera(camera)
       return @camera_factory.call(camera) if @camera_factory
 
-      copy = Sketchup::Camera.new(
-        camera.eye,
-        camera.target,
-        camera.up,
-        camera.perspective?,
-        camera.fov
-      )
-      if !camera.perspective? && copy.respond_to?(:height=)
+      perspective = camera.perspective?
+      arguments = [camera.eye, camera.target, camera.up, perspective]
+      arguments << camera.fov if perspective
+      copy = Sketchup::Camera.new(*arguments)
+      if !perspective && copy.respond_to?(:height=)
         height = positive_camera_height(camera)
         copy.height = height if height
       end
