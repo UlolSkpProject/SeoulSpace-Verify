@@ -16,6 +16,14 @@ module SeoulSpaceVerify
       1
     end
 
+    def copy_front_material_to_back_entity(face)
+      return 0 unless face && entity_type(face) == 'Face'
+      return 0 if back_material?(face) || !material?(face)
+
+      face.back_material = face.material
+      1
+    end
+
     def inherit_group_material(root, entity_id)
       group = find_entity(root, entity_id, {})
       return empty_inheritance_result unless group && entity_type(group) == 'Group'
