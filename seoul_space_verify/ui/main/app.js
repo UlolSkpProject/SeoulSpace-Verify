@@ -2142,6 +2142,19 @@
     elements.targetChecks.forEach(function (input) {
       input.addEventListener('change', updateInspectionOptions);
     });
+    document.querySelectorAll('.inspection-option:not(label)').forEach(function (row) {
+      row.addEventListener('click', function (event) {
+        if (inspectionRunning) return;
+
+        var target = event.target instanceof Element ? event.target : null;
+        if (target && target.closest('input, label, select, button, a, .duration-tooltip')) return;
+
+        var checkbox = row.querySelector('input[data-inspection-rule]');
+        if (!checkbox || checkbox.disabled) return;
+
+        checkbox.click();
+      });
+    });
     elements.inspect.addEventListener('click', function () {
       if (elements.inspect.classList.contains('selection-required')) {
         focusBuildingType();
