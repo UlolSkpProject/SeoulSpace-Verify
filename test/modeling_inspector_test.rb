@@ -972,6 +972,7 @@ class ModelingInspectorTest < Minitest::Test
     assert result[:passed]
     assert_equal 0, result[:error_count]
     assert_equal 1, result[:warning_count]
+    assert_equal [missing_back.persistent_id], missing_check[:entity_ids]
     assert_equal root.persistent_id, missing_check[:items].first[:entity_id]
     assert_equal [missing_back.persistent_id], missing_check[:items].first[:entity_ids]
     assert_equal root.persistent_id.to_s, missing_check[:items].first[:focus_pid_path]
