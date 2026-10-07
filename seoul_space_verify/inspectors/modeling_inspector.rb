@@ -869,6 +869,9 @@ module SeoulSpaceVerify
 
     def assign_untagged_layer(group)
       model = group.model if group.respond_to?(:model)
+      if !model && defined?(Sketchup) && Sketchup.respond_to?(:active_model)
+        model = Sketchup.active_model
+      end
       layers = model.layers if model&.respond_to?(:layers)
       untagged = layers[0] if layers&.respond_to?(:[])
       group.layer = untagged if untagged && group.respond_to?(:layer=)
