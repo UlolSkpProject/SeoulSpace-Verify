@@ -88,13 +88,12 @@ module SeoulSpaceVerify
       doors = classified.select { |entry| entry[:kind] == :door }
       rooms = classified.reject { |entry| %i[door window].include?(entry[:kind]) }
       repair_limit = repair_distance_limit
-      plans, skipped_shared, skipped_locked = repair_plans(doors, rooms, base_tolerance, repair_limit)
+      plans, skipped_locked = repair_plans(doors, rooms, base_tolerance, repair_limit)
       moved_faces = apply_repair_plans(plans, repair_limit)
       validate_repaired_doors!(plans)
       {
         repaired_doors: plans.map { |plan| plan.dig(:door, :context, :group) }.uniq.length,
         moved_faces: moved_faces,
-        skipped_shared: skipped_shared,
         skipped_locked: skipped_locked
       }
     ensure
@@ -150,7 +149,7 @@ module SeoulSpaceVerify
     end
 
     def empty_repair_result
-      { repaired_doors: 0, moved_faces: 0, skipped_shared: 0, skipped_locked: 0 }
+      { repaired_doors: 0, moved_faces: 0, skipped_locked: 0 }
     end
 
     def classified_entries(contexts, catalog, building_type)
@@ -175,7 +174,6 @@ module SeoulSpaceVerify
       @length_tolerance = base_tolerance
 
       plans = []
-      skipped_shared = 0
       skipped_locked = 0
       doors.each do |door|
         candidates = candidates_by_door[door.object_id]
@@ -185,11 +183,6 @@ module SeoulSpaceVerify
           skipped_locked += 1
           next
         end
-        if shared_component_context?(door[:context])
-          skipped_shared += 1
-          next
-        end
-
         needed = 2 - current_count
         options = candidates.filter_map do |room|
           next if adjacent_snapshots?(door[:snapshot], room[:snapshot])
@@ -199,7 +192,7 @@ module SeoulSpaceVerify
         selected = select_repair_options(options, needed)
         plans.concat(selected)
       end
-      [plans, skipped_shared, skipped_locked]
+      [plans, skipped_locked]
     end
 
     def best_repair_option(door, room, base_tolerance, repair_limit)
@@ -281,14 +274,6 @@ module SeoulSpaceVerify
     def locked_context?(context)
       group = context[:group]
       group.respond_to?(:locked?) && group.locked?
-    end
-
-    def shared_component_context?(context)
-      group = context[:group]
-      return false unless group.respond_to?(:typename) && group.typename.to_s == 'ComponentInstance'
-
-      definition = group.definition if group.respond_to?(:definition)
-      definition&.respond_to?(:instances) && definition.instances.length > 1
     end
 
     def face_plane_distances(points, normal, plane_point)

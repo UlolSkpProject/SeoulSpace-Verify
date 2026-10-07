@@ -1427,7 +1427,7 @@ class ApplicationTest < Minitest::Test
     rerun_options = nil
     inspector.define_singleton_method(:repair_door_adjacency) do |root, path, building_type, tolerance|
       repair_arguments = [root, path, building_type, tolerance]
-      { repaired_doors: 1, moved_faces: 1, skipped_shared: 0, skipped_locked: 0 }
+      { repaired_doors: 1, moved_faces: 1, skipped_locked: 0 }
     end
     inspector.define_singleton_method(:inspect) do |*_arguments, **options|
       rerun_rule_ids = _arguments[2]

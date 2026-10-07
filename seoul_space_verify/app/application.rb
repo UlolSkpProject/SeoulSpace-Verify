@@ -1041,11 +1041,9 @@ module SeoulSpaceVerify
     def door_repair_message(result)
       repaired = result.fetch(:repaired_doors, 0).to_i
       moved = result.fetch(:moved_faces, 0).to_i
-      skipped_shared = result.fetch(:skipped_shared, 0).to_i
       skipped_locked = result.fetch(:skipped_locked, 0).to_i
       message = "Door #{repaired}개에서 Face #{moved}개 자동 수정을 시도했습니다."
       skips = []
-      skips << "공유 Component #{skipped_shared}개" if skipped_shared.positive?
       skips << "잠긴 Door #{skipped_locked}개" if skipped_locked.positive?
       skips.empty? ? message : "#{message} #{skips.join(', ')}는 제외했습니다."
     end
