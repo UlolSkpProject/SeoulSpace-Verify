@@ -1551,6 +1551,12 @@ h2 {
   gap: 6px;
 }
 
+.issue-action-note {
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 .issue-row:last-child {
   border-bottom: 0;
 }
