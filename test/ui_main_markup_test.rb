@@ -518,14 +518,21 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '>일괄 제거</button>'
     assert_includes script, 'global.sketchup.disableSoftEdges(activeInspectionType);'
     assert_includes script, 'global.sketchup.removeUnnecessaryEdges(activeInspectionType);'
+    assert_includes script, "if (passed && check.id.indexOf('door_contact_') === 0) return '';"
     assert_includes script, "check.id.indexOf('door_contact_') === 0"
+    assert_includes script, 'Array.isArray(check.repairable_entity_ids) && check.repairable_entity_ids.length'
     assert_includes script, 'class="primary-button compact attempt-door-adjacency-repair-button"'
+    assert_includes script, 'data-entity-ids="'
     assert_includes script, "if (issue.code.indexOf('door_contact_') === 0) {"
+    assert_includes script, 'issue.repairable !== true'
     assert_includes script, %q{data-entity-id="' + escapeHtml(String(issue.entity_id))}
     assert_includes script, '>일괄 자동수정 시도</button>'
     assert_includes script, '>자동 수정 시도</button>'
+    assert_includes script, '>수동 수정</span>'
     assert_includes script, 'global.sketchup.attemptDoorAdjacencyRepair('
-    assert_includes script, "button.hasAttribute('data-entity-id') ? [button.getAttribute('data-entity-id')] : []"
+    assert_includes script, "button.hasAttribute('data-entity-ids')"
+    assert_includes script, "JSON.parse(button.getAttribute('data-entity-ids')).map(String)"
+    assert_includes script, 'entityIds'
     assert_includes script, "check.id === 'disconnected_solid'"
     assert_includes script, 'id="split-all-disconnected-solids-button"'
     assert_includes script, '>일괄 분리</button>'
