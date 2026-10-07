@@ -99,6 +99,19 @@ module SeoulSpaceVerify
       }
     end
 
+    def repairable_door_entity_ids(doors, rooms)
+      base_tolerance = @length_tolerance
+      plans, = repair_plans(
+        Array(doors),
+        Array(rooms),
+        base_tolerance,
+        repair_distance_limit
+      )
+      plans.filter_map { |plan| entry_identifier(plan[:door]) }.map(&:to_s).uniq
+    ensure
+      @length_tolerance = base_tolerance if base_tolerance
+    end
+
     def repair_near_misses(
       contexts,
       catalog:,
@@ -390,7 +403,10 @@ module SeoulSpaceVerify
       end
 
       doors.map do |door|
-        door.merge(candidates: candidates_by_door[door[:context].object_id])
+        door.merge(
+          candidates: candidates_by_door[door[:context].object_id],
+          repair_targets: rooms
+        )
       end
     end
 
