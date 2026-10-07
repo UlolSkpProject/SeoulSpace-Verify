@@ -1581,7 +1581,10 @@ class ModelingInspectorTest < Minitest::Test
   end
 
   def test_door_contact_warns_unless_door_touches_exactly_two_non_door_window_rooms
-    counts = { 'Door 정상' => 2, 'Door 확인' => 1 }
+    summaries = {
+      'Door 정상' => { adjacent_count: 2, door_face_set_count: nil },
+      'Door 확인' => { adjacent_count: 1, door_face_set_count: 1 }
+    }
     prepared_contexts = nil
     door_inspector = Object.new
     door_inspector.define_singleton_method(:prepare) do |contexts, catalog:, building_type:|
@@ -1591,10 +1594,10 @@ class ModelingInspectorTest < Minitest::Test
 
       contexts.filter_map do |context|
         name = context[:group].name
-        { context: context, contact_count: counts.fetch(name) } if counts.key?(name)
+        { context: context, summary: summaries.fetch(name) } if summaries.key?(name)
       end
     end
-    door_inspector.define_singleton_method(:adjacent_count) { |entry| entry[:contact_count] }
+    door_inspector.define_singleton_method(:contact_summary) { |entry| entry[:summary] }
     inspector = SeoulSpaceVerify::ModelingInspector.new(
       SeoulSpaceVerify::SolidOverlapInspector.new,
       -> { format_only_tag_catalog },
@@ -1617,7 +1620,7 @@ class ModelingInspectorTest < Minitest::Test
 
     result = inspector.inspect(root, [], ['door_contact'], 'rm', 'all', nil, [], 'public')
     rule = result[:rules].fetch(0)
-    check = rule[:checks].fetch(0)
+    check = rule[:checks].find { |entry| entry[:id] == 'door_contact_one_rm_one_face_set' }
 
     assert result[:passed]
     assert_equal 1, result[:issue_count]
@@ -1625,10 +1628,58 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, result[:error_count]
     assert_equal 'door_contact', rule[:id]
     assert_equal 'warning', check[:severity]
-    assert_equal 'door_contact_count', check[:items].first[:code]
-    assert_equal 'Door(Door 확인)가 RM 1개와 접하고 있습니다.', check[:items].first[:message]
+    assert_equal 'door_contact_one_rm_one_face_set', check[:items].first[:code]
+    assert_equal 'Door(Door 확인)가 RM 1개와 한 Face 세트에서 접하고 있습니다.', check[:items].first[:message]
     assert_equal invalid_door.persistent_id, check[:items].first[:entity_id]
     assert prepared_contexts.all? { |context| context[:group].typename == 'Group' }
+  end
+
+  def test_door_contact_separates_no_room_and_three_or_more_rooms
+    summaries = {
+      'Door None' => { adjacent_count: 0, door_face_set_count: 0 },
+      'Door Excess' => { adjacent_count: 3, door_face_set_count: nil }
+    }
+    door_inspector = Object.new
+    door_inspector.define_singleton_method(:prepare) do |contexts, catalog:, building_type:|
+      raise 'catalog missing' unless catalog
+      raise 'wrong building type' unless building_type == 'public'
+
+      contexts.filter_map do |context|
+        summary = summaries[context[:group].name]
+        { context: context, summary: summary } if summary
+      end
+    end
+    door_inspector.define_singleton_method(:contact_summary) { |entry| entry[:summary] }
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      SeoulSpaceVerify::SolidOverlapInspector.new,
+      -> { format_only_tag_catalog },
+      door_inspector
+    )
+    no_room_door = group(
+      'Door None',
+      entities: [entity('Face')],
+      solid: true,
+      layer: FakeLayer.new(true, 'F01F01_RM_DR')
+    )
+    excess_room_door = group(
+      'Door Excess',
+      entities: [entity('Face')],
+      solid: true,
+      layer: FakeLayer.new(true, 'F01F01_RM_DR')
+    )
+    root = group('RM', entities: [no_room_door, excess_room_door])
+
+    result = inspector.inspect(root, [], ['door_contact'], 'rm', 'all', nil, [], 'public')
+    checks = result[:rules].fetch(0)[:checks].to_h { |check| [check[:id], check] }
+    none_item = checks.fetch('door_contact_none')[:items].first
+    excess_item = checks.fetch('door_contact_excess')[:items].first
+
+    assert_equal 2, result[:issue_count]
+    assert_equal 2, result[:warning_count]
+    assert_equal 'door_contact_none', none_item[:code]
+    assert_equal no_room_door.persistent_id, none_item[:entity_id]
+    assert_equal 'door_contact_excess', excess_item[:code]
+    assert_equal excess_room_door.persistent_id, excess_item[:entity_id]
   end
 
   def test_native_door_adjacency_is_polled_and_converted_to_existing_issue
@@ -1642,7 +1693,12 @@ class ModelingInspectorTest < Minitest::Test
       door_context = contexts.find { |context| context[:group].name == 'Door 확인' }
       key = door_context[:persistent_id_path]
       @test_key = key
-      { native: true, total: 1, doors_by_key: { key => { context: door_context, kind: :door } } }
+      {
+        native: true,
+        total: 1,
+        doors_by_key: { key => { context: door_context, kind: :door } },
+        targets_by_key: { 'target' => { context: {} } }
+      }
     end
     door_inspector.define_singleton_method(:native_plan?) { |value| value.is_a?(Hash) && value[:native] }
     door_inspector.define_singleton_method(:start_native_check) { calls << :start }
@@ -1652,6 +1708,11 @@ class ModelingInspectorTest < Minitest::Test
     end
     door_inspector.define_singleton_method(:native_results) do
       { @test_key => { adjacent_count: 1, adjacent_target_keys: ['target'] } }
+    end
+    door_inspector.define_singleton_method(:contact_summary) do |_entry, candidates:|
+      raise 'target missing' unless candidates.length == 1
+
+      { adjacent_count: 1, door_face_set_count: 2 }
     end
     door_inspector.define_singleton_method(:clear_session) { calls << :clear }
     inspector = SeoulSpaceVerify::ModelingInspector.new(
@@ -1670,12 +1731,15 @@ class ModelingInspectorTest < Minitest::Test
     session = inspector.begin_inspection(root, [], ['door_contact'], 'rm', 'all', nil, [], 'public')
     pending = session.advance
     completed = session.advance
-    item = completed[:inspection][:rules].first[:checks].first[:items].first
+    check = completed[:inspection][:rules].first[:checks].find do |entry|
+      entry[:id] == 'door_contact_one_rm_multiple_face_sets'
+    end
+    item = check[:items].first
 
     refute pending[:completed]
     assert completed[:completed]
     assert_equal %i[start clear], calls
-    assert_equal 'door_contact_count', item[:code]
+    assert_equal 'door_contact_one_rm_multiple_face_sets', item[:code]
     assert_equal invalid_door.persistent_id, item[:entity_id]
   end
 

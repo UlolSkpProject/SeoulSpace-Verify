@@ -1179,8 +1179,8 @@
       button = '<button id="disable-soft-edges-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 해제</button>';
     } else if (!passed && check.id === 'unnecessary_edge') {
       button = '<button id="remove-unnecessary-edges-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>일괄 제거</button>';
-    } else if (!passed && check.id === 'door_contact_count') {
-      button = '<button id="attempt-door-adjacency-repair-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>자동 수정 시도</button>';
+    } else if (!passed && check.id.indexOf('door_contact_') === 0) {
+      button = '<button class="primary-button compact attempt-door-adjacency-repair-button" data-card-action="true" type="button"' + disabled + '>자동 수정 시도</button>';
     } else if (!passed && check.id === 'disconnected_solid') {
       button = '<button id="split-all-disconnected-solids-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 분리</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
@@ -1367,7 +1367,7 @@
     }
     if (!path || isTagIssue(issue)) return null;
 
-    if (issue.code === 'door_contact_count') {
+    if (issue.code.indexOf('door_contact_') === 0) {
       return {
         visible_paths: [persistentIdPathAtDepth(path, 2)],
         selection_paths: [path],
@@ -1409,7 +1409,7 @@
   }
 
   function focusTitleForIssue(issue) {
-    if (issue.code === 'door_contact_count') return '클릭하여 해당 Door가 속한 층만 표시';
+    if (issue.code.indexOf('door_contact_') === 0) return '클릭하여 해당 Door가 속한 층만 표시';
     if (issue.code === 'reversed_face') return '클릭하여 해당 Solid를 표시하고 뒤집힌 Face 선택';
     if (issue.code === 'solid_overlap' || issue.code.indexOf('rm_modeling_overlap_') === 0) {
       return '클릭하여 두 Solid와 겹침 영역을 X-Ray로 표시';
@@ -1490,7 +1490,10 @@
       'tag_conflict',
       'tag_missing',
       'tag_merge_available',
-      'door_contact_count',
+      'door_contact_none',
+      'door_contact_one_rm_one_face_set',
+      'door_contact_one_rm_multiple_face_sets',
+      'door_contact_excess',
       'solid_overlap',
       'rm_modeling_overlap_error',
       'rm_modeling_overlap_warning'
@@ -1559,7 +1562,10 @@
       non_solid_leaf: 'NON-SOLID',
       disconnected_solid: '분리된 형상',
       reversed_face: 'REVERSED FACE',
-      door_contact_count: 'DOOR WARNING',
+      door_contact_none: 'DOOR · RM 없음',
+      door_contact_one_rm_one_face_set: 'DOOR · RM 1개',
+      door_contact_one_rm_multiple_face_sets: 'DOOR · 동일 RM 양면 접촉',
+      door_contact_excess: 'DOOR · RM 과다',
       solid_overlap: 'SOLID OVERLAP',
       rm_modeling_overlap_error: 'RM–MODELING ERROR',
       rm_modeling_overlap_warning: 'RM–MODELING WARNING',
@@ -1745,13 +1751,17 @@
     bindAction('remove-unnecessary-edges-button', function () {
       global.sketchup.removeUnnecessaryEdges(activeInspectionType);
     });
-    bindAction('attempt-door-adjacency-repair-button', function () {
-      var tolerance = doorOverlapToleranceForType(activeInspectionType);
-      global.sketchup.attemptDoorAdjacencyRepair(
-        activeInspectionType,
-        tolerance.value,
-        tolerance.unit
-      );
+    elements.ruleList.querySelectorAll('.attempt-door-adjacency-repair-button').forEach(function (button) {
+      button.addEventListener('click', function () {
+        button.disabled = true;
+        startActionProgress(button);
+        var tolerance = doorOverlapToleranceForType(activeInspectionType);
+        global.sketchup.attemptDoorAdjacencyRepair(
+          activeInspectionType,
+          tolerance.value,
+          tolerance.unit
+        );
+      });
     });
     bindAction('split-all-disconnected-solids-button', function () {
       global.sketchup.splitAllDisconnectedSolids(activeInspectionType);

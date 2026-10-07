@@ -518,8 +518,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '>일괄 제거</button>'
     assert_includes script, 'global.sketchup.disableSoftEdges(activeInspectionType);'
     assert_includes script, 'global.sketchup.removeUnnecessaryEdges(activeInspectionType);'
-    assert_includes script, "check.id === 'door_contact_count'"
-    assert_includes script, 'id="attempt-door-adjacency-repair-button"'
+    assert_includes script, "check.id.indexOf('door_contact_') === 0"
+    assert_includes script, 'class="primary-button compact attempt-door-adjacency-repair-button"'
     assert_includes script, '>자동 수정 시도</button>'
     assert_includes script, 'global.sketchup.attemptDoorAdjacencyRepair('
     assert_includes script, "check.id === 'disconnected_solid'"
@@ -626,16 +626,16 @@ class UIMainMarkupTest < Minitest::Test
   def test_door_warning_row_focuses_its_rm_floor
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
 
-    assert_includes script, "if (issue.code === 'door_contact_count') {"
+    assert_includes script, "if (issue.code.indexOf('door_contact_') === 0) {"
     assert_includes script, "visible_paths: [persistentIdPathAtDepth(path, 2)]"
     assert_includes script, "active_path: 'selection_parent'"
-    door_options = script[/if \(issue\.code === 'door_contact_count'\).*?\n    \}/m]
+    door_options = script[/if \(issue\.code\.indexOf\('door_contact_'\) === 0\).*?\n    \}/m]
     assert_includes door_options, "view: 'top'"
     assert_includes door_options, "zoom: 'selection'"
     assert_includes door_options, 'margin: 1.4'
     assert_includes door_options, "projection: 'parallel'"
     refute_includes door_options, 'frame_paths:'
-    assert_includes script, "if (issue.code === 'door_contact_count') return '클릭하여 해당 Door가 속한 층만 표시';"
+    assert_includes script, "if (issue.code.indexOf('door_contact_') === 0) return '클릭하여 해당 Door가 속한 층만 표시';"
   end
 
   def test_group_material_description_explains_face_inheritance

@@ -1261,8 +1261,41 @@ module SeoulSpaceVerify
 
       rules[:door_contact][:checks] = [
         {
-          id: 'door_contact_count',
-          title: 'Door 접촉 RM 개수',
+          id: 'door_contact_one_rm_one_face_set',
+          title: 'RM 1개 · Face 세트 1개',
+          description: '',
+          severity: 'warning',
+          count: 0,
+          truncated: false,
+          show_details: true,
+          entity_ids: [],
+          items: []
+        },
+        {
+          id: 'door_contact_one_rm_multiple_face_sets',
+          title: 'RM 1개 · Face 세트 2개 이상',
+          description: '',
+          severity: 'warning',
+          count: 0,
+          truncated: false,
+          show_details: true,
+          entity_ids: [],
+          items: []
+        },
+        {
+          id: 'door_contact_none',
+          title: '접촉 RM 없음',
+          description: '',
+          severity: 'warning',
+          count: 0,
+          truncated: false,
+          show_details: true,
+          entity_ids: [],
+          items: []
+        },
+        {
+          id: 'door_contact_excess',
+          title: '접촉 RM 3개 이상',
           description: '',
           severity: 'warning',
           count: 0,
@@ -1816,8 +1849,8 @@ module SeoulSpaceVerify
     end
 
     def inspect_door_contact(entry)
-      contact_count = @rm_door_adjacency_inspector.adjacent_count(entry)
-      inspect_door_contact_count(entry, contact_count)
+      summary = @rm_door_adjacency_inspector.contact_summary(entry)
+      inspect_door_contact_summary(entry, summary)
     end
 
     def native_adjacency_plan?(value)
@@ -1854,26 +1887,54 @@ module SeoulSpaceVerify
 
     def complete_native_adjacency(results)
       result_table = results.each_with_object({}) do |(key, value), normalized|
-        normalized[key.to_s] = (value[:adjacent_count] || value['adjacent_count']).to_i
+        normalized[key.to_s] = value
       end
       @door_adjacency_plan.fetch(:doors_by_key).each do |key, entry|
         raise "Native adjacency result is missing for #{key}." unless result_table.key?(key.to_s)
 
-        inspect_door_contact_count(entry, result_table.fetch(key.to_s))
+        value = result_table.fetch(key.to_s)
+        contact_count = (value[:adjacent_count] || value['adjacent_count']).to_i
+        summary = { adjacent_count: contact_count, door_face_set_count: nil }
+        if contact_count == 1
+          target_keys = Array(value[:adjacent_target_keys] || value['adjacent_target_keys']).map(&:to_s)
+          targets_by_key = @door_adjacency_plan.fetch(:targets_by_key, {})
+          targets = target_keys.filter_map { |target_key| targets_by_key[target_key] }
+          raise "Native adjacency target is missing for #{key}." unless targets.length == 1
+
+          summary = @rm_door_adjacency_inspector.contact_summary(entry, candidates: targets)
+        end
+        inspect_door_contact_summary(entry, summary)
       end
     end
 
-    def inspect_door_contact_count(entry, contact_count)
+    def inspect_door_contact_summary(entry, summary)
+      contact_count = summary[:adjacent_count].to_i
       return if contact_count == 2
 
       context = entry[:context]
       group = context[:group]
+      face_set_count = summary[:door_face_set_count].to_i
+      code, message = if contact_count.zero?
+                        ['door_contact_none', "Door(#{entity_name(group)})와 접하는 RM이 없습니다."]
+                      elsif contact_count == 1 && face_set_count <= 1
+                        [
+                          'door_contact_one_rm_one_face_set',
+                          "Door(#{entity_name(group)})가 RM 1개와 한 Face 세트에서 접하고 있습니다."
+                        ]
+                      elsif contact_count == 1
+                        [
+                          'door_contact_one_rm_multiple_face_sets',
+                          "Door(#{entity_name(group)})가 동일한 RM 1개와 Face 세트 #{face_set_count}개에서 접하고 있습니다."
+                        ]
+                      else
+                        ['door_contact_excess', "Door(#{entity_name(group)})가 RM #{contact_count}개와 접하고 있습니다."]
+                      end
       add_issue(
         :door_contact,
-        'door_contact_count',
+        code,
         group,
         context[:path],
-        "Door(#{entity_name(group)})가 RM #{contact_count}개와 접하고 있습니다.",
+        message,
         focus_path: context[:instance_path],
         display_path: context[:path].join(' / ')
       )

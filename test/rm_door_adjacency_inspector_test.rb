@@ -38,6 +38,62 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     assert @inspector.adjacent_snapshots?(first, second)
   end
 
+  def test_one_rm_touching_connected_door_faces_is_one_face_set
+    shared_edge = Object.new
+    first_entity = Struct.new(:edges).new([Object.new, shared_edge])
+    second_entity = Struct.new(:edges).new([shared_edge, Object.new])
+    first_face = vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0]).merge(entity: first_entity)
+    second_face = vertical_face(1.0, 1.0, 2.0, [1.0, 0.0, 0.0]).merge(entity: second_entity)
+    room_face = vertical_face(1.0, 0.0, 2.0, [-1.0, 0.0, 0.0])
+    door = {
+      snapshot: {
+        bounds: { min: [0.0, 0.0, 0.0], max: [1.0, 2.0, 1.0] },
+        faces: [first_face, second_face]
+      }
+    }
+    room = {
+      snapshot: {
+        bounds: { min: [1.0, 0.0, 0.0], max: [2.0, 2.0, 1.0] },
+        faces: [room_face]
+      }
+    }
+
+    summary = @inspector.contact_summary(door.merge(candidates: [room]))
+
+    assert_equal 1, summary[:adjacent_count]
+    assert_equal 1, summary[:door_face_set_count]
+  end
+
+  def test_one_rm_touching_opposite_door_faces_is_two_face_sets
+    first_entity = Struct.new(:edges).new([Object.new])
+    second_entity = Struct.new(:edges).new([Object.new])
+    door_faces = [
+      vertical_face(0.0, 0.0, 1.0, [-1.0, 0.0, 0.0]).merge(entity: first_entity),
+      vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0]).merge(entity: second_entity)
+    ]
+    room_faces = [
+      vertical_face(0.0, 0.0, 1.0, [1.0, 0.0, 0.0]),
+      vertical_face(1.0, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    ]
+    door = {
+      snapshot: {
+        bounds: { min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 1.0] },
+        faces: door_faces
+      }
+    }
+    room = {
+      snapshot: {
+        bounds: { min: [0.0, 0.0, 0.0], max: [1.0, 1.0, 1.0] },
+        faces: room_faces
+      }
+    }
+
+    summary = @inspector.contact_summary(door.merge(candidates: [room]))
+
+    assert_equal 1, summary[:adjacent_count]
+    assert_equal 2, summary[:door_face_set_count]
+  end
+
   def test_point_or_line_contact_is_not_adjacency
     first = snapshot(
       bounds_min: [0.0, 0.0, 0.0],

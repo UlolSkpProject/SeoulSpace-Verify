@@ -73,11 +73,30 @@ module SeoulSpaceVerify
     end
 
     def adjacent_count(entry)
-      return 0 unless entry[:snapshot]
+      contact_summary(entry)[:adjacent_count]
+    end
 
-      Array(entry[:candidates]).count do |candidate|
-        candidate[:snapshot] && adjacent_snapshots?(entry[:snapshot], candidate[:snapshot])
-      end
+    def contact_summary(entry, candidates: nil)
+      door_snapshot = complete_entry_snapshot(entry)
+      return { adjacent_count: 0, door_face_set_count: 0 } unless door_snapshot
+
+      contacts = Array(candidates || entry[:candidates]).filter_map do |candidate|
+        room_snapshot = complete_entry_snapshot(candidate)
+        next unless room_snapshot
+
+        door_faces = contacting_door_faces(door_snapshot, room_snapshot)
+        next if door_faces.empty?
+
+        {
+          key: contact_entry_key(candidate),
+          door_faces: door_faces
+        }
+      end.uniq { |contact| contact[:key] }
+
+      {
+        adjacent_count: contacts.length,
+        door_face_set_count: contacts.length == 1 ? connected_face_set_count(contacts.first[:door_faces]) : nil
+      }
     end
 
     def repair_near_misses(contexts, catalog:, building_type:, length_tolerance: ADJACENCY_TOLERANCE)
@@ -306,7 +325,8 @@ module SeoulSpaceVerify
       {
         native: true,
         total: doors.length,
-        doors_by_key: doors.to_h { |entry| [entry.dig(:context, :persistent_id_path).to_s, entry] }
+        doors_by_key: doors.to_h { |entry| [entry.dig(:context, :persistent_id_path).to_s, entry] },
+        targets_by_key: rooms.to_h { |entry| [entry.dig(:context, :persistent_id_path).to_s, entry] }
       }
     rescue LoadError, StandardError
       @native_bridge.clear_session if @native_bridge.respond_to?(:clear_session)
@@ -329,6 +349,66 @@ module SeoulSpaceVerify
       doors.map do |door|
         door.merge(candidates: candidates_by_door[door[:context].object_id])
       end
+    end
+
+    def complete_entry_snapshot(entry)
+      existing = entry[:snapshot]
+      return existing if existing && Array(existing[:faces]).any?
+
+      context = entry[:context]
+      return existing unless context
+
+      snapshot(context, existing && existing[:bounds])
+    end
+
+    def contacting_door_faces(door_snapshot, room_snapshot)
+      Array(door_snapshot[:faces]).select do |door_face|
+        Array(room_snapshot[:faces]).any? do |room_face|
+          coplanar_area_overlapping_faces?(door_face, room_face)
+        end
+      end
+    end
+
+    def contact_entry_key(entry)
+      context = entry[:context] || {}
+      path = context[:persistent_id_path].to_s
+      return [:path, path] unless path.empty?
+
+      group = context[:group]
+      identifier = if group&.respond_to?(:persistent_id)
+                     group.persistent_id
+                   elsif group&.respond_to?(:entityID)
+                     group.entityID
+                   end
+      identifier ? [:entity, identifier.to_s] : [:entry, entry.object_id]
+    end
+
+    def connected_face_set_count(face_descriptors)
+      remaining = Array(face_descriptors).uniq { |face| face[:entity]&.object_id || face.object_id }
+      count = 0
+      until remaining.empty?
+        count += 1
+        stack = [remaining.shift]
+        until stack.empty?
+          current = stack.pop
+          connected, remaining = remaining.partition do |candidate|
+            face_descriptors_connected?(current, candidate)
+          end
+          stack.concat(connected)
+        end
+      end
+      count
+    end
+
+    def face_descriptors_connected?(first, second)
+      first_entity = first[:entity]
+      second_entity = second[:entity]
+      return false unless first_entity&.respond_to?(:edges) && second_entity&.respond_to?(:edges)
+
+      first_edges = first_entity.edges.to_a
+      second_entity.edges.to_a.any? { |edge| first_edges.include?(edge) }
+    rescue StandardError
+      false
     end
 
     def rm_kind(tag_name, catalog:, building_type:)
