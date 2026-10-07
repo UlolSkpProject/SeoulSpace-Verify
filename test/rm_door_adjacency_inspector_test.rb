@@ -114,7 +114,7 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     end
   end
 
-  def test_repair_candidate_must_be_within_ten_times_the_tolerance
+  def test_repair_candidate_must_be_within_repair_limit
     face_entity = Object.new
     door_face = vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0]).merge(entity: face_entity)
     near_room_face = vertical_face(1.0095, 0.0, 1.0, [-1.0, 0.0, 0.0])
@@ -139,6 +139,22 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     assert_same face_entity, near_option[:door_face]
     assert_in_delta 0.0095, near_option[:maximum_distance], 1.0e-12
     assert_nil far_option
+  end
+
+  def test_repair_distance_limit_is_point_one_inch_for_imperial_units
+    [0, 1].each do |length_unit|
+      inspector = inspector_for_length_unit(length_unit)
+
+      assert_in_delta 0.1, inspector.send(:repair_distance_limit), 1.0e-12
+    end
+  end
+
+  def test_repair_distance_limit_is_one_millimeter_for_metric_units
+    [2, 3, 4].each do |length_unit|
+      inspector = inspector_for_length_unit(length_unit)
+
+      assert_in_delta 1.0 / 25.4, inspector.send(:repair_distance_limit), 1.0e-12
+    end
   end
 
   def test_repair_candidate_can_move_less_than_the_adjacency_tolerance
@@ -274,6 +290,12 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
   end
 
   private
+
+  def inspector_for_length_unit(length_unit)
+    units = { 'UnitsOptions' => { 'LengthUnit' => length_unit } }
+    model = Struct.new(:options).new(units)
+    SeoulSpaceVerify::RmDoorAdjacencyInspector.new(model_provider: -> { model })
+  end
 
   def entry(name, minimum, maximum)
     {

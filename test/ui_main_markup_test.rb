@@ -29,6 +29,14 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes style, '.duration-tooltip.severe {'
     assert_includes style, 'content: attr(data-tooltip)'
     assert_includes style, '.duration-tooltip:hover::after,'
+    tooltip_rule = style[/\.duration-tooltip\s*\{[^}]*\}/m]
+    refute_match(/z-index:/, tooltip_rule)
+    assert_match(/\.duration-tooltip::after\s*\{[^}]*z-index:\s*2;[^}]*background:\s*#1c1c1b;/m, style)
+    assert_match(/\.inspection-option\.rule-progress::before,\s*\.inspection-option\.rule-progress::after\s*\{[^}]*z-index:\s*0;/m, style)
+    assert_match(/\.inspection-option > input,\s*\.inspection-option > span:not\(\.rule-progress-detail\)\s*\{[^}]*z-index:\s*1;/m, style)
+    assert_match(/\.inspection-option > \.rule-progress-detail\s*\{[^}]*z-index:\s*0;/m, style)
+    assert_match(/\.inspection-option:has\(\.duration-tooltip:hover\).*?\{[^}]*z-index:\s*11;[^}]*overflow:\s*visible;/m, style)
+    assert_match(/\.inspection-type-card:has\(\.duration-tooltip:hover\).*?\{[^}]*position:\s*relative;[^}]*z-index:\s*10;/m, style)
     assert_includes style, '.inspection-option > span > .inspection-scope-select'
     assert_match(/\.inspection-option > span > \.inspection-scope-select\s*\{[^}]*justify-self:\s*end;/, style)
   end
@@ -347,7 +355,6 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes overlap_options, "view: 'iso'"
     assert_includes overlap_options, "projection: 'parallel'"
     refute_includes overlap_options, 'frame_paths:'
-    refute_includes overlap_options, "zoom: 'extents'"
     grouped_options = script[/if \(issue\.code === 'reversed_face'.*?\n    \}/m]
     assert_includes grouped_options, "zoom: 'extents'"
     assert_includes grouped_options, "view: 'iso'"

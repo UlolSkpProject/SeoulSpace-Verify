@@ -247,6 +247,163 @@ class ModelingInspectorTest < Minitest::Test
     end
   end
 
+  SplitPoint = Struct.new(:x, :y, :z)
+  SplitVector = Struct.new(:x, :y, :z)
+  SplitVertex = Struct.new(:position)
+
+  class SplitLoop
+    attr_reader :vertices
+
+    def initialize(points, outer = true)
+      @vertices = points.map { |point| SplitVertex.new(point) }
+      @outer = outer
+    end
+
+    def outer?
+      @outer
+    end
+  end
+
+  class SplitEdge
+    attr_accessor :faces
+
+    def initialize
+      @faces = []
+      @erased = false
+    end
+
+    def typename
+      'Edge'
+    end
+
+    def valid?
+      !@erased
+    end
+
+    def erase!
+      @erased = true
+    end
+  end
+
+  class SplitFace
+    attr_accessor :material, :back_material, :layer, :hidden
+    attr_reader :outer_loop, :loops, :edges, :normal, :area
+
+    def initialize(offset, area = 1.0)
+      points = [
+        SplitPoint.new(offset, 0, 0),
+        SplitPoint.new(offset + 1, 0, 0),
+        SplitPoint.new(offset, 1, 0)
+      ]
+      @outer_loop = SplitLoop.new(points)
+      @loops = [@outer_loop]
+      @edges = [SplitEdge.new]
+      @edges.first.faces = [self]
+      @normal = SplitVector.new(0, 0, 1)
+      @area = area
+      @erased = false
+    end
+
+    def typename
+      'Face'
+    end
+
+    def hidden?
+      @hidden == true
+    end
+
+    def valid?
+      !@erased
+    end
+
+    def erase!
+      @erased = true
+    end
+  end
+
+  class SplitBuilderFace < SplitFace
+    def initialize(points)
+      super(points.first.x, 1.0)
+      @outer_loop = SplitLoop.new(points)
+      @loops = [@outer_loop]
+    end
+
+    def reverse!
+      @normal = SplitVector.new(-normal.x, -normal.y, -normal.z)
+      self
+    end
+  end
+
+  class SplitBuilder
+    def initialize(entities)
+      @entities = entities
+    end
+
+    def add_face(points, holes: [])
+      face = SplitBuilderFace.new(points)
+      face.instance_variable_set(:@loops, [face.outer_loop] + holes.map { |hole| SplitLoop.new(hole, false) })
+      @entities << face
+      @entities.concat(face.edges)
+      face
+    end
+  end
+
+  class SplitEntities < Array
+    attr_reader :add_group_arguments, :erase_batches
+
+    def initialize(values = [])
+      super()
+      concat(values)
+      @add_group_arguments = []
+      @erase_batches = []
+    end
+
+    def add_group(*arguments)
+      @add_group_arguments << arguments
+      raise 'Existing entities must not be passed to add_group' unless arguments.empty?
+
+      SplitGroup.new.tap { |group| self << group }
+    end
+
+    def build
+      yield SplitBuilder.new(self)
+      nil
+    end
+
+    def erase_entities(entities)
+      batch = Array(entities).uniq
+      @erase_batches << batch
+      batch.each(&:erase!)
+      delete_if { |entity| batch.include?(entity) }
+      nil
+    end
+  end
+
+  class SplitGroup
+    attr_accessor :name, :layer, :transformation
+    attr_reader :entities, :make_unique_count
+
+    def initialize(name = '', entities = SplitEntities.new, transformation = nil)
+      @name = name
+      @entities = entities
+      @transformation = transformation
+      @make_unique_count = 0
+    end
+
+    def typename
+      'Group'
+    end
+
+    def manifold?
+      entities.any? { |entity| entity.typename == 'Face' && entity.valid? }
+    end
+
+    def make_unique
+      @make_unique_count += 1
+      self
+    end
+  end
+
   FakeDefinition = Struct.new(:name, :persistent_id, :entities, keyword_init: true)
 
   def test_rule_titles_and_descriptions_match_inspection_card_copy
@@ -1020,6 +1177,72 @@ class ModelingInspectorTest < Minitest::Test
 
     modeling_result = @inspector.inspect(root, [], ['solid_leaf'], 'modeling')
     refute modeling_result[:rules].first[:checks].any? { |item| item[:id] == 'disconnected_solid' }
+  end
+
+  def test_split_level_two_solid_rebuilds_every_shell_as_level_three_child_group
+    first_face, first_edge = split_component(0, 1.0)
+    second_face, second_edge = split_component(10, 2.0)
+    source_entities = SplitEntities.new([first_face, first_edge, second_face, second_edge])
+    source = SplitGroup.new('Tagged Solid', source_entities)
+    context = {
+      group: source,
+      entities: source_entities.to_a,
+      depth: 2,
+      direct_tag_name: 'F01F01_IP_RM_23',
+      parent: nil
+    }
+
+    created = @inspector.send(:split_disconnected_solid_context, context)
+    children = source.entities.grep(SplitGroup)
+
+    assert_equal 2, created
+    assert_equal 1, source.make_unique_count
+    assert_equal [[], []], source_entities.add_group_arguments
+    assert_equal %w[Solid1 Solid2], children.map(&:name)
+    assert children.all?(&:manifold?)
+    assert_empty source.entities.grep(SplitFace)
+    assert_equal [first_face, first_edge, second_face, second_edge], source_entities.erase_batches.flatten
+  end
+
+  def test_split_level_three_solid_keeps_largest_shell_and_adds_level_three_siblings
+    first_face, first_edge = split_component(0, 1.0)
+    second_face, second_edge = split_component(10, 3.0)
+    third_face, third_edge = split_component(20, 2.0)
+    source_entities = SplitEntities.new([
+      first_face, first_edge,
+      second_face, second_edge,
+      third_face, third_edge
+    ])
+    solid1 = SplitGroup.new('Solid1', SplitEntities.new([SplitFace.new(30)]))
+    solid2 = SplitGroup.new('Solid2', SplitEntities.new([SplitFace.new(40)]))
+    source = SplitGroup.new('Solid3', source_entities, :source_transformation)
+    tagged_layer = Object.new
+    untagged_layer = Object.new
+    model = Struct.new(:layers).new([untagged_layer])
+    source.layer = tagged_layer
+    source.define_singleton_method(:model) { model }
+    parent_entities = SplitEntities.new([solid1, solid2, source])
+    parent = SplitGroup.new('Tagged Container', parent_entities)
+    context = {
+      group: source,
+      entities: source_entities.to_a,
+      depth: 3,
+      direct_tag_name: 'B08B08_IP_RM_23',
+      parent: { group: parent, direct_tag_name: 'B08B08_ET_RM_01' }
+    }
+
+    created = @inspector.send(:split_disconnected_solid_context, context)
+    solids = parent.entities.grep(SplitGroup)
+    new_solids = solids - [solid1, solid2, source]
+
+    assert_equal 3, created
+    assert_equal [[], []], parent_entities.add_group_arguments
+    assert_equal %w[Solid1 Solid2 Solid3 Solid4 Solid5], solids.map(&:name)
+    assert_equal [second_face, second_edge], source.entities.to_a
+    assert_same untagged_layer, source.layer
+    assert new_solids.all?(&:manifold?)
+    assert new_solids.all? { |group| group.transformation == :source_transformation }
+    assert_equal [first_face, first_edge, third_face, third_edge], source_entities.erase_batches.flatten
   end
 
   def test_non_solid_component_instance_is_reported_as_non_solid_terminal_entity
@@ -1928,6 +2151,11 @@ class ModelingInspectorTest < Minitest::Test
 
 
   private
+
+  def split_component(offset, area)
+    face = SplitFace.new(offset, area)
+    [face, face.edges.first]
+  end
 
   def format_only_tag_catalog
     SeoulSpaceVerify::RmModelingTagCatalog.new([], source: :fallback)

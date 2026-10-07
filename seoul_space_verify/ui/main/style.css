@@ -672,6 +672,7 @@ h2 {
 
 .inspection-option {
   position: relative;
+  isolation: isolate;
   display: flex;
   align-items: flex-start;
   gap: 9px;
@@ -692,7 +693,14 @@ h2 {
   bottom: 0;
   left: 0;
   height: 3px;
+  z-index: 0;
   pointer-events: none;
+}
+
+.inspection-option > input,
+.inspection-option > span:not(.rule-progress-detail) {
+  position: relative;
+  z-index: 1;
 }
 
 .inspection-option.rule-progress::before {
@@ -725,6 +733,10 @@ h2 {
   text-overflow: ellipsis;
   white-space: nowrap;
   pointer-events: none;
+}
+
+.inspection-option > .rule-progress-detail {
+  z-index: 0;
 }
 
 .inspection-option.rule-progress.active .rule-progress-detail {
@@ -781,7 +793,6 @@ h2 {
 .duration-tooltip {
   --duration-color: #d6b96f;
   position: relative;
-  z-index: 1;
   display: inline-flex !important;
   flex: 0 0 auto;
   align-items: center;
@@ -805,13 +816,13 @@ h2 {
   position: absolute;
   top: calc(100% + 7px);
   left: 50%;
-  z-index: 10;
+  z-index: 2;
   width: max-content;
   padding: 6px 8px;
   border: 1px solid var(--duration-color);
   border-radius: 4px;
   color: var(--duration-color);
-  background: var(--background);
+  background: #1c1c1b;
   box-shadow: 0 5px 14px rgba(0, 0, 0, 0.35);
   font-size: 10px;
   font-weight: 400;
@@ -837,8 +848,14 @@ h2 {
 
 .inspection-option:has(.duration-tooltip:hover),
 .inspection-option:has(.duration-tooltip:focus-visible) {
-  z-index: 2;
+  z-index: 11;
   overflow: visible;
+}
+
+.inspection-type-card:has(.duration-tooltip:hover),
+.inspection-type-card:has(.duration-tooltip:focus-visible) {
+  position: relative;
+  z-index: 10;
 }
 
 .inspection-option > span {

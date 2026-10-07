@@ -6,10 +6,15 @@ module SeoulSpaceVerify
   class RmDoorAdjacencyInspector
     ADJACENCY_TOLERANCE = 0.001
     NORMAL_TOLERANCE = 0.000001
-    REPAIR_DISTANCE_MULTIPLIER = 10.0
+    IMPERIAL_REPAIR_LIMIT_INCHES = 0.1
+    METRIC_REPAIR_LIMIT_INCHES = 1.0 / 25.4
+    METRIC_LENGTH_UNITS = [2, 3, 4].freeze
 
-    def initialize(native_bridge = AdjacencyNativeBridge)
+    def initialize(native_bridge = AdjacencyNativeBridge, model_provider: nil)
       @native_bridge = native_bridge
+      @model_provider = model_provider || lambda do
+        Sketchup.active_model if defined?(Sketchup) && Sketchup.respond_to?(:active_model)
+      end
       @native_session_started = false
       @length_tolerance = ADJACENCY_TOLERANCE
       @normal_tolerance = NORMAL_TOLERANCE
@@ -82,7 +87,7 @@ module SeoulSpaceVerify
       classified = classified_entries(contexts, catalog, building_type)
       doors = classified.select { |entry| entry[:kind] == :door }
       rooms = classified.reject { |entry| %i[door window].include?(entry[:kind]) }
-      repair_limit = base_tolerance * REPAIR_DISTANCE_MULTIPLIER
+      repair_limit = repair_distance_limit
       plans, skipped_shared, skipped_locked = repair_plans(doors, rooms, base_tolerance, repair_limit)
       moved_faces = apply_repair_plans(plans, repair_limit)
       validate_repaired_doors!(plans)
@@ -132,6 +137,17 @@ module SeoulSpaceVerify
     end
 
     private
+
+    def repair_distance_limit
+      model = @model_provider.call
+      units = model.options['UnitsOptions'] if model&.respond_to?(:options)
+      length_unit = units['LengthUnit'].to_i if units
+      return METRIC_REPAIR_LIMIT_INCHES if METRIC_LENGTH_UNITS.include?(length_unit)
+
+      IMPERIAL_REPAIR_LIMIT_INCHES
+    rescue StandardError
+      IMPERIAL_REPAIR_LIMIT_INCHES
+    end
 
     def empty_repair_result
       { repaired_doors: 0, moved_faces: 0, skipped_shared: 0, skipped_locked: 0 }

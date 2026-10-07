@@ -807,9 +807,13 @@ module SeoulSpaceVerify
       end
       raise '분리할 RM Solid를 찾을 수 없습니다.' if targets.empty?
 
-      created_solids = targets.sum { |context| split_disconnected_solid_context(context) }
+      target_ids = targets.map { |context| entity_identifier(context[:group]).to_s }
+      created_solids = target_ids.sum do |target_id|
+        context = disconnected_solid_context(root, ancestor_path, target_id)
+        split_disconnected_solid_context(context)
+      end
       {
-        split_groups: targets.length,
+        split_groups: target_ids.length,
         created_solids: created_solids
       }
     end
@@ -823,48 +827,255 @@ module SeoulSpaceVerify
       SketchupSolidOverlapVerifier.connected_face_components(faces)
     end
 
+    def disconnected_solid_context(root, ancestor_path, target_id)
+      contexts = []
+      collect_group_contexts(
+        root,
+        [entity_name(root)],
+        Array(ancestor_path) + [root],
+        nil,
+        compose_transformation(path_transformation(ancestor_path), entity_transformation(root)),
+        contexts,
+        Array(ancestor_path).all? { |entity| entity_visible_state?(entity) },
+        nil
+      )
+      context = contexts.find do |candidate|
+        candidate[:terminal] && candidate[:solid] && rm_group_context?(candidate) &&
+          entity_identifier(candidate[:group]).to_s == target_id.to_s
+      end
+      raise "분리할 RM Solid #{target_id}를 다시 찾을 수 없습니다." unless context
+
+      context
+    end
+
     def split_disconnected_solid_context(context)
       group = context[:group]
       raise '분리할 Solid Group을 찾을 수 없습니다.' unless group.respond_to?(:entities)
 
+      group.make_unique if group.respond_to?(:make_unique)
+      context = context.merge(entities: group.entities.to_a)
       components = connected_solid_components(context)
       raise '분리된 형상을 찾을 수 없습니다.' unless components.length > 1
 
-      source_entities = group.entities
-      shell_groups = components.map do |faces|
-        shell_entities = (faces + faces.flat_map { |face| face.respond_to?(:edges) ? face.edges.to_a : [] }).uniq
-        shell = source_entities.add_group(shell_entities)
-        raise '분리된 형상을 새 Solid Group으로 만들 수 없습니다.' unless shell && solid?(shell)
-
-        assign_untagged_layer(shell)
-        shell
-      end
-
-      parent_context = context[:parent]
-      lift_to_parent = context[:direct_tag_name].to_s.empty? &&
-                       parent_context &&
-                       entity_type(parent_context[:group]) == 'Group' &&
-                       parent_context[:group].respond_to?(:entities)
-      if lift_to_parent
-        parent_entities = parent_context[:group].entities
-        ordered_before = ordered_solid_children(parent_entities)
-        target_index = ordered_before.index { |child| child.equal?(group) }
-        exploded = group.explode
-        lifted_shells = Array(exploded).select do |entity|
-          entity_type(entity) == 'Group' && solid?(entity)
-        end
-        unless lifted_shells.length == shell_groups.length
-          raise '분리된 Solid를 상위 Group으로 이동하지 못했습니다.'
-        end
-
-        ordered_after = ordered_before.reject { |child| child.equal?(group) }
-        ordered_after.insert(target_index || ordered_after.length, *lifted_shells)
-        renumber_solid_groups(ordered_after)
+      # RM hierarchy: level 2 is a classification container (or a single
+      # integrated Solid), while level 3 is always a boundary Solid. Splitting
+      # by tag presence can create an invalid level 4 when a level 3 Solid has
+      # its own tag, so the hierarchy depth must determine the destination.
+      if context[:depth].to_i <= 2
+        split_tagged_solid_into_children(group, components)
       else
-        renumber_solid_groups(shell_groups)
+        split_untagged_solid_into_siblings(context, components)
       end
 
-      shell_groups.length
+      components.length
+    end
+
+    def split_tagged_solid_into_children(group, components)
+      source_entities = group.entities
+      source_geometry = source_entities.to_a.select do |entity|
+        %w[Face Edge].include?(entity_type(entity))
+      end
+      shell_groups = components.map do |faces|
+        create_shell_group(source_entities, faces)
+      end
+      erase_split_source_geometry(source_entities, source_geometry)
+      renumber_solid_groups(shell_groups)
+    end
+
+    def split_untagged_solid_into_siblings(context, components)
+      group = context[:group]
+      parent_context = context[:parent]
+      parent_group = parent_context && parent_context[:group]
+      unless entity_type(parent_group) == 'Group' && parent_group.respond_to?(:entities)
+        raise '분리된 Solid의 상위 Group을 찾을 수 없습니다.'
+      end
+
+      parent_entities = parent_group.entities
+      ordered_before = ordered_solid_children(parent_entities)
+      retained_faces = largest_solid_component(components)
+      moved_components = components.reject { |faces| faces.equal?(retained_faces) }
+      transformation = entity_transformation(group)
+      shell_groups = moved_components.map do |faces|
+        create_shell_group(
+          parent_entities,
+          faces,
+          transformation: transformation,
+          property_source: group
+        )
+      end
+
+      moved_geometry = moved_components.flat_map { |faces| component_entities(faces) }.uniq
+      erase_split_source_geometry(group.entities, moved_geometry)
+      raise '분리 후 기존 Solid가 올바른 Solid가 아닙니다.' unless solid?(group)
+
+      assign_untagged_layer(group)
+      renumber_solid_groups(ordered_before + shell_groups)
+    end
+
+    def create_shell_group(parent_entities, faces, transformation: nil, property_source: nil)
+      raise '분리된 형상을 생성할 Entities를 찾을 수 없습니다.' unless parent_entities&.respond_to?(:add_group)
+
+      shell = parent_entities.add_group
+      raise '분리된 형상을 위한 빈 Group을 만들 수 없습니다.' unless shell
+
+      if transformation && shell.respond_to?(:transformation=)
+        shell.transformation = transformation
+      end
+      assign_untagged_layer(shell)
+      copy_split_group_properties(property_source, shell) if property_source
+      build_shell_geometry(shell, faces)
+      raise '분리된 형상을 새 Solid Group으로 만들 수 없습니다.' unless solid?(shell)
+
+      shell
+    end
+
+    def build_shell_geometry(group, faces)
+      entities = group.entities if group.respond_to?(:entities)
+      unless entities&.respond_to?(:build)
+        raise '빈 Group에 Solid 형상을 생성할 수 없습니다.'
+      end
+
+      descriptors = shell_face_descriptors(faces)
+      created_count = 0
+      entities.build do |builder|
+        descriptors.each do |descriptor|
+          face = if descriptor[:holes].empty?
+                   builder.add_face(descriptor[:outer_loop])
+                 else
+                   builder.add_face(descriptor[:outer_loop], holes: descriptor[:holes])
+                 end
+          raise 'Shell Face를 생성할 수 없습니다.' unless face
+
+          align_split_face_orientation(face, descriptor[:normal])
+          copy_split_face_properties(face, descriptor)
+          created_count += 1
+        end
+      end
+      unless created_count == descriptors.length
+        raise 'Shell의 모든 Face를 생성하지 못했습니다.'
+      end
+      copy_split_edge_properties(faces, entities)
+    end
+
+    def shell_face_descriptors(faces)
+      point_cache = {}
+      Array(faces).map do |face|
+        outer_loop = face.outer_loop
+        loops = Array(face.loops)
+        holes = loops.reject do |loop|
+          loop.equal?(outer_loop) || (loop.respond_to?(:outer?) && loop.outer?)
+        end
+        {
+          outer_loop: split_loop_points(outer_loop, point_cache),
+          holes: holes.map { |loop| split_loop_points(loop, point_cache) },
+          normal: face.normal,
+          material: face.material,
+          back_material: face.back_material,
+          layer: (face.layer if face.respond_to?(:layer)),
+          hidden: (face.hidden? if face.respond_to?(:hidden?))
+        }
+      end
+    end
+
+    def split_loop_points(loop, point_cache)
+      points = Array(loop.vertices).map do |vertex|
+        point_cache[vertex.object_id] ||= vertex.position
+      end
+      raise 'Shell Face Loop의 꼭짓점이 3개보다 적습니다.' if points.length < 3
+
+      points
+    end
+
+    def align_split_face_orientation(face, source_normal)
+      return unless source_normal && face.respond_to?(:normal) && face.respond_to?(:reverse!)
+
+      target_normal = face.normal
+      dot = (source_normal.x.to_f * target_normal.x.to_f) +
+            (source_normal.y.to_f * target_normal.y.to_f) +
+            (source_normal.z.to_f * target_normal.z.to_f)
+      face.reverse! if dot.negative?
+    end
+
+    def copy_split_face_properties(face, descriptor)
+      face.material = descriptor[:material] if face.respond_to?(:material=)
+      face.back_material = descriptor[:back_material] if face.respond_to?(:back_material=)
+      face.layer = descriptor[:layer] if descriptor[:layer] && face.respond_to?(:layer=)
+      face.hidden = descriptor[:hidden] if !descriptor[:hidden].nil? && face.respond_to?(:hidden=)
+    end
+
+    def copy_split_group_properties(source, target)
+      target.material = source.material if source.respond_to?(:material) && target.respond_to?(:material=)
+      if source.respond_to?(:hidden?) && target.respond_to?(:hidden=)
+        target.hidden = source.hidden?
+      end
+      if source.respond_to?(:casts_shadows?) && target.respond_to?(:casts_shadows=)
+        target.casts_shadows = source.casts_shadows?
+      end
+      if source.respond_to?(:receives_shadows?) && target.respond_to?(:receives_shadows=)
+        target.receives_shadows = source.receives_shadows?
+      end
+    end
+
+    def copy_split_edge_properties(source_faces, target_entities)
+      source_edges = Array(source_faces).flat_map do |face|
+        face.respond_to?(:edges) ? face.edges.to_a : []
+      end.uniq
+      properties = source_edges.each_with_object({}) do |edge, index|
+        key = split_edge_key(edge)
+        index[key] = edge if key
+      end
+      return if properties.empty?
+
+      target_entities.to_a.each do |edge|
+        next unless entity_type(edge) == 'Edge'
+
+        source = properties[split_edge_key(edge)]
+        next unless source
+
+        edge.soft = source.soft? if source.respond_to?(:soft?) && edge.respond_to?(:soft=)
+        edge.smooth = source.smooth? if source.respond_to?(:smooth?) && edge.respond_to?(:smooth=)
+        edge.material = source.material if source.respond_to?(:material) && edge.respond_to?(:material=)
+        edge.layer = source.layer if source.respond_to?(:layer) && source.layer && edge.respond_to?(:layer=)
+        edge.hidden = source.hidden? if source.respond_to?(:hidden?) && edge.respond_to?(:hidden=)
+      end
+    end
+
+    def split_edge_key(edge)
+      return nil unless edge.respond_to?(:start) && edge.respond_to?(:end)
+
+      points = [edge.start.position, edge.end.position].map do |point|
+        [point.x.to_f, point.y.to_f, point.z.to_f]
+      end
+      points.sort
+    rescue StandardError
+      nil
+    end
+
+    def largest_solid_component(components)
+      Array(components).max_by do |faces|
+        area = Array(faces).sum do |face|
+          face.respond_to?(:area) ? face.area.to_f.abs : 0.0
+        rescue StandardError
+          0.0
+        end
+        [area, Array(faces).length]
+      end
+    end
+
+    def component_entities(faces)
+      Array(faces).flat_map do |face|
+        [face] + (face.respond_to?(:edges) ? face.edges.to_a : [])
+      end
+    end
+
+    def erase_split_source_geometry(entities, geometry)
+      source = Array(geometry).select do |entity|
+        !entity.respond_to?(:valid?) || entity.valid?
+      end.uniq
+      return if source.empty?
+      raise '기존 Shell 형상을 제거할 수 없습니다.' unless entities.respond_to?(:erase_entities)
+
+      entities.erase_entities(source)
     end
 
     def assign_untagged_layer(group)
