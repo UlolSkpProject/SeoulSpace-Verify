@@ -82,11 +82,21 @@ module SeoulSpaceVerify
       return result.merge(native_volume: native_volume, native_type: type, pair_key: pair_key) unless result[:ok]
 
       sketchup_volume = result[:volume_in3].to_f * CUBIC_INCH_TO_CUBIC_METER
+      geometry = result[:overlay_geometry]
+      if result[:overlap] && !geometry
+        begin
+          geometry = @native_bridge.overlay_geometry(vertex_buffer, triangle_buffer)
+        rescue StandardError => e
+          puts '[SeoulSpace Verify] Overlap Geometry Warning'
+          puts "Pair: #{pair_key}"
+          puts "Message: Native fallback geometry를 만들 수 없습니다: #{e.message}"
+        end
+      end
       result.merge(
         native_volume: native_volume,
         sketchup_volume: sketchup_volume,
         volume: sketchup_volume,
-        geometry: result[:overlay_geometry],
+        geometry: geometry,
         native_type: type,
         pair_key: pair_key,
         direct_overlap: false
