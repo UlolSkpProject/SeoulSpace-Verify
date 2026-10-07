@@ -112,6 +112,12 @@ module SeoulSpaceVerify
         dlg.add_action_callback('moveBoundingBoxToOrigin') do
           execute('renderGroupMoveAction', @application.move_bounding_box_to_origin)
         end
+        dlg.add_action_callback('splitDisconnectedSolid') do |_context, entity_id, inspection_type|
+          material_action(@application.split_disconnected_solid(entity_id, inspection_type))
+        end
+        dlg.add_action_callback('splitAllDisconnectedSolids') do |_context, inspection_type|
+          material_action(@application.split_all_disconnected_solids(inspection_type))
+        end
         dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|
           material_action(@application.reverse_all_reversed_faces(inspection_type, entity_ids))
         end

@@ -662,6 +662,41 @@ module SeoulSpaceVerify
       { ok: false, message: "중심 보정 중 오류가 발생했습니다: #{e.message}" }
     end
 
+    def split_disconnected_solid(entity_id, inspection_type = nil)
+      type = normalize_inspection_type(inspection_type || @inspection_type)
+      return selection_error('분리된 형상 수정은 RM 검사에서만 사용할 수 있습니다.') unless type == 'rm'
+
+      id = entity_id.to_s
+      return selection_error('분리할 Solid 검사 결과가 없습니다.') if id.empty?
+
+      perform_model_operation(
+        'Split Disconnected RM Solid',
+        type,
+        'Solid'
+      ) do |root|
+        result = @inspector.split_disconnected_solids(root, inspected_ancestor_path, [id])
+        result.merge(
+          message: "분리된 Solid #{result[:split_groups]}개를 Solid #{result[:created_solids]}개로 분리했습니다."
+        )
+      end
+    end
+
+    def split_all_disconnected_solids(inspection_type = nil)
+      type = normalize_inspection_type(inspection_type || @inspection_type)
+      return selection_error('분리된 형상 수정은 RM 검사에서만 사용할 수 있습니다.') unless type == 'rm'
+
+      perform_model_operation(
+        'Split All Disconnected RM Solids',
+        type,
+        'Solid'
+      ) do |root|
+        result = @inspector.split_disconnected_solids(root, inspected_ancestor_path)
+        result.merge(
+          message: "분리된 Solid #{result[:split_groups]}개를 Solid #{result[:created_solids]}개로 일괄 분리했습니다."
+        )
+      end
+    end
+
     def reverse_all_reversed_faces(inspection_type = nil, entity_ids = nil)
       ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
       return selection_error('뒤집을 Face 검사 결과가 없습니다.') if ids.empty?
