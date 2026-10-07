@@ -17,20 +17,29 @@ class UIMainMarkupTest < Minitest::Test
     refute_match(/<svg\b/i, html)
   end
 
-  def test_reversed_face_and_solid_overlap_custom_tooltips_are_removed
+  def test_overlap_duration_tooltips_are_restored_without_reversed_face_tooltips
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
 
     refute_includes html, '형상이 복잡할수록 처리 시간이 길어질 수 있습니다.'
-    refute_includes html, 'Solid가 많을 경우 처리 시간이 상당히 길어질 수 있습니다.'
-    refute_includes html, 'duration-tooltip'
-    refute_includes html, 'data-tooltip'
-    refute_includes html, '⌚'
-    refute_includes style, 'duration-tooltip'
-    refute_includes style, '--duration-color'
-    refute_includes style, 'content: attr(data-tooltip)'
+    assert_equal 6, html.scan('Solid가 많을 경우 처리 시간이 상당히 길어질 수 있습니다.').length
+    assert_equal 3, html.scan('class="duration-tooltip severe"').length
+    assert_equal 3, html.scan('>⌚</span>').length
+    assert_includes style, '.duration-tooltip {'
+    assert_includes style, '.duration-tooltip.severe {'
+    assert_includes style, 'content: attr(data-tooltip)'
+    assert_includes style, '.duration-tooltip:hover::after,'
     assert_includes style, '.inspection-option > span > .inspection-scope-select'
     assert_match(/\.inspection-option > span > \.inspection-scope-select\s*\{[^}]*justify-self:\s*end;/, style)
+  end
+
+  def test_complex_inspection_option_whitespace_toggles_its_checkbox
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+
+    assert_includes script, "document.querySelectorAll('.inspection-option:not(label)')"
+    assert_includes script, "target.closest('input, label, select, button, a, .duration-tooltip')"
+    assert_includes script, "row.querySelector('input[data-inspection-rule]')"
+    assert_includes script, 'checkbox.click();'
   end
 
   def test_inspection_option_copy_and_inline_select_layout_match_requested_labels
@@ -42,8 +51,9 @@ class UIMainMarkupTest < Minitest::Test
     assert_equal 2, html.scan('<small>Face와 Group에 적용된 재질 확인</small>').length
     assert_equal 2, html.scan('<small>Material, Soft Edge, 불필요 Edge 확인</small>').length
     assert_equal 2, html.scan('<span class="inspection-option-name"><strong>Face 방향 검사</strong></span>').length
-    assert_match(/for="check-solid-overlap"[^>]*><span class="inspection-option-name"><strong>Solid 겹침 검사<\/strong><\/span><\/label><select id="solid-overlap-scope"/, html)
-    assert_match(/for="check-rm-solid-overlap"[^>]*><span class="inspection-option-name"><strong>Solid 겹침 검사<\/strong><\/span><\/label><select id="rm-solid-overlap-scope"/, html)
+    assert_match(/for="check-solid-overlap"[^>]*><span class="inspection-option-name"><strong>Solid 겹침 검사<\/strong><span class="duration-tooltip severe".*?<\/span><\/span><\/label><select id="solid-overlap-scope"/, html)
+    assert_match(/for="check-rm-solid-overlap"[^>]*><span class="inspection-option-name"><strong>Solid 겹침 검사<\/strong><span class="duration-tooltip severe".*?<\/span><\/span><\/label><select id="rm-solid-overlap-scope"/, html)
+    assert_match(/for="check-rm-modeling-overlap"[^>]*><span class="inspection-option-name"><strong>Modeling과 겹침 검사<\/strong><span class="duration-tooltip severe"/, html)
     assert_includes html, 'id="rm-modeling-overlap-description">RM과 모델링간의 검사</small>'
     assert_includes html, 'id="rm-modeling-overlap-warning" class="option-dependency-warning" hidden>'
     assert_match(/\.inspection-option > span > \.option-dependency-warning\s*\{[^}]*grid-column:\s*1 \/ -1;/, style)
