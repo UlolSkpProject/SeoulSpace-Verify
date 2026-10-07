@@ -65,6 +65,7 @@ class ModelingInspectorTest < Minitest::Test
     :softened,
     :smoothed,
     :faces,
+    :edges,
     :normal,
     :definition,
     :erased,
@@ -993,6 +994,32 @@ class ModelingInspectorTest < Minitest::Test
 
     assert_equal 1, result[:issue_count]
     assert_equal [broken_group.persistent_id], check[:entity_ids]
+  end
+
+  def test_rm_solid_rule_reports_disconnected_geometry_only_for_rm
+    first_face = entity('Face')
+    first_edge = entity('Edge', faces: [first_face])
+    first_face.edges = [first_edge]
+    second_face = entity('Face')
+    second_edge = entity('Edge', faces: [second_face])
+    second_face.edges = [second_edge]
+    disconnected = group(
+      'Solid3',
+      entities: [first_face, first_edge, second_face, second_edge],
+      solid: true
+    )
+    root = group('RM', entities: [disconnected])
+
+    rm_result = @inspector.inspect(root, [], ['solid_leaf'], 'rm')
+    disconnected_check = rm_result[:rules].first[:checks].find { |item| item[:id] == 'disconnected_solid' }
+
+    refute rm_result[:passed]
+    assert_equal 1, disconnected_check[:count]
+    assert_equal disconnected.persistent_id, disconnected_check[:items].first[:entity_id]
+    assert_equal 'Solid 내부에 서로 분리된 형상 2개가 있습니다.', disconnected_check[:items].first[:message]
+
+    modeling_result = @inspector.inspect(root, [], ['solid_leaf'], 'modeling')
+    refute modeling_result[:rules].first[:checks].any? { |item| item[:id] == 'disconnected_solid' }
   end
 
   def test_non_solid_component_instance_is_reported_as_non_solid_terminal_entity
@@ -1931,6 +1958,7 @@ class ModelingInspectorTest < Minitest::Test
     softened: false,
     smoothed: false,
     faces: nil,
+    edges: nil,
     normal: nil
   )
     entity(
@@ -1944,6 +1972,7 @@ class ModelingInspectorTest < Minitest::Test
       softened: softened,
       smoothed: smoothed,
       faces: faces,
+      edges: edges,
       normal: normal
     )
   end
@@ -1965,6 +1994,7 @@ class ModelingInspectorTest < Minitest::Test
     softened: false,
     smoothed: false,
     faces: nil,
+    edges: nil,
     normal: nil,
     definition: nil
   )
@@ -1982,6 +2012,7 @@ class ModelingInspectorTest < Minitest::Test
       softened: softened,
       smoothed: smoothed,
       faces: faces,
+      edges: edges,
       normal: normal,
       definition: definition
     )
