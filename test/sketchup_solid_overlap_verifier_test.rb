@@ -673,6 +673,22 @@ class SketchupSolidOverlapVerifierTest < Minitest::Test
     assert_equal [111.0, 221.0, 330.0], result[:overlay_geometry][:bounds][:max]
   end
 
+  def test_overlay_geometry_failure_is_logged
+    inspector = SeoulSpaceVerify::SketchupSolidOverlapVerifier.new
+    definition = Object.new
+    definition.define_singleton_method(:entities) { raise 'geometry failed' }
+    entity = Object.new
+    entity.define_singleton_method(:definition) { definition }
+
+    output, = capture_io do
+      geometry = inspector.send(:overlay_geometry, entity)
+      assert_nil geometry
+    end
+
+    assert_includes output, '[SeoulSpace Verify] Overlap Geometry Warning'
+    assert_includes output, 'SketchUp overlap geometry를 만들 수 없습니다: geometry failed'
+  end
+
   private
 
   def shell_spec(id, minimum, maximum)
