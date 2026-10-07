@@ -770,6 +770,30 @@ module SeoulSpaceVerify
       end
     end
 
+    def copy_missing_back_face_materials_from_front(inspection_type = nil, entity_ids = nil)
+      type = normalize_inspection_type(inspection_type || @inspection_type)
+      return selection_error('뒷면 재질 누락 수정은 RM 검사에서만 사용할 수 있습니다.') unless type == 'rm'
+
+      ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
+      return selection_error('수정할 뒷면 재질 누락 검사 결과가 없습니다.') if ids.empty?
+
+      perform_model_operation(
+        'Copy Front Materials to Missing BackFaces',
+        type,
+        'Material',
+        rerun_rule_ids: ['material']
+      ) do |_root, model|
+        copied_count = ids.sum do |entity_id|
+          face = find_model_entity_by_persistent_id(model, entity_id)
+          material_service.copy_front_material_to_back_entity(face)
+        end
+        {
+          copied_count: copied_count,
+          message: "뒷면 재질 #{copied_count}개를 앞면 재질과 동일하게 적용했습니다."
+        }
+      end
+    end
+
     def inherit_group_material(entity_id, inspection_type = nil)
       perform_model_operation(
         'Inherit Group Material',
