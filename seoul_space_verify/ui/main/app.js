@@ -1721,7 +1721,11 @@
     var check = materialRule.checks.find(function (candidate) {
       return candidate && candidate.id === 'missing_back_face_material';
     });
-    if (!check || !Array.isArray(check.items)) return [];
+    if (!check) return [];
+    if (Array.isArray(check.entity_ids) && check.entity_ids.length) {
+      return check.entity_ids.map(String);
+    }
+    if (!Array.isArray(check.items)) return [];
 
     return check.items.reduce(function (ids, item) {
       if (!item || !Array.isArray(item.entity_ids)) return ids;
