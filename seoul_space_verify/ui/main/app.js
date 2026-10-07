@@ -1181,6 +1181,8 @@
       button = '<button id="remove-unnecessary-edges-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>일괄 제거</button>';
     } else if (!passed && check.id === 'door_contact_count') {
       button = '<button id="attempt-door-adjacency-repair-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>자동 수정 시도</button>';
+    } else if (!passed && check.id === 'disconnected_solid') {
+      button = '<button id="split-all-disconnected-solids-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>일괄 분리</button>';
     } else if (!passed && check.id === 'bounding_box_material') {
       button = '<button id="remove-bounding-box-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'back_face_material') {
@@ -1529,6 +1531,10 @@
       return '<button class="danger-button compact remove-back-material-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>재질 제거</button>';
     }
 
+    if (issue.code === 'disconnected_solid') {
+      return '<button class="primary-button compact split-disconnected-solid-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>분리</button>';
+    }
+
     if (issue.code === 'group_material') {
       return '<button class="primary-button compact inherit-group-material-button" data-card-action="true" data-entity-id="' + escapeHtml(String(issue.entity_id)) + '" type="button"' + disabled + '>재질 상속</button>';
     }
@@ -1549,6 +1555,7 @@
   function issueLabel(code) {
     var labels = {
       non_solid_leaf: 'NON-SOLID',
+      disconnected_solid: '분리된 형상',
       reversed_face: 'REVERSED FACE',
       door_contact_count: 'DOOR WARNING',
       solid_overlap: 'SOLID OVERLAP',
@@ -1744,6 +1751,9 @@
         tolerance.unit
       );
     });
+    bindAction('split-all-disconnected-solids-button', function () {
+      global.sketchup.splitAllDisconnectedSolids(activeInspectionType);
+    });
     bindAction('remove-bounding-box-materials-button', function () {
       global.sketchup.removeBoundingBoxMaterials(activeInspectionType);
     });
@@ -1781,6 +1791,13 @@
         button.disabled = true;
         startActionProgress(button);
         global.sketchup.removeBackFaceMaterial(button.getAttribute('data-entity-id'), activeInspectionType);
+      });
+    });
+    elements.ruleList.querySelectorAll('.split-disconnected-solid-button').forEach(function (button) {
+      button.addEventListener('click', function () {
+        button.disabled = true;
+        startActionProgress(button);
+        global.sketchup.splitDisconnectedSolid(button.getAttribute('data-entity-id'), activeInspectionType);
       });
     });
     elements.ruleList.querySelectorAll('.inherit-group-material-button').forEach(function (button) {
