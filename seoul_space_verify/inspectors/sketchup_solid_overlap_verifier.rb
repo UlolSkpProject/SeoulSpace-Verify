@@ -9,6 +9,34 @@ module SeoulSpaceVerify
     VOLUME_TOLERANCE_IN3 = 1.0e-9
     ATTRIBUTE_DICTIONARY = 'SeoulSpaceVerify.SolidOverlap'.freeze
 
+    def self.connected_face_components(faces)
+      remaining = Array(faces).each_with_object({}) { |face, memo| memo[face] = true }
+      components = []
+      until remaining.empty?
+        seed = remaining.keys.first
+        remaining.delete(seed)
+        stack = [seed]
+        component = []
+        until stack.empty?
+          face = stack.pop
+          component << face
+          next unless face.respond_to?(:edges)
+
+          face.edges.each do |edge|
+            next unless edge.respond_to?(:faces)
+
+            edge.faces.each do |neighbor|
+              next unless remaining.delete(neighbor)
+
+              stack << neighbor
+            end
+          end
+        end
+        components << component
+      end
+      components
+    end
+
     def initialize(model_provider = nil)
       @model_provider = model_provider || -> { Sketchup.active_model }
     end
@@ -361,31 +389,7 @@ module SeoulSpaceVerify
     end
 
     def connected_face_components(faces)
-      remaining = Array(faces).each_with_object({}) { |face, memo| memo[face] = true }
-      components = []
-      until remaining.empty?
-        seed = remaining.keys.first
-        remaining.delete(seed)
-        stack = [seed]
-        component = []
-        until stack.empty?
-          face = stack.pop
-          component << face
-          next unless face.respond_to?(:edges)
-
-          face.edges.each do |edge|
-            next unless edge.respond_to?(:faces)
-
-            edge.faces.each do |neighbor|
-              next unless remaining.delete(neighbor)
-
-              stack << neighbor
-            end
-          end
-        end
-        components << component
-      end
-      components
+      self.class.connected_face_components(faces)
     end
 
     def shell_candidate_pairs(first_shells, second_shells)
