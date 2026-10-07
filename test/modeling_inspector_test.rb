@@ -966,22 +966,33 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, checks.fetch('group_material')[:count]
   end
 
-  def test_solid_component_instance_is_allowed_for_modeling_and_rm
+  def test_solid_component_instance_is_allowed_for_modeling
     component = entity('ComponentInstance', name: 'Window', manifold: true)
     leaf = group('Leaf', entities: [component])
     root = group('Modeling', entities: [leaf])
 
-    %w[modeling rm].each do |inspection_type|
-      result = @inspector.inspect(root, [], ['solid_leaf'], inspection_type)
-      rule = result[:rules].first
+    result = @inspector.inspect(root, [], ['solid_leaf'], 'modeling')
+    rule = result[:rules].first
 
-      assert result[:passed]
-      assert_equal 0, result[:issue_count]
-      assert_equal 0, result[:error_count]
-      assert_equal 0, result[:warning_count]
-      assert_equal 0, rule[:error_count]
-      assert_equal 0, rule[:warning_count]
-    end
+    assert result[:passed]
+    assert_equal 0, result[:issue_count]
+    assert_equal 0, result[:error_count]
+    assert_equal 0, result[:warning_count]
+    assert_equal 0, rule[:error_count]
+    assert_equal 0, rule[:warning_count]
+  end
+
+  def test_rm_solid_rule_ignores_component_instances
+    broken_group = group('Broken Group', entities: [entity('Face')])
+    solid_component = entity('ComponentInstance', name: 'Solid Component', manifold: true)
+    non_solid_component = entity('ComponentInstance', name: 'Non-Solid Component')
+    root = group('RM', entities: [broken_group, solid_component, non_solid_component])
+
+    result = @inspector.inspect(root, [], ['solid_leaf'], 'rm')
+    check = result[:rules].first[:checks].find { |item| item[:id] == 'non_solid_leaf' }
+
+    assert_equal 1, result[:issue_count]
+    assert_equal [broken_group.persistent_id], check[:entity_ids]
   end
 
   def test_non_solid_component_instance_is_reported_as_non_solid_terminal_entity
@@ -1271,6 +1282,35 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 0, result[:rules].first[:count]
   end
 
+  def test_rm_edge_and_orientation_use_only_solid_groups
+    solid_group = group('RM Group', entities: [entity('Face')], solid: true)
+    definition = FakeDefinition.new(
+      name: 'RM Component Definition',
+      persistent_id: 946,
+      entities: FakeEntities.new([entity('Face')])
+    )
+    solid_component = entity(
+      'ComponentInstance',
+      name: 'RM Component',
+      definition: definition,
+      manifold: true
+    )
+    root = group('RM', entities: [solid_group, solid_component])
+    orientation_bridge = FakeOrientationNativeBridge.new
+    edge_bridge = FakeEdgeNativeBridge.new
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      orientation_native_bridge: orientation_bridge,
+      edge_native_bridge: edge_bridge
+    )
+
+    session = inspector.begin_inspection(root, [], %w[edge reversed_face], 'rm')
+
+    assert_equal 1, session.solid_count
+    assert_equal [solid_group], orientation_bridge.contexts.map { |context| context[:group] }
+    assert_equal [solid_group], edge_bridge.contexts.map { |context| context[:group] }
+    session.cancel
+  end
+
   def test_cancelling_native_orientation_clears_workers_and_session
     face = entity('Face')
     leaf = group('Leaf', entities: [face], solid: true)
@@ -1292,8 +1332,10 @@ class ModelingInspectorTest < Minitest::Test
 
   def test_door_contact_warns_unless_door_touches_exactly_two_non_door_window_rooms
     counts = { 'Door 정상' => 2, 'Door 확인' => 1 }
+    prepared_contexts = nil
     door_inspector = Object.new
     door_inspector.define_singleton_method(:prepare) do |contexts, catalog:, building_type:|
+      prepared_contexts = contexts
       raise 'catalog missing' unless catalog
       raise 'wrong building type' unless building_type == 'public'
 
@@ -1320,7 +1362,8 @@ class ModelingInspectorTest < Minitest::Test
       solid: true,
       layer: FakeLayer.new(true, 'F01F01_RM_DR')
     )
-    root = group('RM', entities: [valid_door, invalid_door])
+    component = entity('ComponentInstance', name: 'Door Component', manifold: true)
+    root = group('RM', entities: [valid_door, invalid_door, component])
 
     result = inspector.inspect(root, [], ['door_contact'], 'rm', 'all', nil, [], 'public')
     rule = result[:rules].fetch(0)
@@ -1335,6 +1378,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'door_contact_count', check[:items].first[:code]
     assert_equal 'Door(Door 확인)가 RM 1개와 접하고 있습니다.', check[:items].first[:message]
     assert_equal invalid_door.persistent_id, check[:items].first[:entity_id]
+    assert prepared_contexts.all? { |context| context[:group].typename == 'Group' }
   end
 
   def test_native_door_adjacency_is_polled_and_converted_to_existing_issue
@@ -1694,8 +1738,10 @@ class ModelingInspectorTest < Minitest::Test
 
   def test_native_rm_overlap_candidate_is_confirmed_by_same_sketchup_stage
     calls = []
+    loaded_rm_contexts = nil
     overlap_inspector = Object.new
     overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      loaded_rm_contexts = rm_contexts
       rm_solids = rm_contexts.select { |context| context[:leaf] && context[:solid] }
       @test_overlap_key = rm_solids.map { |context| context[:persistent_id_path] }.sort.join(':')
       { modeling: modeling_contexts.length, rm: rm_solids.length }
@@ -1722,18 +1768,24 @@ class ModelingInspectorTest < Minitest::Test
     inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector)
     first = group('RM First', entities: [entity('Face')], solid: true)
     second = group('RM Second', entities: [entity('Face')], solid: true)
-    root = group('RM', entities: [first, second])
+    component = entity('ComponentInstance', name: 'RM Component', manifold: true)
+    root = group('RM', entities: [first, second, component])
 
     result = inspector.inspect(root, [], ['solid_overlap'], 'rm')
 
     assert_equal 1, result[:rules].first[:count]
     assert_equal 'rm', calls.first[1]
+    assert_equal [first, second], loaded_rm_contexts.map { |context| context[:group] }
   end
 
   def test_native_rm_modeling_candidate_is_confirmed_by_same_sketchup_stage
     calls = []
+    loaded_modeling_contexts = nil
+    loaded_rm_contexts = nil
     overlap_inspector = Object.new
     overlap_inspector.define_singleton_method(:load_session) do |modeling_contexts:, rm_contexts:|
+      loaded_modeling_contexts = modeling_contexts
+      loaded_rm_contexts = rm_contexts
       modeling_solids = modeling_contexts.select { |context| context[:leaf] && context[:solid] }
       rm_solids = rm_contexts.select { |context| context[:leaf] && context[:solid] }
       @test_overlap_key = [modeling_solids.first[:persistent_id_path], rm_solids.first[:persistent_id_path]].map(&:to_s).sort.join(':')
@@ -1766,9 +1818,11 @@ class ModelingInspectorTest < Minitest::Test
 
     inspector = SeoulSpaceVerify::ModelingInspector.new(overlap_inspector, -> { catalog })
     rm_solid = group('RM Solid', entities: [entity('Face')], solid: true)
+    rm_component = entity('ComponentInstance', name: 'RM Component', manifold: true)
     modeling_solid = group('Modeling Solid', entities: [entity('Face')], solid: true)
-    rm_root = group('RM', entities: [rm_solid])
-    modeling_root = group('Modeling', entities: [modeling_solid])
+    modeling_component = entity('ComponentInstance', name: 'Modeling Component', manifold: true)
+    rm_root = group('RM', entities: [rm_solid, rm_component])
+    modeling_root = group('Modeling', entities: [modeling_solid, modeling_component])
 
     result = inspector.inspect(
       rm_root,
@@ -1783,6 +1837,9 @@ class ModelingInspectorTest < Minitest::Test
 
     assert_equal 1, result[:rules].first[:count]
     assert_equal 'modeling_rm', calls.first[1]
+    modeling_solids = loaded_modeling_contexts.select { |context| context[:leaf] && context[:solid] }
+    assert_equal [modeling_solid, modeling_component], modeling_solids.map { |context| context[:group] }
+    assert_equal [rm_solid], loaded_rm_contexts.map { |context| context[:group] }
   end
 
   def test_overlap_completion_logs_native_and_sketchup_summary
