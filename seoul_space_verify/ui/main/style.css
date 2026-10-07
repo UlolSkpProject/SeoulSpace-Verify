@@ -778,6 +778,69 @@ h2 {
   gap: 4px;
 }
 
+.duration-tooltip {
+  --duration-color: #d6b96f;
+  position: relative;
+  z-index: 1;
+  display: inline-flex !important;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--duration-color);
+  background: transparent;
+  font-size: 10px;
+  line-height: 1;
+  cursor: help;
+}
+
+.duration-tooltip.severe {
+  --duration-color: #e39a6d;
+}
+
+.duration-tooltip::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 7px);
+  left: 50%;
+  z-index: 10;
+  width: max-content;
+  padding: 6px 8px;
+  border: 1px solid var(--duration-color);
+  border-radius: 4px;
+  color: var(--duration-color);
+  background: var(--background);
+  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.35);
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 1.4;
+  text-align: left;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -3px);
+  transition: opacity 100ms ease, transform 100ms ease;
+}
+
+.duration-tooltip:hover::after,
+.duration-tooltip:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.duration-tooltip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.inspection-option:has(.duration-tooltip:hover),
+.inspection-option:has(.duration-tooltip:focus-visible) {
+  z-index: 2;
+  overflow: visible;
+}
+
 .inspection-option > span {
   display: grid;
   flex: 1 1 auto;
