@@ -553,7 +553,9 @@ module SeoulSpaceVerify
         lines: lines,
         bounds: point_bounds(points)
       }
-    rescue StandardError
+    rescue StandardError => e
+      puts '[SeoulSpace Verify] Overlap Geometry Warning'
+      puts "Message: SketchUp overlap geometry를 만들 수 없습니다: #{e.message}"
       nil
     end
 
