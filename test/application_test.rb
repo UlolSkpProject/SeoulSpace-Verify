@@ -220,6 +220,11 @@ class ApplicationTest < Minitest::Test
       removed_count
     end
 
+    def copy_front_material_to_back_entity(entity)
+      @last_entity = entity
+      removed_count
+    end
+
     def inherit_group_material(root, entity_id)
       @last_root = root
       @last_entity_id = entity_id
@@ -1226,6 +1231,48 @@ class ApplicationTest < Minitest::Test
     assert_equal second, material_service.last_entity
     assert_equal ['material'], rerun_rule_ids
     assert_equal inspection, result[:inspection]
+  end
+
+  def test_rm_missing_back_face_material_fix_uses_cached_face_ids_and_only_reruns_material_rule
+    rerun_rule_ids = nil
+    inspection = {
+      ok: true,
+      passed: true,
+      issue_count: 0,
+      rules: [{ id: 'material', count: 0, items: [] }]
+    }
+    inspector = FakeInspector.new(inspection)
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+      rerun_rule_ids = rule_ids
+      inspection
+    end
+    material_service = FakeMaterialService.new(1)
+    application = SeoulSpaceVerify::Application.new(inspector, material_service)
+
+    rm = entity('Group', 'RM')
+    first = entity('Face', 'Missing Back A')
+    second = entity('Face', 'Missing Back B')
+    first.persistent_id = 801
+    second.persistent_id = 802
+    model = FakeModel.new([rm])
+    model.register_entity(first)
+    model.register_entity(second)
+    Sketchup.active_model = model
+    capture_target(application, 'rm', rm)
+    complete_inspection(application, 'rm', ['material'])
+
+    result = application.copy_missing_back_face_materials_from_front('rm', %w[801 802])
+
+    assert result[:ok]
+    assert result[:partial_inspection]
+    assert_equal 2, result[:copied_count]
+    assert_equal second, material_service.last_entity
+    assert_equal ['material'], rerun_rule_ids
+    assert_equal inspection, result[:inspection]
+    assert_equal [
+      [:start, 'Copy Front Materials to Missing BackFaces', true],
+      [:commit]
+    ], model.operations
   end
 
   def test_group_material_inheritance_only_reruns_material_rule
