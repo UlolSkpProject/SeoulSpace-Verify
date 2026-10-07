@@ -2881,6 +2881,9 @@ module SeoulSpaceVerify
           '뒷면 재질이 누락된 Face',
           placements: placements_for_contexts(occurrences)
         )
+        missing_check = detail_rule_for(@rules.fetch(:material), 'missing_back_face_material')
+        face_id = entity_identifier(entity)
+        missing_check[:entity_ids] << face_id unless missing_check[:entity_ids].include?(face_id)
         return
       end
 
