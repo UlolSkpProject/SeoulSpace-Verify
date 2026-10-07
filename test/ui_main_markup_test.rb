@@ -550,6 +550,14 @@ class UIMainMarkupTest < Minitest::Test
     refute_includes script, 'Soften Coplanar'
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
     assert_includes dialog, "dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|"
+    assert_includes dialog, "dlg.add_action_callback('copyMissingBackFaceMaterialsFromFront') do |_context, inspection_type, entity_ids|"
+    assert_includes script, "check.id === 'missing_back_face_material'"
+    assert_includes script, 'id="copy-missing-back-materials-button"'
+    assert_includes script, '>앞면 재질과 동일하게</button>'
+    assert_includes script, 'function missingBackFaceMaterialEntityIds()'
+    assert_includes script, "candidate.id === 'missing_back_face_material'"
+    assert_includes script, 'item.entity_ids.map(String)'
+    assert_includes script, 'global.sketchup.copyMissingBackFaceMaterialsFromFront('
   end
 
 
