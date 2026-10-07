@@ -818,6 +818,8 @@ module SeoulSpaceVerify
 
     def connected_solid_components(context)
       faces = Array(context[:entities]).select { |entity| entity_type(entity) == 'Face' }
+      return [] if faces.empty? || faces.any? { |face| !face.respond_to?(:edges) }
+
       SketchupSolidOverlapVerifier.connected_face_components(faces)
     end
 
