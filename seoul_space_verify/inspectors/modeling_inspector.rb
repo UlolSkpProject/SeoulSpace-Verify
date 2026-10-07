@@ -59,7 +59,7 @@ module SeoulSpaceVerify
         @current_step = 0
         @completed_work = 0
         @solid_count = contexts.count do |context|
-          context[:leaf] && context[:solid] && context[:definition_primary]
+          inspector.send(:inspection_solid_context?, context) && context[:definition_primary]
         end
         @overlap_pair_count = native_pair_counts.fetch(:solid_overlap, 0)
         @rm_modeling_overlap_pair_count = native_pair_counts.fetch(:rm_modeling_overlap, 0)
@@ -558,9 +558,9 @@ module SeoulSpaceVerify
       )
       index_geometry_contexts(contexts)
       @orientation_contexts = contexts.select do |context|
-        context[:leaf] && context[:solid] && context[:definition_primary]
+        inspection_solid_context?(context) && context[:definition_primary]
       end
-      @edge_contexts = contexts.select { |context| context[:leaf] && context[:solid] }
+      @edge_contexts = contexts.select { |context| inspection_solid_context?(context) }
       native_orientation = false
       native_edge = false
       tag_contexts = contexts
@@ -591,7 +591,7 @@ module SeoulSpaceVerify
                                    prepare_options[:normal_tolerance] = adjacency_normal_tolerance
                                  end
                                  @rm_door_adjacency_inspector.prepare(
-                                   contexts,
+                                   rm_solid_group_contexts(contexts),
                                    **prepare_options
                                  )
                                else
@@ -623,11 +623,9 @@ module SeoulSpaceVerify
           nil
         )
         index_geometry_contexts(reference_contexts)
-        scoped_rm_contexts = scoped_overlap_contexts(contexts)
+        scoped_rm_contexts = scoped_overlap_contexts(rm_solid_group_contexts(contexts))
         scoped_modeling_contexts = scoped_overlap_contexts(reference_contexts)
         scoped_rm_contexts.each do |context|
-          next unless context[:leaf] && context[:solid]
-
           kind = catalog.rm_kind(context[:effective_tag_name], building_type: @building_type)
           context[:rm_overlap_kind] = kind if kind
         end
@@ -650,7 +648,7 @@ module SeoulSpaceVerify
                                  else
                                    scoped_overlap_contexts(contexts)
                                  end
-        rm_pool_contexts = rm_inspection? ? scoped_overlap_contexts(contexts) : []
+        rm_pool_contexts = rm_inspection? ? scoped_overlap_contexts(rm_solid_group_contexts(contexts)) : []
         counts = @solid_overlap_inspector.load_session(
           modeling_contexts: modeling_pool_contexts,
           rm_contexts: rm_pool_contexts
@@ -774,7 +772,7 @@ module SeoulSpaceVerify
       catalog = @tag_catalog_provider.call
       normalized_building_type = catalog.normalize_building_type(building_type)
       @rm_door_adjacency_inspector.repair_near_misses(
-        contexts,
+        rm_solid_group_contexts(contexts),
         catalog: catalog,
         building_type: normalized_building_type,
         length_tolerance: length_tolerance
@@ -1062,6 +1060,7 @@ module SeoulSpaceVerify
     def inspect_solid_contexts(contexts)
       contexts.each do |context|
         next unless context[:definition_primary]
+        next if rm_inspection? && !rm_group_context?(context)
         next unless context[:terminal] && !context[:solid]
 
         inspect_leaf_solidity(context)
@@ -2301,6 +2300,7 @@ module SeoulSpaceVerify
     def inspect_structure_contexts(contexts)
       contexts.each do |context|
         next unless context[:definition_primary]
+        next if rm_inspection? && !rm_group_context?(context)
 
         context[:entities].each do |entity|
           inspect_structure(
@@ -2689,6 +2689,23 @@ module SeoulSpaceVerify
 
     def rm_inspection?
       @inspection_type == 'rm'
+    end
+
+    def inspection_solid_context?(context)
+      return false unless context[:leaf] && context[:solid]
+      return true unless rm_inspection?
+
+      rm_group_context?(context)
+    end
+
+    def rm_solid_group_contexts(contexts)
+      Array(contexts).select do |context|
+        context[:leaf] && context[:solid] && rm_group_context?(context)
+      end
+    end
+
+    def rm_group_context?(context)
+      entity_type(context[:group]) == 'Group'
     end
 
     def scoped_overlap_contexts(contexts)
