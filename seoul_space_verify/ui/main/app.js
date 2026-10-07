@@ -1430,6 +1430,7 @@
   function isSolidGroupIssue(issue) {
     return [
       'non_solid_leaf',
+      'disconnected_solid',
       'component',
       'tag_catalog_error',
       'tag_invalid',
@@ -1476,6 +1477,7 @@
   function isFocusableIssue(issue) {
     return [
       'non_solid_leaf',
+      'disconnected_solid',
       'raw_geometry',
       'component',
       'unpainted_front_face',
