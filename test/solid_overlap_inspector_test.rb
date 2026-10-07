@@ -164,6 +164,28 @@ class SolidOverlapInspectorTest < Minitest::Test
     assert_equal %i[begin inspect end], verifier.calls.map(&:first)
   end
 
+  def test_native_positive_candidate_falls_back_to_native_geometry_when_sketchup_geometry_is_missing
+    verifier = FakeVerifier.new(
+      ok: true,
+      overlap: true,
+      volume_in3: 2.0,
+      volume_mm3: 2.0 * (25.4**3),
+      overlay_geometry: nil
+    )
+    inspector = SeoulSpaceVerify::SolidOverlapInspector.new(@bridge, sketchup_verifier: verifier)
+    first = solid_context('10.1')
+    second = solid_context('20.1')
+    target_entities = Object.new
+
+    result = inspector.verify_candidate('modeling', '10.1:20.1', first, second, target_entities)
+
+    assert result[:overlap]
+    assert_equal({ vertices: 'vertices', triangles: 'triangles' }, result[:geometry])
+    assert_equal 2.0 * SeoulSpaceVerify::SolidOverlapInspector::CUBIC_INCH_TO_CUBIC_METER,
+                 result[:sketchup_volume]
+    assert_equal result[:sketchup_volume], result[:volume]
+  end
+
   def test_native_positive_candidate_keeps_sketchup_boolean_geometry_and_volume
     geometry = { triangles: [:sketchup_triangle], lines: [] }
     verifier = FakeVerifier.new(
