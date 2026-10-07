@@ -366,6 +366,10 @@ module SeoulSpaceVerify
       raw_geometry: {
         title: 'Raw-Geometry (Edge, Face)',
         description: '하위 Group이 있는 계층에 직접 포함된 Edge와 Face를 확인합니다.'
+      },
+      disconnected_solid: {
+        title: '분리된 형상',
+        description: '하나의 RM Solid 내부에 서로 연결되지 않은 형상이 있는지 확인합니다.'
       }
     }.freeze
 
@@ -779,7 +783,112 @@ module SeoulSpaceVerify
       )
     end
 
+    def split_disconnected_solids(root, ancestor_path, entity_ids = nil)
+      contexts = []
+      collect_group_contexts(
+        root,
+        [entity_name(root)],
+        Array(ancestor_path) + [root],
+        nil,
+        compose_transformation(path_transformation(ancestor_path), entity_transformation(root)),
+        contexts,
+        Array(ancestor_path).all? { |entity| entity_visible_state?(entity) },
+        nil
+      )
+      index_geometry_contexts(contexts)
+
+      requested_ids = Array(entity_ids).map(&:to_s).reject(&:empty?)
+      targets = contexts.select do |context|
+        next false unless context[:definition_primary] && rm_group_context?(context)
+        next false unless context[:terminal] && context[:solid]
+        next false unless requested_ids.empty? || requested_ids.include?(entity_identifier(context[:group]).to_s)
+
+        connected_solid_components(context).length > 1
+      end
+      raise '분리할 RM Solid를 찾을 수 없습니다.' if targets.empty?
+
+      created_solids = targets.sum { |context| split_disconnected_solid_context(context) }
+      {
+        split_groups: targets.length,
+        created_solids: created_solids
+      }
+    end
+
     private
+
+    def connected_solid_components(context)
+      faces = Array(context[:entities]).select { |entity| entity_type(entity) == 'Face' }
+      SketchupSolidOverlapVerifier.connected_face_components(faces)
+    end
+
+    def split_disconnected_solid_context(context)
+      group = context[:group]
+      raise '분리할 Solid Group을 찾을 수 없습니다.' unless group.respond_to?(:entities)
+
+      components = connected_solid_components(context)
+      raise '분리된 형상을 찾을 수 없습니다.' unless components.length > 1
+
+      source_entities = group.entities
+      shell_groups = components.map do |faces|
+        shell_entities = (faces + faces.flat_map { |face| face.respond_to?(:edges) ? face.edges.to_a : [] }).uniq
+        shell = source_entities.add_group(shell_entities)
+        raise '분리된 형상을 새 Solid Group으로 만들 수 없습니다.' unless shell && solid?(shell)
+
+        assign_untagged_layer(shell)
+        shell
+      end
+
+      parent_context = context[:parent]
+      lift_to_parent = context[:direct_tag_name].to_s.empty? &&
+                       parent_context &&
+                       entity_type(parent_context[:group]) == 'Group' &&
+                       parent_context[:group].respond_to?(:entities)
+      if lift_to_parent
+        parent_entities = parent_context[:group].entities
+        ordered_before = ordered_solid_children(parent_entities)
+        target_index = ordered_before.index { |child| child.equal?(group) }
+        exploded = group.explode
+        lifted_shells = Array(exploded).select do |entity|
+          entity_type(entity) == 'Group' && solid?(entity)
+        end
+        unless lifted_shells.length == shell_groups.length
+          raise '분리된 Solid를 상위 Group으로 이동하지 못했습니다.'
+        end
+
+        ordered_after = ordered_before.reject { |child| child.equal?(group) }
+        ordered_after.insert(target_index || ordered_after.length, *lifted_shells)
+        renumber_solid_groups(ordered_after)
+      else
+        renumber_solid_groups(shell_groups)
+      end
+
+      shell_groups.length
+    end
+
+    def assign_untagged_layer(group)
+      model = group.model if group.respond_to?(:model)
+      layers = model.layers if model&.respond_to?(:layers)
+      untagged = layers[0] if layers&.respond_to?(:[])
+      group.layer = untagged if untagged && group.respond_to?(:layer=)
+    end
+
+    def ordered_solid_children(entities)
+      entities.to_a.select do |entity|
+        entity_type(entity) == 'Group' && solid?(entity)
+      end.sort_by do |entity|
+        name = entity.respond_to?(:name) ? entity.name.to_s.strip : ''
+        match = /\ASolid(\d+)\z/i.match(name)
+        [match ? 0 : 1, match ? match[1].to_i : 0, entity_identifier(entity).to_s]
+      end
+    end
+
+    def renumber_solid_groups(groups)
+      Array(groups).each_with_index do |group, index|
+        raise '분리된 Solid Group 이름을 설정할 수 없습니다.' unless group.respond_to?(:name=)
+
+        group.name = "Solid#{index + 1}"
+      end
+    end
 
     def edge_fix_targets(code)
       return nil unless @edge_fix_entity_ids
@@ -853,7 +962,11 @@ module SeoulSpaceVerify
       rules[:material][:description] =
         '앞면 재질 누락과 Group Material, 뒷면 재질 상태를 확인합니다.'
 
-      rules[:solid_leaf][:checks] = SOLID_ENTITY_CHECK_DEFINITIONS.map do |key, definition|
+      solid_check_definitions = SOLID_ENTITY_CHECK_DEFINITIONS
+      unless rm_inspection?
+        solid_check_definitions = solid_check_definitions.reject { |key, _definition| key == :disconnected_solid }
+      end
+      rules[:solid_leaf][:checks] = solid_check_definitions.map do |key, definition|
         {
           id: key.to_s,
           title: definition[:title],
@@ -1061,6 +1174,22 @@ module SeoulSpaceVerify
       contexts.each do |context|
         next unless context[:definition_primary]
         next if rm_inspection? && !rm_group_context?(context)
+
+        if rm_inspection? && context[:terminal] && context[:solid]
+          component_count = connected_solid_components(context).length
+          if component_count > 1
+            add_issue(
+              :solid_leaf,
+              'disconnected_solid',
+              context[:group],
+              context[:path],
+              "Solid 내부에 서로 분리된 형상 #{component_count}개가 있습니다.",
+              focus_path: context[:instance_path],
+              display_path: context[:path].join(' / '),
+              placements: context[:definition_placements]
+            )
+          end
+        end
         next unless context[:terminal] && !context[:solid]
 
         inspect_leaf_solidity(context)
