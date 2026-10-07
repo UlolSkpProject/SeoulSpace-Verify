@@ -1190,6 +1190,8 @@
       button = '<button id="remove-bounding-box-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 제거</button>';
     } else if (!passed && check.id === 'back_face_material') {
       button = '<button id="remove-all-back-materials-button" class="danger-button compact" data-card-action="true" type="button"' + disabled + '>재질 일괄 제거</button>';
+    } else if (!passed && check.id === 'missing_back_face_material') {
+      button = '<button id="copy-missing-back-materials-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>앞면 재질과 동일하게</button>';
     } else if (!passed && check.id === 'group_material') {
       button = '<button id="inherit-all-group-materials-button" class="primary-button compact" data-card-action="true" type="button"' + disabled + '>재질 일괄 상속</button>';
     } else if (!passed && check.id === 'tag_merge_available') {
@@ -1707,6 +1709,26 @@
     }).filter(Boolean);
   }
 
+  function missingBackFaceMaterialEntityIds() {
+    var result = inspectionResults[activeInspectionType];
+    if (!result || !Array.isArray(result.rules)) return [];
+
+    var materialRule = result.rules.find(function (candidate) {
+      return candidate && candidate.id === 'material';
+    });
+    if (!materialRule || !Array.isArray(materialRule.checks)) return [];
+
+    var check = materialRule.checks.find(function (candidate) {
+      return candidate && candidate.id === 'missing_back_face_material';
+    });
+    if (!check || !Array.isArray(check.items)) return [];
+
+    return check.items.reduce(function (ids, item) {
+      if (!item || !Array.isArray(item.entity_ids)) return ids;
+      return ids.concat(item.entity_ids.map(String));
+    }, []).filter(Boolean);
+  }
+
   function reversedFaceEntityIds() {
     var result = inspectionResults[activeInspectionType];
     if (!result || !Array.isArray(result.rules)) return [];
@@ -1808,6 +1830,12 @@
       global.sketchup.removeAllBackFaceMaterials(
         activeInspectionType,
         backFaceMaterialEntityIds()
+      );
+    });
+    bindAction('copy-missing-back-materials-button', function () {
+      global.sketchup.copyMissingBackFaceMaterialsFromFront(
+        activeInspectionType,
+        missingBackFaceMaterialEntityIds()
       );
     });
     bindAction('inherit-all-group-materials-button', function (button) {
