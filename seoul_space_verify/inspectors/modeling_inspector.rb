@@ -394,7 +394,8 @@ module SeoulSpaceVerify
       rm: {
         missing_back_face_material: {
           title: '뒷면 재질 누락',
-          description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.'
+          description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.',
+          severity: 'warning'
         }
       }
     }.freeze
@@ -403,6 +404,7 @@ module SeoulSpaceVerify
       edge_material: {
         title: 'Edge Material',
         description: 'Edge 단위에 적용된 Material을 확인합니다.',
+        severity: 'warning',
         show_details: false
       },
       soft_edge: {
@@ -1202,6 +1204,7 @@ module SeoulSpaceVerify
           id: key.to_s,
           title: definition[:title],
           description: definition[:description],
+          severity: definition.fetch(:severity, 'error'),
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
@@ -1215,6 +1218,7 @@ module SeoulSpaceVerify
           id: key.to_s,
           title: definition[:title],
           description: definition[:description],
+          severity: definition.fetch(:severity, 'error'),
           count: 0,
           truncated: false,
           show_details: definition.fetch(:show_details, true),
