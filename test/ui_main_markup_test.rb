@@ -556,6 +556,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, '>앞면 재질과 동일하게</button>'
     assert_includes script, 'function missingBackFaceMaterialEntityIds()'
     assert_includes script, "candidate.id === 'missing_back_face_material'"
+    assert_includes script, 'check.entity_ids.map(String)'
     assert_includes script, 'item.entity_ids.map(String)'
     assert_includes script, 'global.sketchup.copyMissingBackFaceMaterialsFromFront('
   end
