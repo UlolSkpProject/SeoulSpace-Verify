@@ -1624,22 +1624,21 @@ module SeoulSpaceVerify
       end.uniq
       original_faces = scale_world_face_data(geometry, old_transformation)
       raise 'Solid Group Scale 정규화 오류: 이동할 정점이 없습니다.' if vertices.empty?
-      unless entities.respond_to?(:transform_by_vectors) && group.respond_to?(:transformation=)
+      unless entities.respond_to?(:transform_entities) && group.respond_to?(:transformation=)
         raise 'Solid Group Scale 정규화 오류: Geometry 변환을 지원하지 않습니다.'
       end
 
       original_world_points = vertices.map { |vertex| vertex.position.transform(old_transformation).to_a }
-      vectors = vertices.map do |vertex|
-        position = vertex.position
-        position.transform(bake) - position
-      end
-      entities.transform_by_vectors(vertices, vectors)
+      # Apply the affine bake as one geometry transformation. In particular,
+      # SketchUp preserves Face orientation when the bake contains a
+      # reflection; moving vertices independently reverses every Face.
+      entities.transform_entities(bake, geometry)
       group.transformation = new_transformation
 
       unless group.manifold?
         raise 'Solid Group Scale 정규화 오류: 정규화 후 Solid 상태가 손상되었습니다.'
       end
-      # SketchUp may replace Faces and Vertices during transform_by_vectors.
+      # SketchUp may replace Faces and Vertices during transform_entities.
       # Requery current geometry instead of using pre-bake entity references.
       current_geometry = current_group_entities(group)
       current_vertices = current_geometry.flat_map do |entity|

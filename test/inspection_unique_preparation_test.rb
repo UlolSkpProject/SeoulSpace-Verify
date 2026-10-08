@@ -206,7 +206,7 @@ class InspectionUniquePreparationTest < Minitest::Test
     end
   end
 
-  # Emulates SketchUp rebuilding a Face during transform_by_vectors.
+  # Emulates SketchUp rebuilding a Face during transform_entities.
   class RebuiltGeometryFace < GeometryFace
     attr_accessor :deleted
 
@@ -246,6 +246,27 @@ class InspectionUniquePreparationTest < Minitest::Test
 
   class GeometryEntities < Array
     attr_accessor :fail_transform, :after_transform
+
+    def transform_entities(transformation, entities)
+      raise 'geometry transform failed' if fail_transform
+
+      vertices = entities.flat_map do |entity|
+        entity.respond_to?(:vertices) ? entity.vertices : []
+      end.uniq
+      vertices.each do |vertex|
+        vertex.position = vertex.position.transform(transformation)
+      end
+
+      # SketchUp keeps Face front/back orientation stable when applying a
+      # reflected affine transformation to an Entities collection.
+      if transformation.matrix.determinant.negative?
+        entities.each do |entity|
+          entity.vertices.reverse! if entity.is_a?(GeometryFace)
+        end
+      end
+      after_transform&.call
+      true
+    end
 
     def transform_by_vectors(vertices, vectors)
       raise 'geometry transform failed' if fail_transform
@@ -431,9 +452,7 @@ class InspectionUniquePreparationTest < Minitest::Test
       assert result[:ok]
       assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:commit]], model.events
       after = face.vertices.map { |vertex| vertex.position.transform(solid.transformation).to_a }
-      before.zip(after).each do |previous, current|
-        previous.zip(current).each { |value, actual| assert_in_delta value, actual, 1.0e-8 }
-      end
+      assert scale_inspector(model).send(:scale_spatial_match, before, after)
       columns_after = solid.transformation.matrix.column_vectors.map(&:to_a)
       columns_after.each do |column|
         assert_in_delta 1.0, Math.sqrt(column.sum { |value| value**2 }), 1.0e-10
@@ -555,6 +574,31 @@ class InspectionUniquePreparationTest < Minitest::Test
     original_world_points.zip(actual_world_points).each do |expected, actual|
       expected.zip(actual).each { |a, b| assert_in_delta a, b, 1.0e-8 }
     end
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:commit]], model.events
+  end
+
+  def test_scale_bake_removes_instance_mirror_without_reversing_world_faces
+    model = Model.new
+    face = RebuiltGeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    entities = GeometryEntities.new([face])
+    transformation = GeometryTransformation.new([[-2, 0, 0], [0, 3, 0], [0, 0, 4]], [10, 20, 30])
+    group = GeometryGroup.new(5, 'Mirrored', Definition.new(105, entities, solid: true),
+                              transformation: transformation)
+    old_points = face.vertices.map { |vertex| vertex.position.transform(transformation).to_a }
+    old_normal = SeoulSpaceVerify::WorldFaceGeometry.world_plane(face, transformation)[:normal]
+
+    result = scale_inspector(model).inspect(root_group(model, [group]), [], ['solid_leaf'])
+
+    assert result[:ok]
+    assert_operator transformation.matrix.determinant, :<, 0
+    assert_operator group.transformation.matrix.determinant, :>, 0
+    group.transformation.matrix.column_vectors.each do |axis|
+      assert_in_delta 1.0, Math.sqrt(axis.to_a.sum { |value| value**2 }), 1.0e-10
+    end
+    new_points = face.vertices.map { |vertex| vertex.position.transform(group.transformation).to_a }
+    assert scale_inspector(model).send(:scale_spatial_match, old_points, new_points)
+    new_normal = SeoulSpaceVerify::WorldFaceGeometry.world_plane(face, group.transformation)[:normal]
+    assert_operator old_normal.zip(new_normal).sum { |a, b| a * b }, :>, 1.0 - 1.0e-10
     assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:commit]], model.events
   end
 
