@@ -1790,6 +1790,50 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal [invalid_door.persistent_id], check[:repairable_entity_ids]
   end
 
+  def test_native_overlap_skips_rejected_geometry_and_reports_separate_pid_issue
+    bridge = Object.new
+    loads = []
+    bridge.define_singleton_method(:load_modeling_batch) do |contexts|
+      loads << contexts.map { |context| context[:group].name }
+      contexts.count { |context| context[:group].name != 'Rejected Solid' }
+    end
+    bridge.define_singleton_method(:load_rm_batch) { |_contexts| 0 }
+    bridge.define_singleton_method(:start_check) do |_type, _thin, _direct|
+      @started = true
+    end
+    bridge.define_singleton_method(:get_progress) do
+      { current: 1, total: 1, running: false, completed: true,
+        overlap_keys: [], direct_overlap_keys: [] }
+    end
+    bridge.define_singleton_method(:release_solid_pools) { true }
+    bridge.define_singleton_method(:clear_session) { true }
+
+    inspector = SeoulSpaceVerify::ModelingInspector.new(
+      SeoulSpaceVerify::SolidOverlapInspector.new(bridge)
+    )
+    first = group('Accepted A', entities: [entity('Face')], solid: true)
+    rejected = group('Rejected Solid', entities: [entity('Face')], solid: true)
+    second = group('Accepted B', entities: [entity('Face')], solid: true)
+    root = group('Modeling', entities: [first, rejected, second])
+
+    result = inspector.inspect(root, [], ['solid_overlap'])
+
+    assert result[:ok]
+    refute result[:passed]
+    assert_equal 1, result[:issue_count]
+    assert_equal %w[solid_overlap native_overlap_load_failed], result[:rules].map { |rule| rule[:id] }
+    assert_equal 0, result[:rules].first[:count]
+    failure = result[:rules].last
+    assert_equal 'Native 인식 실패', failure[:title]
+    assert_equal 'completed', failure[:status]
+    assert_equal 1, failure[:count]
+    item = failure[:items].first
+    assert_equal rejected.persistent_id, item[:entity_id]
+    assert_equal [root.persistent_id, rejected.persistent_id].join('.'), item[:focus_pid_path]
+    assert_includes item[:path], 'Rejected Solid'
+    assert_equal %w[Accepted A Accepted B], loads.last
+  end
+
   def test_native_overlap_is_polled_then_confirmed_by_sketchup_and_cached
     calls = []
     progress_calls = 0

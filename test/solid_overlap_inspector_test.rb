@@ -92,6 +92,67 @@ class SolidOverlapInspectorTest < Minitest::Test
     assert_equal [:load_modeling, :load_rm], @bridge.calls.map(&:first)
   end
 
+  def test_load_session_skips_rejected_solids_and_reloads_only_accepted_geometry
+    @bridge.define_singleton_method(:load_modeling_batch) do |contexts|
+      @calls << [:load_modeling, contexts]
+      contexts.count { |context| !context[:persistent_id_path].include?('bad') }
+    end
+    @bridge.define_singleton_method(:load_rm_batch) do |contexts|
+      @calls << [:load_rm, contexts]
+      contexts.count { |context| !context[:persistent_id_path].include?('bad') }
+    end
+    modeling = %w[m1 m_bad1 m2 m_bad2 m3].map { |id| solid_context(id) }
+    rm = %w[r_bad r1].map { |id| solid_context(id) }
+
+    counts = @inspector.load_session(modeling_contexts: modeling, rm_contexts: rm)
+
+    assert_equal({ modeling: 3, rm: 1 }, counts)
+    assert_equal %w[m_bad1 m_bad2],
+                 @inspector.rejected_contexts_by_pool[:modeling].map { |context| context[:persistent_id_path] }
+    assert_equal ['r_bad'],
+                 @inspector.rejected_contexts_by_pool[:rm].map { |context| context[:persistent_id_path] }
+    assert_equal %w[m1 m2 m3],
+                 @bridge.calls.select { |call| call.first == :load_modeling }.last[1].map { |context| context[:persistent_id_path] }
+    assert_equal ['r1'],
+                 @bridge.calls.select { |call| call.first == :load_rm }.last[1].map { |context| context[:persistent_id_path] }
+    @inspector.start_check('modeling_rm', 0.05, 0.1)
+    assert_includes @bridge.calls, [:check, 'modeling_rm', 0.05, 0.1]
+
+    next_counts = @inspector.load_session(modeling_contexts: [solid_context('m1')], rm_contexts: [])
+    assert_equal({ modeling: 1, rm: 0 }, next_counts)
+    assert_equal({ modeling: [], rm: [] }, @inspector.rejected_contexts_by_pool)
+  end
+
+  def test_load_session_with_every_solid_rejected_still_loads_empty_pool
+    @bridge.define_singleton_method(:load_modeling_batch) do |contexts|
+      @calls << [:load_modeling, contexts]
+      0
+    end
+    counts = @inspector.load_session(
+      modeling_contexts: [solid_context('bad1'), solid_context('bad2')],
+      rm_contexts: []
+    )
+
+    assert_equal({ modeling: 0, rm: 0 }, counts)
+    assert_equal %w[bad1 bad2],
+                 @inspector.rejected_contexts_by_pool[:modeling].map { |context| context[:persistent_id_path] }
+    assert_equal [], @bridge.calls.select { |call| call.first == :load_modeling }.last[1]
+  end
+
+  def test_inconsistent_native_count_still_raises_and_clears_session
+    @bridge.define_singleton_method(:load_modeling_batch) do |contexts|
+      @calls << [:load_modeling, contexts]
+      contexts.length + 1
+    end
+
+    error = assert_raises(RuntimeError) do
+      @inspector.load_session(modeling_contexts: [solid_context('m1')], rm_contexts: [])
+    end
+
+    assert_includes error.message, 'Native overlap solid count is inconsistent'
+    assert_includes @bridge.calls, [:clear]
+  end
+
   def test_check_progress_release_and_lazy_geometry_delegate_to_native
     @inspector.start_check('modeling_rm', 0.05, 0.1)
     assert @inspector.progress[:completed]

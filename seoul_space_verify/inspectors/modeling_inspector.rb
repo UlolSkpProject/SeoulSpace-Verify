@@ -1962,18 +1962,59 @@ module SeoulSpaceVerify
         modeling_contexts: pools.fetch(:modeling),
         rm_contexts: pools.fetch(:rm)
       )
-      expected_modeling = pools.fetch(:modeling).count { |context| context[:leaf] && context[:solid] }
-      expected_rm = pools.fetch(:rm).count { |context| context[:leaf] && context[:solid] }
+      rejected = if @solid_overlap_inspector.respond_to?(:rejected_contexts_by_pool)
+                   @solid_overlap_inspector.rejected_contexts_by_pool || {}
+                 else
+                   {}
+                 end
+      expected_modeling = pools.fetch(:modeling).count { |context| context[:leaf] && context[:solid] } -
+                          Array(rejected[:modeling]).length
+      expected_rm = pools.fetch(:rm).count { |context| context[:leaf] && context[:solid] } -
+                    Array(rejected[:rm]).length
       unless counts.fetch(:modeling, 0).to_i == expected_modeling &&
              counts.fetch(:rm, 0).to_i == expected_rm
         raise 'Native overlap solid count does not match the requested batch.'
       end
+      report_native_overlap_load_failures(rejected)
 
       @overlap_session_started = true
     rescue LoadError, StandardError
       @solid_overlap_inspector.clear_session if @solid_overlap_inspector.respond_to?(:clear_session)
       @overlap_session_started = false
       raise
+    end
+
+    def report_native_overlap_load_failures(rejected)
+      failed = %i[modeling rm].flat_map do |pool|
+        Array(rejected[pool]).map { |context| [pool, context] }
+      end
+      return if failed.empty?
+
+      rule_id = :native_overlap_load_failed
+      @rules[rule_id] = {
+        id: rule_id.to_s,
+        title: 'Native 인식 실패',
+        description: 'Native가 인식하지 못해 Overlap 검사에서 제외된 Solid입니다.',
+        status: 'completed',
+        count: 0,
+        truncated: false,
+        show_details: true,
+        entity_ids: [],
+        items: []
+      }
+      @active_rule_ids << rule_id
+      failed.each do |pool, context|
+        @native_contexts_by_pool.fetch(pool, {}).delete(context[:persistent_id_path].to_s)
+        add_issue(
+          rule_id,
+          'native_overlap_load_failed',
+          context[:group],
+          context[:path],
+          "#{pool == :modeling ? 'Modeling' : 'RM'} Solid를 Native Manifold로 변환하지 못해 Overlap 검사에서 제외했습니다.",
+          focus_path: context[:instance_path],
+          display_path: Array(context[:path]).join(' / ')
+        )
+      end
     end
 
     def advance_native_overlap(rule_id, type, pair_count)
