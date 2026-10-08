@@ -84,27 +84,18 @@ module SeoulSpaceVerify
       end
       raise 'Adjacency Face outer loop must contain at least three points.' if outer_points.length < 3
 
-      reference_normal = transformed_normal_reference(face, transformation)
-      normal = WorldFaceGeometry.normal(outer_points, reference_normal: reference_normal)
-      raise 'Adjacency Face must have a valid world-space normal.' unless normal
+      world_plane = WorldFaceGeometry.world_plane(face, transformation)
+      normal = world_plane[:normal]
+      plane_point = world_plane[:point]
 
       triangles = face_triangles(face, transformation)
-      body = normal.pack('E3') +
+      body = normal.pack('E3') + plane_point.pack('E3') +
              outer_points.flatten.pack('E*') + triangles.flatten.pack('E*')
       persistent_id = face.respond_to?(:persistent_id) ? face.persistent_id : face.entityID
-      [56 + outer_points.length * 24 + triangles.length * 72,
+      [80 + outer_points.length * 24 + triangles.length * 72,
        persistent_id.to_i, outer_points.length, triangles.length].pack('Q<4') + body
     end
     private_class_method :face_record
-
-    def transformed_normal_reference(face, transformation)
-      normal = face.normal
-      normal = normal.transform(transformation) if transformation
-      [normal.x.to_f, normal.y.to_f, normal.z.to_f]
-    rescue StandardError
-      nil
-    end
-    private_class_method :transformed_normal_reference
 
     def face_triangles(face, transformation)
       mesh = face.mesh

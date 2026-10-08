@@ -231,22 +231,46 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     assert_in_delta 0.0005, option[:maximum_distance], 1.0e-12
   end
 
-  def test_world_face_normal_is_perpendicular_after_non_uniform_scale
-    world_points = [
-      [0.0, 0.0, 0.0],
-      [2.0, 0.0, 0.5],
-      [0.0, 1.0, 0.5]
-    ]
-    naively_transformed_normal = [-2.0, -1.0, 0.5]
+  def test_adjacency_uses_canonical_point_even_when_first_door_vertex_deviates
+    first = vertical_face(0.0, 0.0, 1.0, [1.0, 0.0, 0.0])
+    first[:points][0] = [0.0008, 0.0, 0.0]
+    second = vertical_face(-0.0008, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    door = snapshot(bounds_min: [0, 0, 0], bounds_max: [1, 1, 1], face: first)
+    room = snapshot(bounds_min: [-0.0008, 0, 0], bounds_max: [1, 1, 1], face: second)
+    assert @inspector.adjacent_snapshots?(door, room)
+  end
 
-    normal = @inspector.send(:world_face_normal, world_points, naively_transformed_normal)
-    first_edge = [2.0, 0.0, 0.5]
-    second_edge = [0.0, 1.0, 0.5]
+  def test_repair_option_uses_canonical_room_plane_point
+    door_face = vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0]).merge(entity: Object.new)
+    room_face = vertical_face(1.009, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    room_face[:points][0] = [1.0095, 0.0, 0.0]
+    option = @inspector.send(:best_repair_option, { snapshot: { faces: [door_face] } },
+                             { snapshot: { faces: [room_face] } }, 0.001, 0.01)
+    assert_equal [1.009, 0.0, 0.0], option[:target_point]
+    assert_in_delta 0.009, option[:maximum_distance], 1.0e-12
+  end
 
-    assert_in_delta 0.0, vector_dot(normal, first_edge), 1.0e-12
-    assert_in_delta 0.0, vector_dot(normal, second_edge), 1.0e-12
-    assert_operator vector_dot(normal, naively_transformed_normal), :>, 0.0
-    refute_in_delta normalize_vector(naively_transformed_normal)[0], normal[0], 1.0e-3
+  def test_zero_distance_repair_is_rejected
+    door_face = vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0]).merge(entity: Object.new)
+    room_face = vertical_face(1.0, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    option = @inspector.send(:best_repair_option, { snapshot: { faces: [door_face] } },
+                             { snapshot: { faces: [room_face] } }, 0.001, 0.01)
+    assert_nil option
+  end
+
+  def test_snapshot_face_keeps_raw_vertices_and_canonical_plane_point
+    point_type = Struct.new(:x, :y, :z)
+    vertex_type = Struct.new(:position)
+    loop_type = Struct.new(:vertices)
+    face_type = Struct.new(:outer_loop, :normal, :plane)
+    points = [[1.0007, 0, 0], [1, 1, 0], [1, 0, 1]]
+    vertices = points.map { |values| vertex_type.new(point_type.new(*values)) }
+    face = face_type.new(loop_type.new(vertices), point_type.new(1, 0, 0), [1, 0, 0, -1])
+
+    snapshot = @inspector.send(:snapshot_face, face, nil)
+    assert_equal [1.0, 0.0, 0.0], snapshot[:normal]
+    assert_equal [1.0, 0.0, 0.0], snapshot[:plane_point]
+    assert_in_delta 1.0007, snapshot[:points].first[0], 1.0e-12
   end
 
   def test_repair_aborts_when_fresh_contact_count_does_not_increase
@@ -523,6 +547,7 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     {
       points: points,
       normal: normal,
+      plane_point: points.first.dup,
       triangles: [
         [points[0], points[1], points[2]],
         [points[0], points[2], points[3]]

@@ -7,6 +7,7 @@ module SeoulSpaceVerify
   class RmDoorAdjacencyInspector
     ADJACENCY_TOLERANCE = 0.001
     NORMAL_TOLERANCE = 0.000001
+    NO_OP_REPAIR_EPSILON_INCHES = 1.0e-10
     IMPERIAL_REPAIR_LIMIT_INCHES = 0.1
     METRIC_REPAIR_LIMIT_INCHES = 1.0 / 25.4
     METRIC_LENGTH_UNITS = [2, 3, 4].freeze
@@ -285,16 +286,16 @@ module SeoulSpaceVerify
         area = coplanar_overlap_area(door_face, room_face)
         next unless area > base_tolerance * base_tolerance
 
-        distances = face_plane_distances(door_face[:points], room_face[:normal], room_face[:points].first)
+        distances = face_plane_distances(door_face[:points], room_face[:normal], room_face[:plane_point])
         maximum = distances.max
-        next unless maximum && maximum <= repair_limit
+        next unless maximum && maximum > NO_OP_REPAIR_EPSILON_INCHES && maximum <= repair_limit
         next unless door_face[:entity]
 
         {
           door: door,
           room: room,
           door_face: door_face[:entity],
-          target_point: room_face[:points].first,
+          target_point: room_face[:plane_point],
           target_normal: room_face[:normal],
           maximum_distance: maximum,
           overlap_area: area
@@ -573,28 +574,14 @@ module SeoulSpaceVerify
       end
       return nil if points.length < 3
 
-      reference_normal = transformed_normal_reference(face, transformation)
-      normal = world_face_normal(points, reference_normal)
-      return nil unless normal
-
+      world_plane = WorldFaceGeometry.world_plane(face, transformation)
       {
         entity: face,
         points: points,
-        normal: normal,
+        normal: world_plane[:normal],
+        plane_point: world_plane[:point],
         triangles: face_mesh_triangles(face, transformation)
       }
-    end
-
-    def transformed_normal_reference(face, transformation)
-      normal = face.normal
-      normal = normal.transform(transformation) if transformation
-      [normal.x.to_f, normal.y.to_f, normal.z.to_f]
-    rescue StandardError
-      nil
-    end
-
-    def world_face_normal(points, reference_normal = nil)
-      WorldFaceGeometry.normal(points, reference_normal: reference_normal)
     end
 
     def face_mesh_triangles(face, transformation)
@@ -636,7 +623,7 @@ module SeoulSpaceVerify
 
     def coplanar_area_overlapping_faces?(first, second)
       return false unless normals_opposite?(first[:normal], second[:normal])
-      return false unless points_on_plane?(second[:points], first[:normal], first[:points].first)
+      return false unless points_on_plane?(second[:points], first[:normal], first[:plane_point])
 
       coplanar_overlap_area(first, second) > @length_tolerance * @length_tolerance
     end

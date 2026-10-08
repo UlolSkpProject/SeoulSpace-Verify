@@ -31,6 +31,7 @@ struct FaceData
 {
     std::uint64_t persistent_id = 0;
     Vec3 normal;
+    Vec3 plane_point;
     std::vector<Vec3> outer_points;
     std::vector<Triangle> triangles;
     Aabb bounds;

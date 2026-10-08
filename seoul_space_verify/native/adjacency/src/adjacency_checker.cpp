@@ -175,7 +175,7 @@ bool faces_adjacent(const FaceData& first, const FaceData& second,
     {
         return false;
     }
-    const Vec3& plane_point = first.outer_points.front();
+    const Vec3& plane_point = first.plane_point;
     for (const Vec3& point : second.outer_points)
     {
         if (std::abs(dot(subtract(point, plane_point), first.normal)) > length_tolerance)

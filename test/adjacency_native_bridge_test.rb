@@ -45,7 +45,11 @@ class AdjacencyNativeBridgeTest < Minitest::Test
     end
   end
 
-  Face = Struct.new(:persistent_id, :outer_loop, :normal, :mesh_value) do
+  Face = Struct.new(:persistent_id, :outer_loop, :normal, :mesh_value, :plane_coefficients) do
+    def plane
+      plane_coefficients
+    end
+
     def typename
       'Face'
     end
@@ -71,6 +75,13 @@ class AdjacencyNativeBridgeTest < Minitest::Test
       Point.new(point.x * @scales[0], point.y * @scales[1], point.z * @scales[2])
     end
 
+    def to_a
+      [@scales[0], 0, 0, 0,
+       0, @scales[1], 0, 0,
+       0, 0, @scales[2], 0,
+       0, 0, 0, 1]
+    end
+
     def transform_vector(vector)
       Normal.new(vector.x * @scales[0], vector.y * @scales[1], vector.z * @scales[2])
     end
@@ -87,7 +98,8 @@ class AdjacencyNativeBridgeTest < Minitest::Test
       77,
       Loop.new(points.map { |point| Vertex.new(point) }),
       Normal.new(1, 0, 0),
-      Mesh.new(points, [[1, 2, 3], [1, 3, 4]])
+      Mesh.new(points, [[1, 2, 3], [1, 3, 4]]),
+      [1, 0, 0, -1]
     )
     entry = {
       kind: :door,
@@ -104,7 +116,8 @@ class AdjacencyNativeBridgeTest < Minitest::Test
     face_offset = 40 + key_padding
     face_size, face_id, outer_count, triangle_count = buffer.byteslice(face_offset, 32).unpack('Q<4')
     normal = buffer.byteslice(face_offset + 32, 24).unpack('E3')
-    coordinates = buffer.byteslice(face_offset + 56, outer_count * 24).unpack('E*')
+    plane_point = buffer.byteslice(face_offset + 56, 24).unpack('E3')
+    coordinates = buffer.byteslice(face_offset + 80, outer_count * 24).unpack('E*')
 
     assert_equal 1, solid_count
     assert_equal 0, role
@@ -114,8 +127,9 @@ class AdjacencyNativeBridgeTest < Minitest::Test
     assert_equal 4, outer_count
     assert_equal 2, triangle_count
     assert_equal [1.0, 0.0, 0.0], normal
+    assert_equal [1.0, 0.0, 0.0], plane_point
     assert_equal points.flat_map { |point| [point.x.to_f, point.y.to_f, point.z.to_f] }, coordinates
-    assert_equal face_size, 56 + outer_count * 24 + triangle_count * 72
+    assert_equal face_size, 80 + outer_count * 24 + triangle_count * 72
     assert_equal record_size, 32 + key_padding + face_size
     assert_equal buffer.bytesize, 8 + record_size
   end
@@ -130,7 +144,8 @@ class AdjacencyNativeBridgeTest < Minitest::Test
       88,
       Loop.new(points.map { |point| Vertex.new(point) }),
       Normal.new(-1, -1, 1),
-      Mesh.new(points, [[1, 2, 3]])
+      Mesh.new(points, [[1, 2, 3]]),
+      [-1, -1, 1, 0]
     )
     entry = {
       kind: :door,
@@ -150,6 +165,21 @@ class AdjacencyNativeBridgeTest < Minitest::Test
 
     assert_in_delta 0.0, dot(normal, first_edge), 1.0e-12
     assert_in_delta 0.0, dot(normal, second_edge), 1.0e-12
+  end
+
+  def test_nonplanar_face_serializes_sketchup_plane_not_first_vertex
+    points = [Point.new(0, 0, 0.0007), Point.new(1, 0, 0), Point.new(0, 1, 0)]
+    face = Face.new(99, Loop.new(points.map { |point| Vertex.new(point) }),
+                    Normal.new(0, 0, 1), Mesh.new(points, [[1, 2, 3]]), [0, 0, 1, 0])
+    entry = { kind: :door, context: {
+      persistent_id_path: '90.99', group: Group.new(Definition.new([face])), transformation: nil
+    } }
+    buffer = SeoulSpaceVerify::AdjacencyNativeBridge.batch([entry])
+    _count, _size, key_size = buffer.unpack('Q<3')
+    offset = 40 + ((key_size + 7) & ~7)
+    assert_equal [0, 0, 1], buffer.byteslice(offset + 32, 24).unpack('E3')
+    assert_equal [0, 0, 0], buffer.byteslice(offset + 56, 24).unpack('E3')
+    assert_in_delta 0.0007, buffer.byteslice(offset + 80, 24).unpack('E3')[2], 1.0e-12
   end
 
   private

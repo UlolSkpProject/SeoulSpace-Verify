@@ -35,6 +35,7 @@ FaceData make_face(double x, double y0, double y1, double z0, double z1, double 
     face.outer_points = {
         Vec3{x, y0, z0}, Vec3{x, y1, z0}, Vec3{x, y1, z1}, Vec3{x, y0, z1}
     };
+    face.plane_point = face.outer_points.front();
     face.triangles = {
         Triangle{{face.outer_points[0], face.outer_points[1], face.outer_points[2]}},
         Triangle{{face.outer_points[0], face.outer_points[2], face.outer_points[3]}}
@@ -118,6 +119,10 @@ std::vector<std::uint8_t> encode_face(const FaceData& face)
 {
     std::vector<std::uint8_t> bytes(32, 0);
     for (const double value : {face.normal.x, face.normal.y, face.normal.z})
+    {
+        append_double(bytes, value);
+    }
+    for (const double value : {face.plane_point.x, face.plane_point.y, face.plane_point.z})
     {
         append_double(bytes, value);
     }
@@ -229,6 +234,7 @@ void test_slanted_face()
     };
     for (FaceData* face : {&first, &second})
     {
+        face->plane_point = rotate(face->plane_point);
         face->bounds = Aabb{};
         for (Vec3& point : face->outer_points)
         {
@@ -251,6 +257,18 @@ void test_slanted_face()
         kLengthTolerance,
         kNormalTolerance
     ), "slanted coplanar faces must be adjacent");
+}
+
+void test_canonical_plane_point_with_microscopic_nonplanarity()
+{
+    FaceData door = make_face(0, 0, 2, 0, 2, 1);
+    // A deviating Door vertex must not shift the canonical plane.
+    door.outer_points.front().x = 0.0008;
+    FaceData target = make_face(-0.0008, 0, 2, 0, 2, -1);
+    require(solids_adjacent(make_solid("door", SolidRole::Door, door),
+                            make_solid("target", SolidRole::Target, target),
+                            kLengthTolerance, kNormalTolerance),
+            "canonical face plane must ignore sub-tolerance self-deviation");
 }
 
 void test_sweep_candidates()
@@ -335,6 +353,16 @@ void test_parser_validation()
         rejected = true;
     }
     require(rejected, "truncated payload must be rejected");
+    FaceData face = make_face(3, 0, 2, 0, 2, 1);
+    face.outer_points.front().x = 3.0008;
+    const std::vector<std::uint8_t> canonical_batch = encode_batch({make_solid("plane", SolidRole::Door, face)});
+    const auto decoded = parse_adjacency_batch(canonical_batch.data(), canonical_batch.size());
+    require(decoded.size() == 1 && decoded.front().faces.size() == 1,
+            "canonical plane round-trip face count mismatch");
+    require(std::abs(decoded.front().faces.front().plane_point.x - 3) < 1.0e-12,
+            "canonical plane point must survive serialization");
+    require(std::abs(decoded.front().faces.front().outer_points.front().x - 3.0008) < 1.0e-12,
+            "raw polygon vertex must survive serialization");
 }
 } // namespace
 
@@ -345,6 +373,7 @@ int main()
         test_distance_boundaries();
         test_contact_shape_and_normals();
         test_slanted_face();
+        test_canonical_plane_point_with_microscopic_nonplanarity();
         test_sweep_candidates();
         test_session_counts_and_workers();
         test_parser_validation();

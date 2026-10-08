@@ -93,7 +93,7 @@ FaceData parse_face(const std::uint8_t* data, std::size_t size)
 {
     Reader reader(data, size);
     const std::size_t record_size = checked_size(reader.read_u64(), "adjacency face record size");
-    if (record_size != size || record_size < 56)
+    if (record_size != size || record_size < 80)
     {
         throw std::invalid_argument("adjacency face record size is invalid");
     }
@@ -102,6 +102,7 @@ FaceData parse_face(const std::uint8_t* data, std::size_t size)
     const std::size_t outer_count = checked_size(reader.read_u64(), "adjacency outer point count");
     const std::size_t triangle_count = checked_size(reader.read_u64(), "adjacency triangle count");
     face.normal = read_vec3(reader);
+    face.plane_point = read_vec3(reader);
     if (outer_count < 3 || outer_count > reader.remaining() / 24)
     {
         throw std::invalid_argument("adjacency outer points exceed the face record");
@@ -160,7 +161,7 @@ SolidData parse_solid(const std::uint8_t* data, std::size_t size)
     solid.role = static_cast<SolidRole>(role_value);
     solid.key = reader.read_string(key_size);
     reader.skip(padded_key_size - key_size);
-    if (face_count > reader.remaining() / 56)
+    if (face_count > reader.remaining() / 80)
     {
         throw std::invalid_argument("adjacency face count exceeds the solid record");
     }
@@ -173,7 +174,7 @@ SolidData parse_solid(const std::uint8_t* data, std::size_t size)
         }
         Reader size_reader(reader.current(), reader.remaining());
         const std::size_t face_size = checked_size(size_reader.read_u64(), "adjacency face record size");
-        if (face_size < 56 || face_size > reader.remaining())
+        if (face_size < 80 || face_size > reader.remaining())
         {
             throw std::invalid_argument("adjacency face record boundary is invalid");
         }
