@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require 'minitest/autorun'
+require 'matrix'
 require_relative '../seoul_space_verify/inspectors/modeling_inspector'
 
 class InspectionUniquePreparationTest < Minitest::Test
@@ -64,7 +65,9 @@ class InspectionUniquePreparationTest < Minitest::Test
       old_definition = @definition
       old_definition.instances.delete(self)
       copied_entities = old_definition.entities.map do |entity|
-        if entity.is_a?(Face)
+        if entity.respond_to?(:clone_geometry)
+          entity.clone_geometry
+        elsif entity.is_a?(Face)
           Face.new(persistent_id: entity.persistent_id + 10_000)
         elsif entity.is_a?(Group)
           Group.new(entity.persistent_id + 100_000, entity.name, entity.definition, model: @model)
@@ -72,6 +75,7 @@ class InspectionUniquePreparationTest < Minitest::Test
           entity
         end
       end
+      copied_entities = GeometryEntities.new(copied_entities) if old_definition.entities.is_a?(GeometryEntities)
       @definition = Definition.new(old_definition.persistent_id + @persistent_id, copied_entities, solid: true)
       @definition.instances << self
       self
@@ -125,6 +129,104 @@ class InspectionUniquePreparationTest < Minitest::Test
 
     def transformation
       nil
+    end
+  end
+
+  GeometryVertex = Struct.new(:position)
+
+  class GeometryPoint
+    attr_reader :x, :y, :z
+
+    def initialize(x, y, z)
+      @x, @y, @z = x.to_f, y.to_f, z.to_f
+    end
+
+    def to_a
+      [x, y, z]
+    end
+
+    def transform(matrix)
+      self.class.new(*matrix.apply(to_a))
+    end
+
+    def -(other)
+      self.class.new(x - other.x, y - other.y, z - other.z)
+    end
+
+    def distance(other)
+      Math.sqrt([x - other.x, y - other.y, z - other.z].sum { |value| value**2 })
+    end
+  end
+
+  class GeometryTransformation
+    attr_reader :matrix, :offset
+
+    def initialize(columns, origin = [0, 0, 0])
+      @matrix = Matrix.columns(columns)
+      @offset = Vector.elements(origin)
+    end
+
+    def to_a
+      [*matrix.column(0).to_a, 0, *matrix.column(1).to_a, 0,
+       *matrix.column(2).to_a, 0, *offset.to_a, 1]
+    end
+
+    def origin
+      GeometryPoint.new(*offset.to_a)
+    end
+
+    def apply(point)
+      (matrix * Vector.elements(point) + offset).to_a
+    end
+
+    def inverse
+      inverted = matrix.inverse
+      self.class.new(inverted.column_vectors.map(&:to_a), (-(inverted * offset)).to_a)
+    end
+
+    def *(other)
+      multiplied = matrix * other.matrix
+      self.class.new(multiplied.column_vectors.map(&:to_a), (matrix * other.offset + offset).to_a)
+    end
+  end
+
+  class GeometryFace
+    attr_reader :vertices
+
+    def initialize(points)
+      @vertices = points.map { |point| GeometryVertex.new(GeometryPoint.new(*point)) }
+    end
+
+    def typename
+      'Face'
+    end
+
+    def clone_geometry
+      self.class.new(vertices.map { |vertex| vertex.position.to_a })
+    end
+  end
+
+  class GeometryEntities < Array
+    attr_accessor :fail_transform, :after_transform
+
+    def transform_by_vectors(vertices, vectors)
+      raise 'geometry transform failed' if fail_transform
+
+      vertices.zip(vectors).each do |vertex, vector|
+        p = vertex.position
+        vertex.position = GeometryPoint.new(p.x + vector.x, p.y + vector.y, p.z + vector.z)
+      end
+      after_transform&.call
+      self
+    end
+  end
+
+  class GeometryGroup < Group
+    attr_accessor :transformation
+
+    def initialize(id, name, definition, transformation:, **options)
+      super(id, name, definition, **options)
+      @transformation = transformation
     end
   end
 
@@ -270,6 +372,145 @@ class InspectionUniquePreparationTest < Minitest::Test
     def release_solid_pools; end
 
     def clear_session; end
+  end
+
+  def test_scale_bake_preserves_world_vertices_for_nonuniform_mirror_and_shear
+    transforms = [
+      [[2, 0, 0], [0, 0.5, 0], [0, 0, 3]],
+      [[0, 2, 0], [-3, 0, 0], [0, 0, 4]],
+      [[-2, 0, 0], [0, 3, 0], [0, 0, 4]],
+      [[2, 0, 0], [0.6, 3, 0], [0, 0.4, 4]]
+    ]
+    transforms.each_with_index do |columns, i|
+      model = Model.new
+      face = GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]])
+      original = GeometryTransformation.new(columns, [10, 20, 30])
+      solid = GeometryGroup.new(i + 1, 'Solid', Definition.new(i + 100, GeometryEntities.new([face]), solid: true),
+                                transformation: original)
+      before = face.vertices.map { |vertex| vertex.position.transform(original).to_a }
+      result = scale_inspector(model).inspect(root_group(model, [solid]), [], ['solid_leaf'])
+
+      assert result[:ok]
+      assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:commit]], model.events
+      after = face.vertices.map { |vertex| vertex.position.transform(solid.transformation).to_a }
+      before.zip(after).each do |previous, current|
+        previous.zip(current).each { |value, actual| assert_in_delta value, actual, 1.0e-8 }
+      end
+      columns_after = solid.transformation.matrix.column_vectors.map(&:to_a)
+      columns_after.each do |column|
+        assert_in_delta 1.0, Math.sqrt(column.sum { |value| value**2 }), 1.0e-10
+      end
+      columns_after.combination(2).each do |a, b|
+        assert_in_delta 0, a.zip(b).sum { |x, y| x * y }, 1.0e-10
+      end
+    end
+  end
+
+  def test_shared_scaled_groups_are_unique_before_scale_bake
+    model = Model.new
+    face = GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    definition = Definition.new(100, GeometryEntities.new([face]), solid: true)
+    first = GeometryGroup.new(1, 'First', definition,
+                              transformation: GeometryTransformation.new([[2, 0, 0], [0, 3, 0], [0, 0, 1]]))
+    second = GeometryGroup.new(2, 'Second', definition,
+                               transformation: GeometryTransformation.new([[4, 0, 0], [0, 1, 0], [0, 0, 2]]))
+    previous = [first, second].map do |group|
+      face.vertices.map { |vertex| vertex.position.transform(group.transformation).to_a }
+    end
+    result = scale_inspector(model).inspect(root_group(model, [first, second]), [], ['solid_leaf'])
+
+    assert result[:ok]
+    assert_equal 1, result[:prepared_unique_group_count]
+    refute_same first.definition, second.definition
+    [first, second].each_with_index do |group, i|
+      current = group.definition.entities.first.vertices.map do |vertex|
+        vertex.position.transform(group.transformation).to_a
+      end
+      previous[i].zip(current).each do |a, b|
+        a.zip(b).each { |expected, actual| assert_in_delta expected, actual, 1.0e-8 }
+      end
+    end
+  end
+
+  def test_unit_scaled_solid_is_not_modified
+    model = Model.new
+    transform = GeometryTransformation.new([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [1, 2, 3])
+    group = GeometryGroup.new(1, 'Unit', Definition.new(100, GeometryEntities.new([
+      GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    ]), solid: true), transformation: transform)
+    assert scale_inspector(model).inspect(root_group(model, [group]), [], ['solid_leaf'])[:ok]
+    assert_empty model.events
+    assert_same transform, group.transformation
+  end
+
+  def test_scale_bake_keeps_parent_transform_and_nested_world_vertices
+    model = Model.new
+    face = GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    child_transform = GeometryTransformation.new([[2, 0, 0], [0, 3, 0], [0, 0, 4]], [7, 8, 9])
+    child = GeometryGroup.new(1, 'Child Solid', Definition.new(200, GeometryEntities.new([face]), solid: true),
+                              transformation: child_transform)
+    parent_transform = GeometryTransformation.new([[4, 0, 0], [0, 1, 0], [0, 0, 2]], [10, 20, 30])
+    parent = GeometryGroup.new(2, 'Parent', Definition.new(201, [child], solid: false),
+                               transformation: parent_transform)
+    before = face.vertices.map { |vertex| vertex.position.transform(parent_transform * child_transform).to_a }
+    result = scale_inspector(model).inspect(root_group(model, [parent]), [], ['solid_leaf'])
+
+    assert result[:ok]
+    assert_same parent_transform, parent.transformation
+    after_transform = parent.transformation * child.transformation
+    after = face.vertices.map { |vertex| vertex.position.transform(after_transform).to_a }
+    before.zip(after).each do |old_point, new_point|
+      old_point.zip(new_point).each { |expected, actual| assert_in_delta expected, actual, 1.0e-8 }
+    end
+  end
+
+  def test_scale_normalization_aborts_when_solid_becomes_invalid
+    model = Model.new
+    entities = GeometryEntities.new([GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])])
+    definition = Definition.new(100, entities, solid: true)
+    entities.after_transform = -> { definition.define_singleton_method(:manifold?) { false } }
+    transform = GeometryTransformation.new([[2, 0, 0], [0, 1, 0], [0, 0, 1]])
+    group = GeometryGroup.new(1, 'Break', definition, transformation: transform)
+    assert_raises(RuntimeError) do
+      scale_inspector(model).begin_inspection(root_group(model, [group]), [], ['solid_leaf'])
+    end
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:abort]], model.events
+  end
+
+  def test_scale_normalization_abort_on_locked_group
+    model = Model.new
+    transform = GeometryTransformation.new([[2, 0, 0], [0, 1, 0], [0, 0, 1]])
+    group = GeometryGroup.new(1, 'Locked', Definition.new(100, GeometryEntities.new([
+      GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    ]), solid: true), transformation: transform, locked: true)
+    assert_raises(RuntimeError) do
+      scale_inspector(model).begin_inspection(root_group(model, [group]), [], ['solid_leaf'])
+    end
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:abort]], model.events
+  end
+
+  def test_scale_normalization_abort_on_singular_transform
+    model = Model.new
+    transform = GeometryTransformation.new([[0, 0, 0], [0, 1, 0], [0, 0, 1]])
+    group = GeometryGroup.new(1, 'Singular', Definition.new(100, GeometryEntities.new([
+      GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    ]), solid: true), transformation: transform)
+    assert_raises(RuntimeError) do
+      scale_inspector(model).begin_inspection(root_group(model, [group]), [], ['solid_leaf'])
+    end
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:abort]], model.events
+  end
+
+  def test_scale_normalization_abort_when_geometry_transform_fails
+    model = Model.new
+    entities = GeometryEntities.new([GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])])
+    entities.fail_transform = true
+    transform = GeometryTransformation.new([[2, 0, 0], [0, 1, 0], [0, 0, 1]])
+    group = GeometryGroup.new(1, 'Fail', Definition.new(100, entities, solid: true), transformation: transform)
+    assert_raises(RuntimeError) do
+      scale_inspector(model).begin_inspection(root_group(model, [group]), [], ['solid_leaf'])
+    end
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:abort]], model.events
   end
 
   def test_shared_solid_groups_are_made_unique_before_inspection
@@ -540,6 +781,14 @@ class InspectionUniquePreparationTest < Minitest::Test
   end
 
   private
+
+  def scale_inspector(model)
+    target = inspector(model)
+    target.define_singleton_method(:normalized_solid_transformation) do |old, x, y, z|
+      GeometryTransformation.new([x, y, z], old.origin.to_a)
+    end
+    target
+  end
 
   def root_group(model, children, name: 'Modeling')
     Group.new(900, name, Definition.new(900, children, solid: false), model: model)

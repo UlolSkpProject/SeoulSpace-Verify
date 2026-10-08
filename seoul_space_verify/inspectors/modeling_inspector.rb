@@ -2,6 +2,7 @@
 # encoding: UTF-8
 
 require_relative '../services/material_transparency_cache'
+require_relative '../services/world_face_geometry'
 require_relative '../bridges/orientation_native_bridge'
 require_relative '../bridges/edge_native_bridge'
 require_relative 'solid_overlap_inspector'
@@ -1482,7 +1483,8 @@ module SeoulSpaceVerify
           Array(ancestor_path).none? { |entity| entity_type(entity) == 'ComponentInstance' }
       end
       required = roots.any? do |root, _ancestor_path|
-        group_hierarchy_state(root).fetch(:requires_unique)
+        state = group_hierarchy_state(root)
+        state[:requires_unique] || state[:requires_normalization]
       end
       return { solid: 0, ancestor: 0 } unless required
 
@@ -1507,11 +1509,11 @@ module SeoulSpaceVerify
     end
 
     def group_hierarchy_state(group, definition_ancestors = {})
-      return { contains_solid: false, requires_unique: false } unless entity_type(group) == 'Group'
+      return { contains_solid: false, requires_unique: false, requires_normalization: false } unless entity_type(group) == 'Group'
 
       definition = component_definition(group)
       definition_key = component_definition_key(definition, group)
-      return { contains_solid: false, requires_unique: false } if definition_ancestors[definition_key]
+      return { contains_solid: false, requires_unique: false, requires_normalization: false } if definition_ancestors[definition_key]
 
       next_ancestors = definition_ancestors.merge(definition_key => true)
       containers = current_group_entities(group).select { |entity| tag_container?(entity) }
@@ -1525,7 +1527,9 @@ module SeoulSpaceVerify
       {
         contains_solid: contains_solid,
         requires_unique: (contains_solid && shared_group_definition?(group)) ||
-          child_states.any? { |state| state[:requires_unique] }
+          child_states.any? { |state| state[:requires_unique] },
+        requires_normalization: (solid_target && solid_scale_normalization_required?(group)) ||
+          child_states.any? { |state| state[:requires_normalization] }
       }
     end
 
@@ -1544,6 +1548,10 @@ module SeoulSpaceVerify
         group.make_unique
         counts[solid_target ? :solid : :ancestor] += 1
       end
+      if solid_target && solid_scale_normalization_required?(group)
+        validate_scale_normalization_target!(group, instance_path)
+        normalize_solid_group_scale!(group)
+      end
 
       refreshed_definition = component_definition(group)
       refreshed_key = component_definition_key(refreshed_definition, group)
@@ -1553,6 +1561,148 @@ module SeoulSpaceVerify
 
         make_unique_group_hierarchy!(child, instance_path + [child], counts, next_ancestors)
       end
+    end
+
+    SCALE_NORMALIZATION_TOLERANCE = 1.0e-9
+    SCALE_GEOMETRY_TOLERANCE_INCHES = 1.0e-6
+
+    def solid_scale_normalization_required?(group)
+      transformation = entity_transformation(group)
+      return false unless transformation
+
+      matrix = transformation.to_a
+      return true if (Float(matrix[15]) - 1.0).abs > SCALE_NORMALIZATION_TOLERANCE
+
+      axes = transformation_axes(transformation)
+      magnitudes = axes.map { |axis| scale_vector_length(axis) }
+      return true if magnitudes.any? { |length| !length.finite? || (length - 1.0).abs > SCALE_NORMALIZATION_TOLERANCE }
+
+      x, y, z = axes
+      return true if scale_vector_dot(x, y).abs > SCALE_NORMALIZATION_TOLERANCE
+      return true if scale_vector_dot(x, z).abs > SCALE_NORMALIZATION_TOLERANCE
+      return true if scale_vector_dot(y, z).abs > SCALE_NORMALIZATION_TOLERANCE
+
+      scale_vector_dot(scale_vector_cross(x, y), z) < 0.0
+    end
+
+    def normalize_solid_group_scale!(group)
+      old_transformation = group.transformation
+      x, y, z = transformation_axes(old_transformation)
+      x_length = scale_vector_length(x)
+      y_length = scale_vector_length(y)
+      z_length = scale_vector_length(z)
+      lengths = [x_length, y_length, z_length]
+      unless lengths.all? { |length| length.finite? && length.positive? }
+        raise 'Solid Group Scale 정규화 오류: 유효하지 않은 축 길이입니다.'
+      end
+
+      x_unit = x.map { |value| value / x_length }
+      y_unit = y.map { |value| value / y_length }
+      z_unit = z.map { |value| value / z_length }
+      determinant = scale_vector_dot(scale_vector_cross(x_unit, y_unit), z_unit)
+      unless determinant.finite? && determinant.abs > 1.0e-12
+        raise 'Solid Group Scale 정규화 오류: 역변환할 수 없는 Transformation입니다.'
+      end
+
+      # Orthonormalize the group axes. Any scaling, shear, and reflection
+      # are transferred into the definition geometry instead.
+      y_projection = scale_vector_dot(y_unit, x_unit)
+      y_orthogonal = 3.times.map { |index| y_unit[index] - y_projection * x_unit[index] }
+      y_orthogonal_length = scale_vector_length(y_orthogonal)
+      unless y_orthogonal_length.finite? && y_orthogonal_length > 1.0e-12
+        raise 'Solid Group Scale 정규화 오류: 서로 평행한 축입니다.'
+      end
+      y_orthogonal.map! { |value| value / y_orthogonal_length }
+      z_orthogonal = scale_vector_cross(x_unit, y_orthogonal)
+      new_transformation = normalized_solid_transformation(
+        old_transformation, x_unit, y_orthogonal, z_orthogonal
+      )
+      bake = new_transformation.inverse * old_transformation
+
+      entities = group.definition.entities
+      geometry = current_group_entities(group)
+      vertices = geometry.flat_map do |entity|
+        entity.respond_to?(:vertices) ? entity.vertices : []
+      end.uniq
+      original_normals = geometry.filter_map do |entity|
+        next unless entity_type(entity) == 'Face' && entity.respond_to?(:plane) && entity.respond_to?(:normal)
+
+        [entity, WorldFaceGeometry.world_plane(entity, old_transformation)[:normal]]
+      end
+      raise 'Solid Group Scale 정규화 오류: 이동할 정점이 없습니다.' if vertices.empty?
+      unless entities.respond_to?(:transform_by_vectors) && group.respond_to?(:transformation=)
+        raise 'Solid Group Scale 정규화 오류: Geometry 변환을 지원하지 않습니다.'
+      end
+
+      original_world_points = vertices.map { |vertex| vertex.position.transform(old_transformation) }
+      vectors = vertices.map do |vertex|
+        position = vertex.position
+        position.transform(bake) - position
+      end
+      entities.transform_by_vectors(vertices, vectors)
+      group.transformation = new_transformation
+
+      unless group.manifold?
+        raise 'Solid Group Scale 정규화 오류: 정규화 후 Solid 상태가 손상되었습니다.'
+      end
+      vertices.zip(original_world_points).each do |vertex, original_world_point|
+        current_world_point = vertex.position.transform(new_transformation)
+        unless current_world_point.distance(original_world_point) <= SCALE_GEOMETRY_TOLERANCE_INCHES
+          raise 'Solid Group Scale 정규화 오류: 정규화 후 월드 정점 위치가 변경되었습니다.'
+        end
+      end
+      original_normals.each do |face, normal|
+        current_normal = WorldFaceGeometry.world_plane(face, new_transformation)[:normal]
+        unless scale_vector_dot(normal, current_normal) >= 1.0 - SCALE_NORMALIZATION_TOLERANCE
+          raise 'Solid Group Scale 정규화 오류: 정규화 후 Face 방향이 변경되었습니다.'
+        end
+      end
+    end
+
+    def normalized_solid_transformation(original, x, y, z)
+      Geom::Transformation.axes(
+        original.origin,
+        Geom::Vector3d.new(*x),
+        Geom::Vector3d.new(*y),
+        Geom::Vector3d.new(*z)
+      )
+    end
+
+    def transformation_axes(transformation)
+      matrix = transformation.to_a.map { |value| Float(value) }
+      unless matrix.length == 16 && matrix.all?(&:finite?) &&
+             matrix[15].abs > 1.0e-12
+        raise 'Solid Group Scale 정규화 오류: 유효하지 않은 Transformation입니다.'
+      end
+      [[matrix[0], matrix[1], matrix[2]],
+       [matrix[4], matrix[5], matrix[6]],
+       [matrix[8], matrix[9], matrix[10]]]
+    end
+
+    def scale_vector_dot(first, second)
+      (first[0] * second[0]) + (first[1] * second[1]) + (first[2] * second[2])
+    end
+
+    def scale_vector_cross(first, second)
+      [
+        first[1] * second[2] - first[2] * second[1],
+        first[2] * second[0] - first[0] * second[2],
+        first[0] * second[1] - first[1] * second[0]
+      ]
+    end
+
+    def scale_vector_length(vector)
+      maximum = vector.map(&:abs).max
+      return 0.0 if maximum.zero?
+
+      maximum * Math.sqrt(vector.sum { |value| (value / maximum)**2 })
+    end
+
+    def validate_scale_normalization_target!(group, instance_path)
+      locked = Array(instance_path).find { |entity| entity.respond_to?(:locked?) && entity.locked? }
+      return unless locked
+
+      raise "검사 준비 오류: 잠긴 Group 또는 조상 때문에 #{entity_name(group)}의 Scale을 정규화할 수 없습니다."
     end
 
     def shared_group_definition?(group)
