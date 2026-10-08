@@ -1562,8 +1562,12 @@ class ModelingInspectorTest < Minitest::Test
     session = inspector.begin_inspection(root, [], %w[edge reversed_face], 'rm')
 
     assert_equal 1, session.solid_count
-    assert_equal [solid_group], orientation_bridge.contexts.map { |context| context[:group] }
+    assert_nil edge_bridge.contexts
+    assert_nil orientation_bridge.contexts
+    session.advance
     assert_equal [solid_group], edge_bridge.contexts.map { |context| context[:group] }
+    session.advance
+    assert_equal [solid_group], orientation_bridge.contexts.map { |context| context[:group] }
     session.cancel
   end
 
@@ -1915,7 +1919,7 @@ class ModelingInspectorTest < Minitest::Test
     record = inspector.overlap_record(item[:focus_pid_paths], 'modeling')
 
     assert_equal 1, result[:rules].first[:count]
-    assert_equal [:load, :start, :direct, :release], calls.map(&:first)
+    assert_equal [:clear, :load, :start, :direct, :release], calls.map(&:first)
     refute_includes calls.map(&:first), :verify_begin
     refute_includes calls.map(&:first), :verify_end
     assert record[:direct_overlap]
@@ -1969,7 +1973,7 @@ class ModelingInspectorTest < Minitest::Test
     inspector.send(:cache_confirmed_overlap, '30:40', 'rm', result)
 
     root = group('Modeling', entities: [group('Solid', entities: [entity('Face')], solid: true)])
-    inspector.begin_inspection(root, [], ['solid'], 'modeling')
+    inspector.begin_inspection(root, [], ['solid_leaf'], 'modeling')
 
     assert_nil inspector.overlap_record(%w[10 20], 'modeling')
     refute_nil inspector.overlap_record(%w[30 40], 'rm')

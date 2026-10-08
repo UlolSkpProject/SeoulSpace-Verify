@@ -75,7 +75,7 @@ module SeoulSpaceVerify
     end
 
     def geometry_record(key, occurrences)
-      entities = occurrences.first.fetch(:entities).to_a
+      entities = source_entities(occurrences.first)
       faces = entities.select { |entity| entity_type(entity) == 'Face' && valid_entity?(entity) }
       edges = entities.select { |entity| entity_type(entity) == 'Edge' && valid_entity?(entity) }
       material_ids = {}.compare_by_identity
@@ -115,6 +115,14 @@ module SeoulSpaceVerify
        occurrences.length].pack('Q<6') + body
     end
     private_class_method :geometry_record
+
+    def source_entities(context)
+      group = context.fetch(:group)
+      definition = group.definition if group.respond_to?(:definition)
+      source = definition&.respond_to?(:entities) ? definition.entities : group.entities
+      source.to_a
+    end
+    private_class_method :source_entities
 
     def pack_edge(edge, faces, face_indices, direct_material_ids, placement_material_ids, materials)
       adjacent = Array(edge.faces)

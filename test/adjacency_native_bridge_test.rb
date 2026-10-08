@@ -53,6 +53,13 @@ class AdjacencyNativeBridgeTest < Minitest::Test
     end
   end
 
+  Definition = Struct.new(:entities)
+  Group = Struct.new(:definition) do
+    def entities
+      definition.entities
+    end
+  end
+
   def test_batch_contains_world_face_geometry_without_aabb
     points = [
       Point.new(1, 0, 0),
@@ -68,7 +75,11 @@ class AdjacencyNativeBridgeTest < Minitest::Test
     )
     entry = {
       kind: :door,
-      context: { persistent_id_path: '10.20', entities: [face], transformation: nil }
+      context: {
+        persistent_id_path: '10.20',
+        group: Group.new(Definition.new([face])),
+        transformation: nil
+      }
     }
 
     buffer = SeoulSpaceVerify::AdjacencyNativeBridge.batch([entry])

@@ -1524,7 +1524,7 @@ class ApplicationTest < Minitest::Test
     assert payload[:ok]
     assert_equal 'visible', payload[:overlap_scope]
     assert_equal 'visible', inspector.overlap_scope
-    assert_in_delta 0.05, inspector.overlap_thin_threshold_inches, 1.0e-12
+    assert_in_delta 0.005, inspector.overlap_thin_threshold_inches, 1.0e-12
     assert_in_delta 0.1, inspector.direct_overlap_threshold_inches, 1.0e-12
   end
 
@@ -1540,7 +1540,7 @@ class ApplicationTest < Minitest::Test
     result = application.start_selected_group_inspection(['solid_overlap'], 'modeling')
 
     assert result[:ok], result[:message]
-    assert_in_delta 0.05 / 25.4, inspector.overlap_thin_threshold_inches, 1.0e-12
+    assert_in_delta 0.005 / 25.4, inspector.overlap_thin_threshold_inches, 1.0e-12
     assert_in_delta 0.1 / 25.4, inspector.direct_overlap_threshold_inches, 1.0e-12
   end
 

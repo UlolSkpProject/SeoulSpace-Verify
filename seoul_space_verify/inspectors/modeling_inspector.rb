@@ -68,7 +68,8 @@ module SeoulSpaceVerify
           rule_id: :solid_leaf,
           rule_current: 1,
           rule_total: 1,
-          label: 'Solid여부 확인',
+          label: "Solid여부 확인 · Solid-Group #{inspector.send(:prepared_unique_group_count)}개, " \
+                 "조상 Group #{inspector.send(:prepared_unique_ancestor_group_count)}개 고유화",
           publish: true,
           action: lambda {
             inspector.send(:inspect_solid_contexts, contexts)
@@ -256,6 +257,9 @@ module SeoulSpaceVerify
       end
 
       def door_adjacency_steps(entries)
+        if entries.is_a?(Hash) && entries[:lazy]
+          return [door_adjacency_stage(entries.fetch(:total, 0))]
+        end
         if @inspector.send(:native_adjacency_plan?, entries)
           return [native_adjacency_step(entries.fetch(:total, 0))]
         end
@@ -272,6 +276,19 @@ module SeoulSpaceVerify
             action: -> { @inspector.send(:inspect_door_contact, entry) if entry }
           }
         end
+      end
+
+      def door_adjacency_stage(door_count)
+        count = [door_count.to_i, 1].max
+        {
+          rule_id: :door_contact,
+          rule_current: count,
+          rule_total: count,
+          weight: count,
+          label: "Door 검사 0 / #{door_count}",
+          publish: true,
+          action: -> { @inspector.send(:advance_door_adjacency_stage, door_count) }
+        }
       end
 
       def native_adjacency_step(door_count)
@@ -452,14 +469,19 @@ module SeoulSpaceVerify
       tag_catalog_provider = nil,
       rm_door_adjacency_inspector = RmDoorAdjacencyInspector.new,
       orientation_native_bridge: OrientationNativeBridge,
-      edge_native_bridge: EdgeNativeBridge
+      edge_native_bridge: EdgeNativeBridge,
+      model_provider: nil
     )
       @solid_overlap_inspector = solid_overlap_inspector
       @tag_catalog_provider = tag_catalog_provider || -> { RmModelingTagCatalog.load }
       @rm_door_adjacency_inspector = rm_door_adjacency_inspector
       @orientation_native_bridge = orientation_native_bridge
       @edge_native_bridge = edge_native_bridge
+      @model_provider = model_provider
       @confirmed_overlap_records_by_type = {}
+      @native_overlap_types_by_pair = {}
+      @prepared_unique_group_count = 0
+      @prepared_unique_ancestor_group_count = 0
     end
 
     def inspect(
@@ -551,6 +573,27 @@ module SeoulSpaceVerify
       @adjacency_session_started = false
       @active_adjacency_check = false
       @door_adjacency_plan = nil
+      @door_stage_contexts = []
+      @door_stage_options = nil
+      @door_stage_entries = nil
+      @door_stage_prepared = false
+      @door_stage_index = 0
+      @overlap_pool_contexts = nil
+      @prepared_unique_group_count = 0
+      @prepared_unique_ancestor_group_count = 0
+      if @active_rule_ids.include?(:rm_modeling_overlap)
+        raise ArgumentError, 'Modeling과 겹침 검사에는 RM 검사가 필요합니다.' unless rm_inspection?
+        raise ArgumentError, 'Modeling Group을 지정하세요.' unless reference_root
+      end
+
+      preparation_roots = [[root, Array(ancestor_path)]]
+      if @active_rule_ids.include?(:rm_modeling_overlap)
+        preparation_roots << [reference_root, Array(reference_ancestor_path)]
+      end
+      preparation_counts = prepare_unique_inspection_group_hierarchies!(preparation_roots, root)
+      @prepared_unique_group_count = preparation_counts.fetch(:solid, 0)
+      @prepared_unique_ancestor_group_count = preparation_counts.fetch(:ancestor, 0)
+
       contexts = []
       collect_group_contexts(
         root,
@@ -563,6 +606,23 @@ module SeoulSpaceVerify
         nil
       )
       index_geometry_contexts(contexts)
+      reference_contexts = []
+      if @active_rule_ids.include?(:rm_modeling_overlap)
+        collect_group_contexts(
+          reference_root,
+          [entity_name(reference_root)],
+          Array(reference_ancestor_path) + [reference_root],
+          nil,
+          compose_transformation(
+            path_transformation(reference_ancestor_path),
+            entity_transformation(reference_root)
+          ),
+          reference_contexts,
+          Array(reference_ancestor_path).all? { |entity| entity_visible_state?(entity) },
+          nil
+        )
+        index_geometry_contexts(reference_contexts)
+      end
       @orientation_contexts = contexts.select do |context|
         inspection_solid_context?(context) && context[:definition_primary]
       end
@@ -587,48 +647,23 @@ module SeoulSpaceVerify
         @tag_catalog = catalog
         @building_type = catalog.normalize_building_type(building_type)
       end
-      door_adjacency_entries = if @active_rule_ids.include?(:door_contact)
-                                 raise ArgumentError, 'Door 검사에는 RM 검사가 필요합니다.' unless rm_inspection?
+      door_adjacency_entries = []
+      if @active_rule_ids.include?(:door_contact)
+        raise ArgumentError, 'Door 검사에는 RM 검사가 필요합니다.' unless rm_inspection?
 
-                                 prepare_options = { catalog: catalog, building_type: @building_type }
-                                 if adjacency_length_tolerance != RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE ||
-                                    adjacency_normal_tolerance != RmDoorAdjacencyInspector::NORMAL_TOLERANCE
-                                   prepare_options[:length_tolerance] = adjacency_length_tolerance
-                                   prepare_options[:normal_tolerance] = adjacency_normal_tolerance
-                                 end
-                                 @rm_door_adjacency_inspector.prepare(
-                                   rm_solid_group_contexts(contexts),
-                                   **prepare_options
-                                 )
-                               else
-                                 []
-                               end
-      if native_adjacency_plan?(door_adjacency_entries)
-        @adjacency_session_started = true
-        @door_adjacency_plan = door_adjacency_entries
+        @door_stage_contexts = rm_solid_group_contexts(contexts)
+        @door_stage_options = { catalog: catalog, building_type: @building_type }
+        if adjacency_length_tolerance != RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE ||
+           adjacency_normal_tolerance != RmDoorAdjacencyInspector::NORMAL_TOLERANCE
+          @door_stage_options[:length_tolerance] = adjacency_length_tolerance
+          @door_stage_options[:normal_tolerance] = adjacency_normal_tolerance
+        end
+        door_adjacency_entries = { lazy: true, total: @door_stage_contexts.length }
       end
 
-      reference_contexts = []
       scoped_rm_contexts = []
       scoped_modeling_contexts = []
       if @active_rule_ids.include?(:rm_modeling_overlap)
-        raise ArgumentError, 'Modeling과 겹침 검사에는 RM 검사가 필요합니다.' unless rm_inspection?
-        raise ArgumentError, 'Modeling Group을 지정하세요.' unless reference_root
-
-        collect_group_contexts(
-          reference_root,
-          [entity_name(reference_root)],
-          Array(reference_ancestor_path) + [reference_root],
-          nil,
-          compose_transformation(
-            path_transformation(reference_ancestor_path),
-            entity_transformation(reference_root)
-          ),
-          reference_contexts,
-          Array(reference_ancestor_path).all? { |entity| entity_visible_state?(entity) },
-          nil
-        )
-        index_geometry_contexts(reference_contexts)
         scoped_rm_contexts = scoped_overlap_contexts(rm_solid_group_contexts(contexts))
         scoped_modeling_contexts = scoped_overlap_contexts(reference_contexts)
         scoped_rm_contexts.each do |context|
@@ -655,13 +690,16 @@ module SeoulSpaceVerify
                                    scoped_overlap_contexts(contexts)
                                  end
         rm_pool_contexts = rm_inspection? ? scoped_overlap_contexts(rm_solid_group_contexts(contexts)) : []
-        counts = @solid_overlap_inspector.load_session(
-          modeling_contexts: modeling_pool_contexts,
-          rm_contexts: rm_pool_contexts
-        )
-        @overlap_session_started = true
+        @overlap_pool_contexts = {
+          modeling: modeling_pool_contexts,
+          rm: rm_pool_contexts
+        }
         index_native_pool(:modeling, modeling_pool_contexts)
         index_native_pool(:rm, rm_pool_contexts)
+        counts = {
+          modeling: modeling_pool_contexts.count { |context| context[:leaf] && context[:solid] },
+          rm: rm_pool_contexts.count { |context| context[:leaf] && context[:solid] }
+        }
         if @active_rule_ids.include?(:solid_overlap)
           type = rm_inspection? ? 'rm' : 'modeling'
           pool_count = counts.fetch(type.to_sym, 0).to_i
@@ -674,12 +712,18 @@ module SeoulSpaceVerify
         end
       end
       if @active_rule_ids.include?(:reversed_face)
-        native_orientation = prepare_native_orientation(@orientation_contexts)
+        raise 'Orientation Native Bridge를 사용할 수 없습니다.' unless @orientation_native_bridge.respond_to?(:available?)
+        raise 'Orientation Native Extension을 불러올 수 없습니다.' unless @orientation_native_bridge.available?
+
+        native_orientation = true
       end
       native_edge_count = 0
       if @active_rule_ids.include?(:edge)
         native_edge_count = @edge_contexts.group_by { |context| context[:geometry_key] }.length
-        native_edge = prepare_native_edge(@edge_contexts)
+        raise 'Edge Native Bridge를 사용할 수 없습니다.' unless @edge_native_bridge.respond_to?(:available?)
+        raise 'Edge Native Extension을 불러올 수 없습니다.' unless @edge_native_bridge.available?
+
+        native_edge = true
       end
       InspectionSession.new(
         self,
@@ -824,7 +868,7 @@ module SeoulSpaceVerify
     private
 
     def connected_solid_components(context)
-      faces = Array(context[:entities]).select { |entity| entity_type(entity) == 'Face' }
+      faces = current_context_entities(context).select { |entity| entity_type(entity) == 'Face' }
       return [] if faces.empty? || faces.any? { |face| !face.respond_to?(:edges) }
 
       SketchupSolidOverlapVerifier.connected_face_components(faces)
@@ -856,7 +900,6 @@ module SeoulSpaceVerify
       raise '분리할 Solid Group을 찾을 수 없습니다.' unless group.respond_to?(:entities)
 
       group.make_unique if group.respond_to?(:make_unique)
-      context = context.merge(entities: group.entities.to_a)
       components = connected_solid_components(context)
       raise '분리된 형상을 찾을 수 없습니다.' unless components.length > 1
 
@@ -1359,7 +1402,6 @@ module SeoulSpaceVerify
         depth: path.length - 1,
         inherited_material: inherited_material,
         effective_material: effective_material,
-        entities: entities,
         leaf: leaf,
         terminal: leaf,
         solid: leaf && solid?(container),
@@ -1424,6 +1466,126 @@ module SeoulSpaceVerify
       end.uniq { |placement| placement[:focus_pid_path] }
     end
 
+    def current_context_entities(context)
+      current_group_entities(context.fetch(:group))
+    end
+
+    def current_group_entities(group)
+      definition = group.definition if group.respond_to?(:definition)
+      source = definition&.respond_to?(:entities) ? definition.entities : group.entities
+      source.to_a
+    end
+
+    def prepare_unique_inspection_group_hierarchies!(root_specs, model_root)
+      roots = Array(root_specs).select do |root, ancestor_path|
+        entity_type(root) == 'Group' &&
+          Array(ancestor_path).none? { |entity| entity_type(entity) == 'ComponentInstance' }
+      end
+      required = roots.any? do |root, _ancestor_path|
+        group_hierarchy_state(root).fetch(:requires_unique)
+      end
+      return { solid: 0, ancestor: 0 } unless required
+
+      model = inspection_model(model_root)
+      unless model&.respond_to?(:start_operation) && model.respond_to?(:commit_operation) &&
+             model.respond_to?(:abort_operation)
+        raise 'Solid-Group 고유화 작업을 시작할 SketchUp Model을 찾을 수 없습니다.'
+      end
+
+      model.start_operation('Prepare Unique Inspection Solid Groups', true)
+      counts = { solid: 0, ancestor: 0 }
+      begin
+        roots.each do |root, ancestor_path|
+          make_unique_group_hierarchy!(root, Array(ancestor_path) + [root], counts)
+        end
+        model.commit_operation
+      rescue StandardError
+        model.abort_operation
+        raise
+      end
+      counts
+    end
+
+    def group_hierarchy_state(group, definition_ancestors = {})
+      return { contains_solid: false, requires_unique: false } unless entity_type(group) == 'Group'
+
+      definition = component_definition(group)
+      definition_key = component_definition_key(definition, group)
+      return { contains_solid: false, requires_unique: false } if definition_ancestors[definition_key]
+
+      next_ancestors = definition_ancestors.merge(definition_key => true)
+      containers = current_group_entities(group).select { |entity| tag_container?(entity) }
+      child_states = containers.filter_map do |child|
+        next unless entity_type(child) == 'Group'
+
+        group_hierarchy_state(child, next_ancestors)
+      end
+      solid_target = containers.empty? && solid?(group)
+      contains_solid = solid_target || child_states.any? { |state| state[:contains_solid] }
+      {
+        contains_solid: contains_solid,
+        requires_unique: (contains_solid && shared_group_definition?(group)) ||
+          child_states.any? { |state| state[:requires_unique] }
+      }
+    end
+
+    def make_unique_group_hierarchy!(group, instance_path, counts, definition_ancestors = {})
+      state = group_hierarchy_state(group, definition_ancestors)
+      return unless state[:contains_solid]
+
+      definition = component_definition(group)
+      definition_key = component_definition_key(definition, group)
+      return if definition_ancestors[definition_key]
+
+      containers = current_group_entities(group).select { |entity| tag_container?(entity) }
+      solid_target = containers.empty? && solid?(group)
+      if shared_group_definition?(group)
+        validate_unique_group_target!(group, instance_path)
+        group.make_unique
+        counts[solid_target ? :solid : :ancestor] += 1
+      end
+
+      refreshed_definition = component_definition(group)
+      refreshed_key = component_definition_key(refreshed_definition, group)
+      next_ancestors = definition_ancestors.merge(refreshed_key => true)
+      current_group_entities(group).each do |child|
+        next unless entity_type(child) == 'Group'
+
+        make_unique_group_hierarchy!(child, instance_path + [child], counts, next_ancestors)
+      end
+    end
+
+    def shared_group_definition?(group)
+      definition = group.definition if group.respond_to?(:definition)
+      return false unless definition&.respond_to?(:instances)
+
+      definition.instances.length > 1
+    rescue StandardError => error
+      raise "검사 준비 오류: #{entity_name(group)}의 Definition 공유 상태를 확인하지 못했습니다: #{error.message}"
+    end
+
+    def validate_unique_group_target!(group, instance_path)
+      unless group.respond_to?(:make_unique)
+        raise "검사 준비 오류: Solid-Group #{entity_name(group)}을 고유화할 수 없습니다."
+      end
+
+      locked_entity = Array(instance_path).find do |entity|
+        entity.respond_to?(:locked?) && entity.locked?
+      end
+      return unless locked_entity
+
+      path = persistent_id_path(instance_path)
+      raise "검사 준비 오류: 잠긴 Group 또는 조상 때문에 #{entity_name(group)} (#{path})을 고유화할 수 없습니다."
+    end
+
+    def inspection_model(root)
+      return root.model if root.respond_to?(:model) && root.model
+      return @model_provider.call if @model_provider.respond_to?(:call)
+      return Sketchup.active_model if defined?(Sketchup) && Sketchup.respond_to?(:active_model)
+
+      nil
+    end
+
     def inspect_solid_contexts(contexts)
       contexts.each do |context|
         next unless context[:definition_primary]
@@ -1467,6 +1629,7 @@ module SeoulSpaceVerify
     end
 
     def advance_native_orientation(solid_count)
+      prepare_native_orientation(@orientation_contexts) unless @orientation_session_started
       unless @active_orientation_check
         @orientation_native_bridge.start_check
         @active_orientation_check = true
@@ -1511,14 +1674,35 @@ module SeoulSpaceVerify
     end
 
     def orientation_faces(context)
-      entities = context[:entities]
-      source = entities.respond_to?(:to_a) ? entities.to_a : Array(entities)
-      source.select do |entity|
+      current_context_entities(context).select do |entity|
         entity_type(entity) == 'Face' && (!entity.respond_to?(:valid?) || entity.valid?)
       end
     end
 
+    def prepare_native_overlap_session
+      pools = @overlap_pool_contexts
+      raise 'Solid Overlap 검사 단계가 준비되지 않았습니다.' unless pools
+
+      counts = @solid_overlap_inspector.load_session(
+        modeling_contexts: pools.fetch(:modeling),
+        rm_contexts: pools.fetch(:rm)
+      )
+      expected_modeling = pools.fetch(:modeling).count { |context| context[:leaf] && context[:solid] }
+      expected_rm = pools.fetch(:rm).count { |context| context[:leaf] && context[:solid] }
+      unless counts.fetch(:modeling, 0).to_i == expected_modeling &&
+             counts.fetch(:rm, 0).to_i == expected_rm
+        raise 'Native overlap solid count does not match the requested batch.'
+      end
+
+      @overlap_session_started = true
+    rescue LoadError, StandardError
+      @solid_overlap_inspector.clear_session if @solid_overlap_inspector.respond_to?(:clear_session)
+      @overlap_session_started = false
+      raise
+    end
+
     def advance_native_overlap(rule_id, type, pair_count)
+      prepare_native_overlap_session unless @overlap_session_started
       if overlap_verification_active?(rule_id, type)
         return advance_overlap_verification
       end
@@ -1872,6 +2056,46 @@ module SeoulSpaceVerify
         @rm_door_adjacency_inspector.native_plan?(value)
     end
 
+    def advance_door_adjacency_stage(door_count)
+      prepare_door_adjacency_stage unless @door_stage_prepared
+      return advance_native_adjacency(door_count) if native_adjacency_plan?(@door_adjacency_plan)
+
+      entries = Array(@door_stage_entries)
+      if entries.empty?
+        return { pending: false, current: 0, total: 0, label: 'Door 검사 0 / 0' }
+      end
+
+      entry = entries.fetch(@door_stage_index)
+      inspect_door_contact(entry)
+      @door_stage_index += 1
+      completed = @door_stage_index >= entries.length
+      {
+        pending: !completed,
+        current: @door_stage_index,
+        total: entries.length,
+        label: "Door 검사 #{@door_stage_index} / #{entries.length}"
+      }
+    end
+
+    def prepare_door_adjacency_stage
+      entries = @rm_door_adjacency_inspector.prepare(
+        @door_stage_contexts,
+        **@door_stage_options
+      )
+      @door_stage_entries = entries
+      @door_stage_prepared = true
+      return unless native_adjacency_plan?(entries)
+
+      @adjacency_session_started = true
+      @door_adjacency_plan = entries
+    rescue LoadError, StandardError
+      @rm_door_adjacency_inspector.clear_session if @rm_door_adjacency_inspector.respond_to?(:clear_session)
+      @adjacency_session_started = false
+      @door_adjacency_plan = nil
+      @door_stage_prepared = false
+      raise
+    end
+
     def advance_native_adjacency(door_count)
       unless @active_adjacency_check
         @rm_door_adjacency_inspector.start_native_check
@@ -2048,6 +2272,11 @@ module SeoulSpaceVerify
       @adjacency_session_started = false
       @active_adjacency_check = false
       @door_adjacency_plan = nil
+      @door_stage_contexts = []
+      @door_stage_options = nil
+      @door_stage_entries = nil
+      @door_stage_prepared = false
+      @door_stage_index = 0
     end
 
     def cancel_adjacency_session
@@ -2152,7 +2381,7 @@ module SeoulSpaceVerify
 
       Array(contexts).group_by { |context| context[:geometry_key] }.each_value do |occurrences|
         primary = occurrences.first
-        primary[:entities].each do |entity|
+        current_context_entities(primary).each do |entity|
           next unless entity_type(entity) == 'Face'
 
           missing_front_occurrences = if material?(entity)
@@ -2197,6 +2426,7 @@ module SeoulSpaceVerify
     end
 
     def advance_native_edge(geometry_count)
+      prepare_native_edge(@edge_contexts) unless @edge_session_started
       unless @active_edge_check
         @edge_native_bridge.start_check
         @active_edge_check = true
@@ -2240,7 +2470,7 @@ module SeoulSpaceVerify
 
       findings = {}
       contexts.each do |context|
-        context[:entities].each do |edge|
+        current_context_entities(context).each do |edge|
           next unless entity_type(edge) == 'Edge'
 
           key = entity_identifier(edge).to_s
@@ -2753,7 +2983,7 @@ module SeoulSpaceVerify
         next unless context[:definition_primary]
         next if rm_inspection? && !rm_group_context?(context)
 
-        context[:entities].each do |entity|
+        current_context_entities(context).each do |entity|
           inspect_structure(
             entity,
             context[:group],
@@ -2768,6 +2998,14 @@ module SeoulSpaceVerify
 
     def current_issue_count
       @active_rule_ids.sum { |rule_id| @rules.fetch(rule_id)[:count] }
+    end
+
+    def prepared_unique_group_count
+      @prepared_unique_group_count.to_i
+    end
+
+    def prepared_unique_ancestor_group_count
+      @prepared_unique_ancestor_group_count.to_i
     end
 
     def rule_result(rule_id)
@@ -2786,6 +3024,8 @@ module SeoulSpaceVerify
       {
         ok: true,
         root: entity_summary(root),
+        prepared_unique_group_count: @prepared_unique_group_count.to_i,
+        prepared_unique_ancestor_group_count: @prepared_unique_ancestor_group_count.to_i,
         cancelled: cancelled,
         passed: !cancelled && error_count.zero?,
         issue_count: current_issue_count,

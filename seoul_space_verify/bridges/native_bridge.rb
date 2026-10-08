@@ -130,9 +130,6 @@ module SeoulSpaceVerify
     private_class_method :mesh_buffers
 
     def source_entities(context)
-      entities = context[:entities]
-      return entities.to_a if entities.respond_to?(:to_a)
-
       group = context.fetch(:group)
       definition = group.definition if group.respond_to?(:definition)
       source = definition&.respond_to?(:entities) ? definition.entities : group.entities

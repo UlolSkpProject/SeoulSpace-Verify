@@ -356,9 +356,6 @@ module SeoulSpaceVerify
     end
 
     def source_entities(context)
-      entities = context[:entities]
-      return Array(entities) if entities
-
       group = context[:group]
       definition = group.definition if group&.respond_to?(:definition)
       definition_entities = definition.entities if definition&.respond_to?(:entities)

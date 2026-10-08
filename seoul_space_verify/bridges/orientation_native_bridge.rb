@@ -115,12 +115,9 @@ module SeoulSpaceVerify
     private_class_method :pack_face_record
 
     def source_faces(context)
-      entities = context[:entities]
-      unless entities
-        group = context.fetch(:group)
-        definition = group.definition if group.respond_to?(:definition)
-        entities = definition&.respond_to?(:entities) ? definition.entities : group.entities
-      end
+      group = context.fetch(:group)
+      definition = group.definition if group.respond_to?(:definition)
+      entities = definition&.respond_to?(:entities) ? definition.entities : group.entities
       entities.to_a.select { |entity| entity_type(entity) == 'Face' && valid_entity?(entity) }
     end
     private_class_method :source_faces

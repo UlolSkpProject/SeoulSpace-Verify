@@ -35,6 +35,13 @@ class OrientationNativeBridgeTest < Minitest::Test
     end
   end
 
+  Definition = Struct.new(:entities)
+  Group = Struct.new(:definition) do
+    def entities
+      definition.entities
+    end
+  end
+
   def test_batch_preserves_vertex_identity_loops_and_sketchup_triangles
     first = Vertex.new(Point.new(0, 0, 0))
     same_coordinates = Vertex.new(Point.new(0, 0, 0))
@@ -47,7 +54,12 @@ class OrientationNativeBridgeTest < Minitest::Test
     loops = [Loop.new([first, second, third, fourth]), Loop.new([same_coordinates, hole_b, hole_c])]
     mesh_points = [first, second, third, first, third, fourth].map(&:position)
     face = Face.new(77, loops, Mesh.new(mesh_points, [[1, 2, 3], [4, 5, 6]]))
-    context = { persistent_id_path: '10.20', entities: [face] }
+    stale_face = Face.new(88, loops, Mesh.new(mesh_points, [[1, 2, 3], [4, 5, 6]]))
+    context = {
+      persistent_id_path: '10.20',
+      group: Group.new(Definition.new([face])),
+      entities: [stale_face]
+    }
 
     values = parse_batch(SeoulSpaceVerify::OrientationNativeBridge.batch([context]))
 
@@ -72,7 +84,9 @@ class OrientationNativeBridgeTest < Minitest::Test
     face = Face.new(77, [Loop.new(vertices)], Mesh.new(mesh_points, [[1, 2, 3], [4, 5, 6], [7, 8, 9]]))
 
     values = parse_batch(
-      SeoulSpaceVerify::OrientationNativeBridge.batch([{ persistent_id_path: 'concave', entities: [face] }])
+      SeoulSpaceVerify::OrientationNativeBridge.batch(
+        [{ persistent_id_path: 'concave', group: Group.new(Definition.new([face])) }]
+      )
     )
 
     assert_equal 5, values[:topology_vertex_count]

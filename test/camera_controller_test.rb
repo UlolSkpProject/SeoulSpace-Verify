@@ -3,7 +3,10 @@
 require 'minitest/autorun'
 require_relative '../seoul_space_verify/services/camera_controller'
 
-unless defined?(Geom)
+module Geom
+end unless defined?(Geom)
+
+unless defined?(Geom::Point3d)
   module Geom
     class Point3d
       attr_reader :x, :y, :z
@@ -152,16 +155,16 @@ class CameraControllerTest < Minitest::Test
   def test_apply_uses_parallel_working_camera_and_restore_recovers_original
     original = camera(perspective: true)
     model = FakeModel.new(original)
-    controller = controller
+    target_controller = controller
 
-    result = controller.apply(model)
+    result = target_controller.apply(model)
 
     assert result[:ok]
     assert result[:projection_changed]
     refute_same original, model.active_view.camera
     refute model.active_view.camera.perspective?
 
-    restored = controller.restore
+    restored = target_controller.restore
 
     assert restored[:ok]
     assert restored[:restored]
@@ -171,11 +174,11 @@ class CameraControllerTest < Minitest::Test
 
   def test_same_model_reuses_working_camera_and_skips_matching_orientation
     model = FakeModel.new(camera(perspective: true))
-    controller = controller
+    target_controller = controller
 
-    first = controller.apply(model, orientation: :top)
+    first = target_controller.apply(model, orientation: :top)
     working_camera = model.active_view.camera
-    second = controller.apply(model, orientation: :top)
+    second = target_controller.apply(model, orientation: :top)
 
     assert first[:orientation_changed]
     refute second[:orientation_changed]
@@ -187,15 +190,15 @@ class CameraControllerTest < Minitest::Test
     original_b = camera(perspective: false)
     model_a = FakeModel.new(original_a)
     model_b = FakeModel.new(original_b)
-    controller = controller
+    target_controller = controller
 
-    controller.apply(model_a, orientation: :top)
-    controller.apply(model_b, orientation: :iso)
+    target_controller.apply(model_a, orientation: :top)
+    target_controller.apply(model_b, orientation: :iso)
 
     assert_same original_a, model_a.active_view.camera
     refute_same original_b, model_b.active_view.camera
 
-    controller.restore
+    target_controller.restore
 
     assert_same original_b, model_b.active_view.camera
   end
@@ -262,13 +265,13 @@ class CameraControllerTest < Minitest::Test
 
   def test_bounds_zoom_enforces_minimum_parallel_frame_height
     model = FakeModel.new(camera(perspective: false))
-    controller = controller
+    target_controller = controller
     bounds = {
       min: [1.0, 1.0, 1.0],
       max: [1.0, 1.0, 1.0]
     }
 
-    result = controller.apply(model, zoom: :bounds, target: bounds)
+    result = target_controller.apply(model, zoom: :bounds, target: bounds)
 
     assert result[:ok]
     assert result[:zoom_applied]
@@ -279,10 +282,10 @@ class CameraControllerTest < Minitest::Test
 
   def test_selected_zoom_applies_explicit_margin_to_parallel_camera_height
     model = FakeModel.new(camera(perspective: false))
-    controller = controller
+    target_controller = controller
     target = Object.new
 
-    result = controller.apply(model, zoom: :selected, target: target, margin: 1.4)
+    result = target_controller.apply(model, zoom: :selected, target: target, margin: 1.4)
 
     assert result[:ok]
     assert result[:zoom_applied]
@@ -292,9 +295,9 @@ class CameraControllerTest < Minitest::Test
 
   def test_selected_zoom_keeps_existing_scale_without_explicit_margin
     model = FakeModel.new(camera(perspective: false))
-    controller = controller
+    target_controller = controller
 
-    result = controller.apply(model, zoom: :selected, target: Object.new)
+    result = target_controller.apply(model, zoom: :selected, target: Object.new)
 
     assert result[:ok]
     assert_in_delta 10.0, model.active_view.camera.height, 1.0e-12
@@ -302,10 +305,10 @@ class CameraControllerTest < Minitest::Test
 
   def test_removed_camera_aliases_are_rejected
     model = FakeModel.new(camera(perspective: false))
-    controller = controller
+    target_controller = controller
 
-    down = controller.apply(model, orientation: :down)
-    extend = controller.apply(model, zoom: :extend)
+    down = target_controller.apply(model, orientation: :down)
+    extend = target_controller.apply(model, zoom: :extend)
 
     refute down[:ok]
     assert_includes down[:message], '지원하지 않는 Camera 방향'

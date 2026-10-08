@@ -35,6 +35,13 @@ class NativeBridgeTest < Minitest::Test
     end
   end
 
+  Definition = Struct.new(:entities)
+  Group = Struct.new(:definition) do
+    def entities
+      definition.entities
+    end
+  end
+
   def test_solid_batch_uses_the_documented_little_endian_aligned_format
     key = '10.21.123'
     identity = [
@@ -48,7 +55,7 @@ class NativeBridgeTest < Minitest::Test
       solid: true,
       persistent_id_path: key,
       transformation: Transform.new(identity),
-      entities: [Face.new]
+      group: Group.new(Definition.new([Face.new]))
     }
 
     batch = SeoulSpaceVerify::NativeBridge.solid_batch([context])
