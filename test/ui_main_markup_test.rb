@@ -648,6 +648,17 @@ class UIMainMarkupTest < Minitest::Test
   def test_door_warning_row_focuses_its_rm_floor
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
 
+    assert_includes script, "if (issue.code === 'door_contact_excess' && pairPaths.length > 1) {"
+    excess_options = script[/if \(issue\.code === 'door_contact_excess' && pairPaths\.length > 1\).*?\n    \}/m]
+    assert_includes excess_options, 'visible_paths: pairPaths'
+    assert_includes excess_options, "active_path: 'keep'"
+    assert_includes excess_options, "view: 'iso'"
+    assert_includes excess_options, "zoom: 'extents'"
+    assert_includes excess_options, "projection: 'parallel'"
+    refute_includes excess_options, 'xray:'
+    refute_includes excess_options, 'overlap:'
+    assert_includes script, "if (issue.code === 'door_contact_excess') return '클릭하여 해당 Door와 접하는 RM만 표시';"
+
     assert_includes script, "if (issue.code.indexOf('door_contact_') === 0) {"
     assert_includes script, "visible_paths: [persistentIdPathAtDepth(path, 2)]"
     assert_includes script, "active_path: 'selection_parent'"
