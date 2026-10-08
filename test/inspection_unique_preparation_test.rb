@@ -444,6 +444,87 @@ class InspectionUniquePreparationTest < Minitest::Test
     end
   end
 
+  def test_scale_spatial_matching_ignores_coordinate_sort_reordering
+    target = scale_inspector(Model.new)
+    before = [[0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]
+    after = [[-0.0002, 1.0, 0.0], [0.0002, 0.0, 0.0], [1.0, 0.0, 0.0]]
+
+    assert_equal [1, 0, 2], target.send(:scale_spatial_match, before, after)
+    assert_nil target.send(:scale_spatial_match, [[0.0, 0.0, 0.0]], [[0.0011, 0.0, 0.0]])
+    assert_in_delta 0.0011, target.send(
+      :scale_max_nearest_error, [[0.0, 0.0, 0.0]], [[0.0011, 0.0, 0.0]]
+    ), 1.0e-10
+  end
+
+  def test_scale_spatial_matching_reassigns_ambiguous_nearby_points
+    target = scale_inspector(Model.new)
+    before = [[0.0, 0.0, 0.0], [0.0016, 0.0, 0.0]]
+    after = [[0.0008, 0.0, 0.0], [-0.0008, 0.0, 0.0]]
+
+    assert_equal [1, 0], target.send(:scale_spatial_match, before, after)
+  end
+
+  def test_scale_bake_accepts_recreated_face_with_small_coordinate_jitter
+    model = Model.new
+    face = RebuiltGeometryFace.new([[0, 0, 0], [0, 1, 0], [1, 0, 0]])
+    entities = GeometryEntities.new([face])
+    entities.after_transform = lambda do
+      replacement = entities.first.clone_geometry
+      old_first = replacement.vertices[0].position
+      old_second = replacement.vertices[1].position
+      replacement.vertices[0].position = GeometryPoint.new(old_first.x + 0.0002, old_first.y, old_first.z)
+      replacement.vertices[1].position = GeometryPoint.new(old_second.x - 0.0002, old_second.y, old_second.z)
+      old_third = replacement.vertices[2].position
+      replacement.vertices[2].position = GeometryPoint.new(old_third.x, old_third.y, old_third.z + 0.0002)
+      replacement.vertices.rotate!
+      entities.first.deleted = true
+      entities.replace([replacement])
+    end
+    transformation = GeometryTransformation.new([[2, 0, 0], [0, 3, 0], [0, 0, 4]], [10, 20, 30])
+    group = GeometryGroup.new(3, 'Jitter', Definition.new(103, entities, solid: true),
+                              transformation: transformation)
+    before = face.vertices.map { |vertex| vertex.position.transform(transformation).to_a }
+
+    result = scale_inspector(model).inspect(root_group(model, [group]), [], ['solid_leaf'])
+
+    assert result[:ok]
+    assert face.deleted
+    assert_raises(RuntimeError) { face.plane }
+    current = entities.first.vertices.map do |vertex|
+      vertex.position.transform(group.transformation).to_a
+    end
+    assert_equal 3, current.length
+    assert_in_delta 0.0002, scale_inspector(model).send(
+      :scale_max_nearest_error, before, current
+    ), 1.0e-8
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:commit]], model.events
+  end
+
+  def test_scale_bake_reports_group_path_and_actual_maximum_coordinate_error
+    model = Model.new
+    face = RebuiltGeometryFace.new([[0, 0, 0], [0, 1, 0], [1, 0, 0]])
+    entities = GeometryEntities.new([face])
+    entities.after_transform = lambda do
+      replacement = entities.first.clone_geometry
+      old_point = replacement.vertices.first.position
+      replacement.vertices.first.position = GeometryPoint.new(old_point.x + 0.01, old_point.y, old_point.z)
+      entities.first.deleted = true
+      entities.replace([replacement])
+    end
+    transformation = GeometryTransformation.new([[2, 0, 0], [0, 3, 0], [0, 0, 4]])
+    group = GeometryGroup.new(4, 'Displaced', Definition.new(104, entities, solid: true),
+                              transformation: transformation)
+    error = assert_raises(RuntimeError) do
+      scale_inspector(model).begin_inspection(root_group(model, [group]), [], ['solid_leaf'])
+    end
+
+    assert_includes error.message, 'Displaced'
+    assert_includes error.message, 'ID: 4'
+    assert_includes error.message, '경로: 900.4'
+    assert_includes error.message, '0.010000000 inch'
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:abort]], model.events
+  end
+
   def test_scale_bake_requeries_faces_replaced_during_vertex_transform
     model = Model.new
     original_face = RebuiltGeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])

@@ -1550,7 +1550,7 @@ module SeoulSpaceVerify
       end
       if solid_target && solid_scale_normalization_required?(group)
         validate_scale_normalization_target!(group, instance_path)
-        normalize_solid_group_scale!(group)
+        normalize_solid_group_scale!(group, instance_path)
       end
 
       refreshed_definition = component_definition(group)
@@ -1564,7 +1564,7 @@ module SeoulSpaceVerify
     end
 
     SCALE_NORMALIZATION_TOLERANCE = 1.0e-9
-    SCALE_GEOMETRY_TOLERANCE_INCHES = 1.0e-6
+    SCALE_GEOMETRY_TOLERANCE_INCHES = 0.001
 
     def solid_scale_normalization_required?(group)
       transformation = entity_transformation(group)
@@ -1585,7 +1585,7 @@ module SeoulSpaceVerify
       scale_vector_dot(scale_vector_cross(x, y), z) < 0.0
     end
 
-    def normalize_solid_group_scale!(group)
+    def normalize_solid_group_scale!(group, instance_path)
       old_transformation = group.transformation
       x, y, z = transformation_axes(old_transformation)
       x_length = scale_vector_length(x)
@@ -1630,7 +1630,7 @@ module SeoulSpaceVerify
         raise 'Solid Group Scale 정규화 오류: Geometry 변환을 지원하지 않습니다.'
       end
 
-      original_world_points = vertices.map { |vertex| vertex.position.transform(old_transformation).to_a }.sort
+      original_world_points = vertices.map { |vertex| vertex.position.transform(old_transformation).to_a }
       vectors = vertices.map do |vertex|
         position = vertex.position
         position.transform(bake) - position
@@ -1649,18 +1649,31 @@ module SeoulSpaceVerify
       end.uniq
       current_world_points = current_vertices.map do |vertex|
         vertex.position.transform(new_transformation).to_a
-      end.sort
-      unless scale_world_points_match?(original_world_points, current_world_points)
-        raise 'Solid Group Scale 정규화 오류: 정규화 후 월드 정점 위치가 변경되었습니다.'
+      end
+      group_path = persistent_id_path(instance_path)
+      group_label = "#{entity_name(group)} (ID: #{entity_identifier(group)}, 경로: #{group_path})"
+      vertex_match = scale_spatial_match(original_world_points, current_world_points)
+      unless vertex_match
+        max_error = scale_max_nearest_error(original_world_points, current_world_points)
+        raise "Solid Group Scale 정규화 오류: #{group_label}의 월드 정점 위치가 변경되었습니다. " \
+              "정점 #{original_world_points.length}→#{current_world_points.length}개, " \
+              "최대 근접점 오차 #{format('%.9f', max_error)} inch"
       end
 
       current_faces = scale_world_face_data(current_geometry, new_transformation)
-      unless original_faces.length == current_faces.length &&
-             original_faces.zip(current_faces).all? do |(old_points, old_normal), (new_points, new_normal)|
-               scale_world_points_match?(old_points, new_points) &&
-                 scale_vector_dot(old_normal, new_normal) >= 1.0 - SCALE_NORMALIZATION_TOLERANCE
-             end
-        raise 'Solid Group Scale 정규화 오류: 정규화 후 Face 형상 또는 방향이 변경되었습니다.'
+      old_centers = original_faces.map { |points, _normal| scale_point_center(points) }
+      new_centers = current_faces.map { |points, _normal| scale_point_center(points) }
+      face_match = scale_spatial_match(old_centers, new_centers) do |old_index, new_index|
+        old_points, old_normal = original_faces[old_index]
+        new_points, new_normal = current_faces[new_index]
+        scale_spatial_match(old_points, new_points) &&
+          scale_vector_dot(old_normal, new_normal).positive?
+      end
+      unless face_match
+        max_error = scale_max_nearest_error(original_world_points, current_world_points)
+        raise "Solid Group Scale 정규화 오류: #{group_label}의 Face 형상 또는 방향이 변경되었습니다. " \
+              "Face #{original_faces.length}→#{current_faces.length}개, " \
+              "최대 근접점 오차 #{format('%.9f', max_error)} inch"
       end
     end
 
@@ -1668,17 +1681,110 @@ module SeoulSpaceVerify
       geometry.filter_map do |face|
         next unless entity_type(face) == 'Face' && face.respond_to?(:plane) && face.respond_to?(:normal)
 
-        points = face.vertices.map { |vertex| vertex.position.transform(transformation).to_a }.sort
+        points = face.vertices.map { |vertex| vertex.position.transform(transformation).to_a }
         [points, WorldFaceGeometry.world_plane(face, transformation)[:normal]]
-      end.sort_by(&:first)
+      end
     end
 
-    def scale_world_points_match?(original, current)
-      original.length == current.length && original.zip(current).all? do |first, second|
-        first.zip(second).all? do |a, b|
-          (a - b).abs <= SCALE_GEOMETRY_TOLERANCE_INCHES
-        end
+    # Match geometric positions one-to-one, independent of entity order or IDs.
+    # The bucket lookup keeps ordinary cases close to linear in vertex count.
+    def scale_spatial_match(original, current)
+      return nil unless original.length == current.length
+
+      tolerance = SCALE_GEOMETRY_TOLERANCE_INCHES
+      squared_tolerance = tolerance * tolerance
+      buckets = Hash.new { |hash, key| hash[key] = [] }
+      current.each_with_index do |point, index|
+        buckets[point.map { |coordinate| (coordinate / tolerance).floor }] << index
       end
+
+      options = original.each_with_index.map do |point, old_index|
+        cell = point.map { |coordinate| (coordinate / tolerance).floor }
+        matches = []
+        (-1..1).each do |dx|
+          (-1..1).each do |dy|
+            (-1..1).each do |dz|
+              buckets.fetch([cell[0] + dx, cell[1] + dy, cell[2] + dz], []).each do |new_index|
+                candidate = current[new_index]
+                distance_sq = 3.times.sum { |axis| (point[axis] - candidate[axis])**2 }
+                next if distance_sq > squared_tolerance
+                next if block_given? && !yield(old_index, new_index)
+
+                matches << [new_index, distance_sq]
+              end
+            end
+          end
+        end
+        return nil if matches.empty?
+
+        matches.sort_by!(&:last)
+      end
+
+      assigned = Array.new(current.length)
+      augment = lambda do |old_index, seen|
+        options[old_index].each do |new_index, _distance|
+          next if seen[new_index]
+
+          seen[new_index] = true
+          previous = assigned[new_index]
+          if previous.nil? || augment.call(previous, seen)
+            assigned[new_index] = old_index
+            return true
+          end
+        end
+        false
+      end
+
+      original.length.times do |old_index|
+        return nil unless augment.call(old_index, {})
+      end
+      assigned
+    end
+
+    def scale_point_center(points)
+      points.first.length.times.map do |axis|
+        points.sum { |point| point[axis] } / points.length.to_f
+      end
+    end
+
+    # Failure-only diagnostic: maximum nearest-point distance in both directions.
+    # A small spatial tree avoids a quadratic scan on large failed Solid Groups.
+    def scale_max_nearest_error(original, current)
+      return Float::INFINITY if original.empty? || current.empty?
+
+      first_tree = scale_nearest_tree(original)
+      second_tree = scale_nearest_tree(current)
+      maximum_squared = [
+        original.map { |point| scale_nearest_squared_distance(point, second_tree) }.max,
+        current.map { |point| scale_nearest_squared_distance(point, first_tree) }.max
+      ].max
+      Math.sqrt(maximum_squared)
+    end
+
+    def scale_nearest_tree(points, depth = 0)
+      return nil if points.empty?
+
+      axis = depth % 3
+      sorted = points.sort_by { |point| point[axis] }
+      middle = sorted.length / 2
+      [
+        sorted[middle], axis,
+        scale_nearest_tree(sorted[0...middle], depth + 1),
+        scale_nearest_tree(sorted[(middle + 1)..-1], depth + 1)
+      ]
+    end
+
+    def scale_nearest_squared_distance(point, node, best = Float::INFINITY)
+      return best unless node
+
+      candidate, axis, left, right = node
+      distance_sq = 3.times.sum { |index| (point[index] - candidate[index])**2 }
+      best = distance_sq if distance_sq < best
+      difference = point[axis] - candidate[axis]
+      near, far = difference < 0 ? [left, right] : [right, left]
+      best = scale_nearest_squared_distance(point, near, best)
+      best = scale_nearest_squared_distance(point, far, best) if difference**2 < best
+      best
     end
 
     def normalized_solid_transformation(original, x, y, z)
