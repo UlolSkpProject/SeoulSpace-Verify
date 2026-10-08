@@ -998,6 +998,44 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal root.persistent_id.to_s, missing_check[:items].first[:focus_pid_path]
   end
 
+  def test_rm_missing_back_material_requires_explicit_front_material
+    missing_both = entity('Face')
+    missing_back = entity('Face', material: :front)
+    missing_front = entity('Face', back_material: :back)
+    fully_painted = entity('Face', material: :front, back_material: :back)
+    root = group('RM', entities: [missing_both, missing_back, missing_front, fully_painted], solid: true)
+
+    result = @inspector.inspect(root, [], ['material'], 'rm')
+    material_rule = result[:rules].first
+    checks = material_rule[:checks].to_h { |check| [check[:id], check] }
+    front_check = checks.fetch('unpainted_front_face')
+    back_check = checks.fetch('missing_back_face_material')
+
+    assert_equal 1, back_check[:count]
+    assert_equal [missing_back.persistent_id], back_check[:entity_ids]
+    assert_equal [missing_back.persistent_id], back_check[:items].first[:entity_ids]
+    assert_equal 1, front_check[:count]
+    assert_equal [missing_both.persistent_id, missing_front.persistent_id].sort,
+                 front_check[:items].first[:entity_ids].sort
+    assert_equal 2, material_rule[:count]
+    assert_equal 1, result[:error_count]
+    assert_equal 1, result[:warning_count]
+  end
+
+  def test_rm_inherited_front_material_does_not_trigger_missing_back_material
+    inherited_only = entity('Face')
+    explicit_front = entity('Face', material: :front)
+    root = group('RM', entities: [inherited_only, explicit_front], solid: true, material: :inherited)
+
+    result = @inspector.inspect(root, [], ['material'], 'rm')
+    checks = result[:rules].first[:checks].to_h { |check| [check[:id], check] }
+
+    assert_equal 0, checks.fetch('unpainted_front_face')[:count]
+    assert_equal 1, checks.fetch('missing_back_face_material')[:count]
+    assert_equal [explicit_front.persistent_id],
+                 checks.fetch('missing_back_face_material')[:entity_ids]
+  end
+
   def test_raw_geometry_focus_path_includes_existing_edit_path_and_nested_groups
     raw_face = entity('Face', material: :front)
     sibling = group('Sibling', entities: [entity('Face', material: :front)], solid: true)

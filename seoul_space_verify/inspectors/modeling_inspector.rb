@@ -412,7 +412,7 @@ module SeoulSpaceVerify
       rm: {
         missing_back_face_material: {
           title: '뒷면 재질 누락',
-          description: '뒷면에 재질이 지정되지 않은 Face를 확인합니다.',
+          description: '앞면에 재질이 있고 뒷면에는 재질이 없는 Face를 확인합니다.',
           severity: 'warning'
         }
       }
@@ -3433,7 +3433,7 @@ module SeoulSpaceVerify
 
     def inspect_definition_back_face_material(entity, primary, occurrences)
       if rm_inspection?
-        return if back_material?(entity)
+        return unless material?(entity) && !back_material?(entity)
 
         add_grouped_entity_issue(
           :material,
