@@ -90,6 +90,10 @@ class UIMainMarkupTest < Minitest::Test
       assert_operator card.index('value="edge"'), :<, card.index('value="tag"')
       assert_operator card.index('value="tag"'), :<, card.index('value="reversed_face"')
     end
+    rm_order = %w[
+      solid_leaf material edge tag reversed_face solid_overlap door_contact rm_modeling_overlap
+    ].map { |rule_id| rm.index(%(value="#{rule_id}")) }
+    assert_equal rm_order.sort, rm_order
     bounding_order = %w[
       bounding_box_solid_aabb
       bounding_box_material
