@@ -2,6 +2,7 @@
 
 require 'minitest/autorun'
 require_relative '../seoul_space_verify/bridges/adjacency_native_bridge'
+require_relative '../seoul_space_verify/inspectors/rm_door_adjacency_inspector'
 
 class AdjacencyNativeBridgeTest < Minitest::Test
   Point = Struct.new(:x, :y, :z)
@@ -180,6 +181,23 @@ class AdjacencyNativeBridgeTest < Minitest::Test
     assert_equal [0, 0, 1], buffer.byteslice(offset + 32, 24).unpack('E3')
     assert_equal [0, 0, 0], buffer.byteslice(offset + 56, 24).unpack('E3')
     assert_in_delta 0.0007, buffer.byteslice(offset + 80, 24).unpack('E3')[2], 1.0e-12
+  end
+
+  def test_start_check_keeps_native_two_argument_tolerance_protocol
+    observed = nil
+    native = Object.new
+    native.define_singleton_method(:start_check) do |length_tolerance, normal_tolerance|
+      observed = [length_tolerance, normal_tolerance]
+      true
+    end
+    SeoulSpaceVerify::AdjacencyNativeBridge.stub(:native, native) do
+      SeoulSpaceVerify::AdjacencyNativeBridge.start_check(
+        SeoulSpaceVerify::RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
+        SeoulSpaceVerify::RmDoorAdjacencyInspector::NORMAL_TOLERANCE
+      )
+    end
+
+    assert_equal [0.001, 0.000001], observed
   end
 
   private

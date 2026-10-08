@@ -73,17 +73,8 @@ module SeoulSpaceVerify
           )
         end
         dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope,
-                                                            building_type, door_tolerance, door_tolerance_unit,
-                                                            reset_session|
-          push_inspection(
-            rule_ids,
-            inspection_type,
-            overlap_scope,
-            building_type,
-            door_tolerance,
-            door_tolerance_unit,
-            reset_session
-          )
+                                                            building_type, reset_session|
+          push_inspection(rule_ids, inspection_type, overlap_scope, building_type, reset_session)
         end
         dlg.add_action_callback('cancelModelingInspection') do
           execute('renderInspectionCancelled', cancel_inspection)
@@ -97,8 +88,8 @@ module SeoulSpaceVerify
         dlg.add_action_callback('removeUnnecessaryEdges') do |_context, inspection_type|
           material_action(@application.remove_unnecessary_edges(inspection_type))
         end
-        dlg.add_action_callback('attemptDoorAdjacencyRepair') do |_context, inspection_type, tolerance, unit, entity_ids = nil|
-          material_action(@application.attempt_door_adjacency_repair(inspection_type, tolerance, unit, entity_ids))
+        dlg.add_action_callback('attemptDoorAdjacencyRepair') do |_context, inspection_type, entity_ids|
+          material_action(@application.attempt_door_adjacency_repair(inspection_type, entity_ids))
         end
         dlg.add_action_callback('removeBoundingBoxMaterials') do |_context, inspection_type|
           material_action(@application.remove_bounding_box_materials(inspection_type))
@@ -172,8 +163,6 @@ module SeoulSpaceVerify
         inspection_type = 'modeling',
         overlap_scope = 'all',
         building_type = nil,
-        door_tolerance = nil,
-        door_tolerance_unit = nil,
         reset_session = true
       )
         cancel_inspection
@@ -182,8 +171,6 @@ module SeoulSpaceVerify
           inspection_type,
           overlap_scope,
           building_type,
-          door_tolerance,
-          door_tolerance_unit,
           reset_session
         )
         unless payload[:ok]

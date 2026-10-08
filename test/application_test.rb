@@ -661,18 +661,15 @@ class ApplicationTest < Minitest::Test
     assert_nil @application.selection_payload[:building_type]
   end
 
-  def test_selection_payload_defaults_door_tolerance_unit_from_model_units
+  def test_selection_payload_does_not_expose_door_tolerance_controls
     model = FakeModel.new([])
     Sketchup.active_model = model
 
-    model.options['UnitsOptions']['LengthUnit'] = 0
-    inch_payload = @application.selection_payload('rm')
-    assert_equal 0.001, inch_payload[:door_overlap_tolerance]
-    assert_equal 'inch', inch_payload[:door_overlap_tolerance_unit]
-
-    [2, 4].each do |length_unit|
+    [0, 2, 4].each do |length_unit|
       model.options['UnitsOptions']['LengthUnit'] = length_unit
-      assert_equal 'mm', @application.selection_payload('rm')[:door_overlap_tolerance_unit]
+      payload = @application.selection_payload('rm')
+      refute payload.key?(:door_overlap_tolerance)
+      refute payload.key?(:door_overlap_tolerance_unit)
     end
   end
 
@@ -1411,10 +1408,10 @@ class ApplicationTest < Minitest::Test
     capture_target(application, 'modeling', modeling)
     capture_target(application, 'rm', rm)
 
-    first = application.start_selected_group_inspection(['material'], 'modeling', 'all', nil, nil, nil, true)
+    first = application.start_selected_group_inspection(['material'], 'modeling', 'all', nil, true)
     application.advance_modeling_inspection
     inspector.session = FakeInspectionSession.new([], 1, 0, 1)
-    second = application.start_selected_group_inspection(['material'], 'rm', 'all', nil, nil, nil, false)
+    second = application.start_selected_group_inspection(['material'], 'rm', 'all', nil, false)
 
     assert first[:ok]
     assert second[:ok]
@@ -1444,26 +1441,32 @@ class ApplicationTest < Minitest::Test
     assert_equal 'rm', inspector.inspection_type
   end
 
-  def test_door_overlap_tolerance_is_converted_to_inches_and_passed_to_inspector
-    session = FakeInspectionSession.new([], 0, 0, 1)
-    inspector = FakeIncrementalInspector.new(session)
-    application = SeoulSpaceVerify::Application.new(inspector)
-    model = FakeModel.new([])
-    Sketchup.active_model = model
-    rm = entity('Group', 'RM')
-    capture_target(application, 'rm', rm)
+  def test_door_tolerance_is_fixed_for_inch_metric_and_unavailable_units_options
+    [0, 2, 4, :missing, :error].each do |units|
+      session = FakeInspectionSession.new([], 0, 0, 1)
+      inspector = FakeIncrementalInspector.new(session)
+      application = SeoulSpaceVerify::Application.new(inspector)
+      model = FakeModel.new([])
+      if units == :missing
+        model.options.delete('UnitsOptions')
+      elsif units == :error
+        model.define_singleton_method(:options) { raise 'UnitsOptions unavailable' }
+      else
+        model.options['UnitsOptions']['LengthUnit'] = units
+      end
+      Sketchup.active_model = model
+      rm = entity('Group', 'RM')
+      capture_target(application, 'rm', rm)
 
-    result = application.start_selected_group_inspection(
-      ['door_contact'],
-      'rm',
-      'all',
-      'subway',
-      '0.254',
-      'mm'
-    )
+      result = application.start_selected_group_inspection(
+        ['door_contact'], 'rm', 'all', 'subway'
+      )
 
-    assert result[:ok], result[:message]
-    assert_in_delta 0.01, inspector.adjacency_length_tolerance, 1.0e-12
+      assert result[:ok], result[:message]
+      assert_in_delta 0.001, inspector.adjacency_length_tolerance, 1.0e-12
+      refute result.key?(:door_overlap_tolerance)
+      refute result.key?(:door_overlap_tolerance_unit)
+    end
   end
 
   def test_door_adjacency_repair_forwards_target_ids_and_reruns_only_door_rule
@@ -1491,15 +1494,21 @@ class ApplicationTest < Minitest::Test
     assert started[:ok], started[:message]
     application.advance_modeling_inspection
 
-    result = application.attempt_door_adjacency_repair('rm', '0.02', 'mm', ['42'])
+    result = application.attempt_door_adjacency_repair('rm', ['42'])
 
     assert result[:ok], result[:message]
     assert_equal rm, repair_arguments[0]
     assert_equal 'subway', repair_arguments[2]
-    assert_in_delta 0.02 / 25.4, repair_arguments[3], 1.0e-12
+    assert_in_delta 0.001, repair_arguments[3], 1.0e-12
     assert_equal ['42'], repair_arguments[4]
     assert_equal ['door_contact'], rerun_rule_ids
-    assert_in_delta 0.02 / 25.4, rerun_options[:adjacency_length_tolerance], 1.0e-12
+    assert_in_delta 0.001, rerun_options[:adjacency_length_tolerance], 1.0e-12
+
+    legacy = application.attempt_door_adjacency_repair('rm', '999', 'inch', ['42'])
+    assert legacy[:ok], legacy[:message]
+    assert_equal ['42'], repair_arguments[4]
+    assert_in_delta 0.001, repair_arguments[3], 1.0e-12
+    assert_in_delta 0.001, rerun_options[:adjacency_length_tolerance], 1.0e-12
     assert_empty model.operations
   end
 

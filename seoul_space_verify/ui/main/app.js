@@ -83,8 +83,6 @@
     elements.solidOverlapScopes = Array.prototype.slice.call(
       document.querySelectorAll('.inspection-scope-select')
     );
-    elements.doorOverlapTolerance = document.getElementById('door-overlap-tolerance');
-    elements.doorOverlapToleranceUnit = document.getElementById('door-overlap-tolerance-unit');
     elements.buildingType = document.getElementById('building-type');
     elements.placeholder = document.getElementById('inspection-placeholder');
     elements.results = document.getElementById('inspection-results');
@@ -377,12 +375,6 @@
     }
     if (elements.buildingType && !elements.buildingType.value && payload.building_type) {
       elements.buildingType.value = payload.building_type;
-    }
-    if (elements.doorOverlapToleranceUnit && !elements.doorOverlapToleranceUnit.dataset.initialized &&
-        payload.door_overlap_tolerance_unit) {
-      elements.doorOverlapTolerance.value = String(payload.door_overlap_tolerance || 0.001);
-      elements.doorOverlapToleranceUnit.value = payload.door_overlap_tolerance_unit;
-      elements.doorOverlapToleranceUnit.dataset.initialized = 'true';
     }
     if (payload.inspection_type && inspectionTypes[payload.inspection_type]) {
       applyInspectionType(payload.inspection_type);
@@ -805,8 +797,6 @@
       type,
       overlapScopeForType(type),
       buildingTypeFor(type),
-      doorOverlapToleranceForType(type).value,
-      doorOverlapToleranceForType(type).unit,
       resetSession
     );
   }
@@ -879,24 +869,6 @@
     return scope ? scope.value : 'all';
   }
 
-  function doorOverlapToleranceForType(type) {
-    if (type !== 'rm' || !elements.doorOverlapTolerance || !elements.doorOverlapToleranceUnit) {
-      return { value: '', unit: '' };
-    }
-    return {
-      value: elements.doorOverlapTolerance.value,
-      unit: elements.doorOverlapToleranceUnit.value
-    };
-  }
-
-  function doorOverlapToleranceValid(type, selected) {
-    if (type !== 'rm' || selected.indexOf('door_contact') === -1) return true;
-    var tolerance = doorOverlapToleranceForType(type);
-    var number = Number(tolerance.value);
-    return tolerance.value !== '' && Number.isFinite(number) && number >= 0 &&
-      (tolerance.unit === 'mm' || tolerance.unit === 'inch');
-  }
-
   function updateRuleVisibility() {
     setOptionControlsDisabled(inspectionRunning);
   }
@@ -948,7 +920,6 @@
     var runnableExceptBuildingType = chosenTypes.length > 0 && chosenTypes.every(function (type) {
       var selected = selectedRuleIds(type);
       if (!roleReady(type) || selected.length === 0) return false;
-      if (!doorOverlapToleranceValid(type, selected)) return false;
       if (type === 'rm' && selected.indexOf('rm_modeling_overlap') !== -1) {
         if (!targetSelections.modeling) return false;
       }
@@ -964,7 +935,6 @@
     elements.inspect.classList.toggle('selection-required', promptForBuildingType);
     elements.inspect.setAttribute('aria-disabled', String(!runnable));
     updateOverlapScopeControl();
-    updateDoorToleranceControl();
     updateBuildingTypeControl();
   }
 
@@ -979,16 +949,7 @@
     });
     updateModelingDependentDescriptions();
     updateOverlapScopeControl();
-    updateDoorToleranceControl();
     updateBuildingTypeControl();
-  }
-
-  function updateDoorToleranceControl() {
-    if (!elements.doorOverlapTolerance || !elements.doorOverlapToleranceUnit) return;
-    var rule = document.getElementById('check-rm-door-contact');
-    var disabled = inspectionRunning || !roleReady('rm') || !inspectionTypeSelected('rm') || !rule.checked;
-    elements.doorOverlapTolerance.disabled = disabled;
-    elements.doorOverlapToleranceUnit.disabled = disabled;
   }
 
   function updateBuildingTypeControl() {
@@ -1814,13 +1775,7 @@
 
         button.disabled = true;
         startActionProgress(button);
-        var tolerance = doorOverlapToleranceForType(activeInspectionType);
-        global.sketchup.attemptDoorAdjacencyRepair(
-          activeInspectionType,
-          tolerance.value,
-          tolerance.unit,
-          entityIds
-        );
+        global.sketchup.attemptDoorAdjacencyRepair(activeInspectionType, entityIds);
       });
     });
     bindAction('split-all-disconnected-solids-button', function () {
@@ -2331,11 +2286,6 @@
       );
     });
     elements.inspectionRuleInputs.forEach(function (input) {
-      input.addEventListener('change', updateInspectionOptions);
-    });
-    [elements.doorOverlapTolerance, elements.doorOverlapToleranceUnit].forEach(function (input) {
-      if (!input) return;
-      input.addEventListener('input', updateInspectionOptions);
       input.addEventListener('change', updateInspectionOptions);
     });
     if (elements.buildingType) {

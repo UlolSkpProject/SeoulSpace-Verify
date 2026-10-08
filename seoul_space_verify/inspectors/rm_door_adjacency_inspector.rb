@@ -8,9 +8,7 @@ module SeoulSpaceVerify
     ADJACENCY_TOLERANCE = 0.001
     NORMAL_TOLERANCE = 0.000001
     NO_OP_REPAIR_EPSILON_INCHES = 1.0e-10
-    IMPERIAL_REPAIR_LIMIT_INCHES = 0.1
-    METRIC_REPAIR_LIMIT_INCHES = 1.0 / 25.4
-    METRIC_LENGTH_UNITS = [2, 3, 4].freeze
+    REPAIR_DISTANCE_LIMIT_INCHES = 0.5
     def initialize(native_bridge = AdjacencyNativeBridge, model_provider: nil)
       @native_bridge = native_bridge
       @model_provider = model_provider || lambda do
@@ -28,7 +26,7 @@ module SeoulSpaceVerify
       length_tolerance: ADJACENCY_TOLERANCE,
       normal_tolerance: NORMAL_TOLERANCE
     )
-      @length_tolerance = valid_tolerance(length_tolerance, 'length_tolerance')
+      @length_tolerance = ADJACENCY_TOLERANCE
       @normal_tolerance = valid_tolerance(normal_tolerance, 'normal_tolerance')
       classified = Array(contexts).filter_map do |context|
         next unless context[:leaf] && context[:solid]
@@ -103,7 +101,8 @@ module SeoulSpaceVerify
     end
 
     def repairable_door_entity_ids(doors, rooms)
-      base_tolerance = @length_tolerance
+      base_tolerance = ADJACENCY_TOLERANCE
+      @length_tolerance = base_tolerance
       plans, = repair_plans(
         Array(doors),
         Array(rooms),
@@ -122,8 +121,7 @@ module SeoulSpaceVerify
       length_tolerance: ADJACENCY_TOLERANCE,
       door_entity_ids: nil
     )
-      base_tolerance = valid_tolerance(length_tolerance, 'length_tolerance')
-      return empty_repair_result if base_tolerance.zero?
+      base_tolerance = ADJACENCY_TOLERANCE
 
       classified = classified_entries(contexts, catalog, building_type)
       doors = classified.select { |entry| entry[:kind] == :door }
@@ -176,14 +174,7 @@ module SeoulSpaceVerify
     private
 
     def repair_distance_limit
-      model = @model_provider.call
-      units = model.options['UnitsOptions'] if model&.respond_to?(:options)
-      length_unit = units['LengthUnit'].to_i if units
-      return METRIC_REPAIR_LIMIT_INCHES if METRIC_LENGTH_UNITS.include?(length_unit)
-
-      IMPERIAL_REPAIR_LIMIT_INCHES
-    rescue StandardError
-      IMPERIAL_REPAIR_LIMIT_INCHES
+      REPAIR_DISTANCE_LIMIT_INCHES
     end
 
     def empty_repair_result
@@ -366,9 +357,9 @@ module SeoulSpaceVerify
       end
     end
 
-    def fresh_adjacent_count(door, rooms, tolerance)
+    def fresh_adjacent_count(door, rooms, _tolerance)
       previous_tolerance = @length_tolerance
-      @length_tolerance = tolerance
+      @length_tolerance = ADJACENCY_TOLERANCE
       door_snapshot = snapshot(door[:context])
       return 0 unless door_snapshot
 

@@ -12,7 +12,6 @@ require_relative '../inspectors/unused_items_inspector'
 
 module SeoulSpaceVerify
   class Application
-    DEFAULT_DOOR_OVERLAP_TOLERANCE = 0.001
     DEFAULT_OVERLAP_THIN_THRESHOLD = 0.005
     DEFAULT_DIRECT_OVERLAP_THRESHOLD = 0.1
     INSPECTION_TYPES = {
@@ -50,7 +49,6 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type = {}
       @inspection_overlap_scopes = {}
       @inspection_building_types = {}
-      @inspection_adjacency_tolerances = {}
     end
 
     def group_target_options(role, inspection_type = nil)
@@ -152,7 +150,6 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type.clear
       @inspection_overlap_scopes.clear
       @inspection_building_types.clear
-      @inspection_adjacency_tolerances.clear
 
       payload = selection_payload(@inspection_type)
       payload[:ok] = true
@@ -182,7 +179,6 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type.clear
       @inspection_overlap_scopes.clear
       @inspection_building_types.clear
-      @inspection_adjacency_tolerances.clear
       captured = {
         entity: target,
         model: model,
@@ -230,8 +226,6 @@ module SeoulSpaceVerify
         inspection_type: type,
         model_filename: model_filename(model),
         building_type: ModelBuildingType.from_model(model),
-        door_overlap_tolerance: DEFAULT_DOOR_OVERLAP_TOLERANCE,
-        door_overlap_tolerance_unit: model_door_tolerance_unit(model),
         selection: root && entity_summary(root),
         targets: target_summaries(model),
         message: (root || type == 'modeling') ? nil : "#{label} Group을 지정하세요."
@@ -245,8 +239,6 @@ module SeoulSpaceVerify
       inspection_type = nil,
       overlap_scope = 'all',
       building_type = nil,
-      door_tolerance = nil,
-      door_tolerance_unit = nil,
       reset_session = true
     )
       @inspection_type = normalize_inspection_type(inspection_type)
@@ -298,13 +290,7 @@ module SeoulSpaceVerify
       if door_contact && @inspection_type != 'rm'
         return selection_error('Door 검사는 RM 검사에서만 사용할 수 있습니다.')
       end
-      adjacency_length_tolerance = if door_contact
-                                     door_tolerance_inches(
-                                       door_tolerance,
-                                       door_tolerance_unit,
-                                       Sketchup.active_model
-                                     )
-                                   end
+      adjacency_length_tolerance = RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE
       tag_check = @inspection_type != 'bounding_box' && selected_rule_ids.include?('tag')
       building_type = normalize_building_type(building_type) if rm_modeling_overlap || door_contact || tag_check
       bounding_box_model_bounds = selected_rule_ids.include?('bounding_box_model_bounds')
@@ -358,7 +344,6 @@ module SeoulSpaceVerify
       @inspection_rule_ids_by_type[@inspection_type] = selected_rule_ids
       @inspection_overlap_scopes[@inspection_type] = @overlap_scope
       @inspection_building_types[@inspection_type] = building_type
-      @inspection_adjacency_tolerances[@inspection_type] = adjacency_length_tolerance if door_contact
       {
         ok: true,
         root: selection_state[:selection],
@@ -374,8 +359,6 @@ module SeoulSpaceVerify
         inspection_type: @inspection_type,
         overlap_scope: @overlap_scope,
         building_type: building_type,
-        door_overlap_tolerance: door_contact ? door_tolerance : nil,
-        door_overlap_tolerance_unit: door_contact ? door_tolerance_unit : nil,
         selections: selection_state[:selections]
       }
     rescue LoadError, StandardError => e
@@ -487,13 +470,14 @@ module SeoulSpaceVerify
       end
     end
 
-    def attempt_door_adjacency_repair(inspection_type, tolerance, unit, door_entity_ids = nil)
+    def attempt_door_adjacency_repair(inspection_type, *arguments)
+      # Accept both (type, entity_ids) and legacy (type, tolerance, unit, entity_ids).
+      door_entity_ids = arguments.length >= 3 ? arguments[2] : arguments.first
       type = normalize_inspection_type(inspection_type || @inspection_type)
       return selection_error('Door 자동 수정은 RM 검사에서만 사용할 수 있습니다.') unless type == 'rm'
       return selection_error('검사가 완료된 후 Door를 수정하세요.') if @inspection_session
 
-      length_tolerance = door_tolerance_inches(tolerance, unit, Sketchup.active_model)
-      @inspection_adjacency_tolerances[type] = length_tolerance
+      length_tolerance = RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE
       invalidate_targets(Sketchup.active_model)
       context = activate_inspection_context(type)
       return context unless context[:ok]
@@ -1072,10 +1056,7 @@ module SeoulSpaceVerify
       end
       options = {}
       if door_contact
-        options[:adjacency_length_tolerance] = @inspection_adjacency_tolerances.fetch(
-          @inspection_type,
-          RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE
-        )
+        options[:adjacency_length_tolerance] = RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE
       end
       @inspector.inspect(*arguments, **options)
     end
@@ -1562,24 +1543,6 @@ module SeoulSpaceVerify
       [2, 3, 4].include?(length_unit) ? 'mm' : 'inch'
     rescue StandardError
       'inch'
-    end
-
-    def door_tolerance_inches(value, unit, model)
-      selected_unit = unit.to_s.downcase
-      selected_unit = model_door_tolerance_unit(model) if selected_unit.empty?
-      raise ArgumentError, 'Door overlap tolerance 단위는 mm 또는 inch여야 합니다.' unless %w[mm inch].include?(selected_unit)
-
-      raw_value = value.to_s.strip
-      tolerance = raw_value.empty? ? DEFAULT_DOOR_OVERLAP_TOLERANCE : Float(raw_value)
-      unless tolerance.finite? && tolerance >= 0.0
-        raise ArgumentError, 'Door overlap tolerance는 0 이상의 숫자여야 합니다.'
-      end
-
-      selected_unit == 'mm' ? tolerance / 25.4 : tolerance
-    rescue TypeError, ArgumentError => error
-      raise error if error.message.start_with?('Door overlap tolerance')
-
-      raise ArgumentError, 'Door overlap tolerance는 0 이상의 숫자여야 합니다.'
     end
 
     def inspection_label(inspection_type = @inspection_type)

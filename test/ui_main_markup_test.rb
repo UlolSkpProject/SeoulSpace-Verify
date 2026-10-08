@@ -507,11 +507,12 @@ class UIMainMarkupTest < Minitest::Test
     assert_match(/data-card-type="bounding_box".*?<div class="inspection-type-heading">.*?data-option-count="bounding_box".*?<div class="inspection-type-rules">/m, html)
     assert_includes html, 'value="door_contact" checked'
     assert_includes html, '<strong>Door 검사</strong><small>Door가 접하는 RM 개수 확인</small>'
-    assert_includes html, 'id="door-overlap-tolerance" type="number" value="0.001"'
-    assert_includes html, 'id="door-overlap-tolerance-unit"'
-    assert_includes html, '<option value="mm">mm</option><option value="inch">inch</option>'
-    assert_includes script, 'doorOverlapToleranceForType(type).value'
-    assert_includes script, 'doorOverlapToleranceForType(type).unit'
+    refute_includes html, 'door-overlap-tolerance'
+    refute_includes html, 'door-tolerance-control'
+    refute_includes script, 'doorOverlapTolerance'
+    refute_includes script, 'updateDoorToleranceControl'
+    refute_includes style, '.door-tolerance-control'
+    assert_includes script, 'global.sketchup.attemptDoorAdjacencyRepair(activeInspectionType, entityIds);'
     assert_includes script, "description: '선택한 RM 그룹의 Solid 여부, 재질, Edge, 태그와 Modeling 간 체적 겹침을 점검합니다.'"
 
     assert_includes script, "check.id === 'soft_edge'"
@@ -549,8 +550,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes dialog, "dlg.add_action_callback('disableSoftEdges')"
     assert_includes dialog, "dlg.add_action_callback('removeUnnecessaryEdges')"
     assert_includes dialog, "dlg.add_action_callback('attemptDoorAdjacencyRepair')"
-    assert_includes dialog, 'entity_ids = nil|'
-    assert_includes dialog, 'attempt_door_adjacency_repair(inspection_type, tolerance, unit, entity_ids)'
+    assert_includes dialog, "dlg.add_action_callback('attemptDoorAdjacencyRepair') do |_context, inspection_type, entity_ids|"
+    assert_includes dialog, 'attempt_door_adjacency_repair(inspection_type, entity_ids)'
     refute_includes script, 'Soften Coplanar'
     assert_includes dialog, "dlg.add_action_callback('reverseAllReversedFaces') do |_context, inspection_type, entity_ids|"
     assert_includes dialog, "dlg.add_action_callback('removeAllBackFaceMaterials') do |_context, inspection_type, entity_ids|"
@@ -587,8 +588,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "severity: 'warning'"
     assert_operator script.index("title: 'Modeling과 겹침 검사 · Error'"), :<,
                     script.index("title: 'Modeling과 겹침 검사 · Warning'")
-    assert_includes dialog, 'building_type, door_tolerance, door_tolerance_unit,'
-    assert_includes dialog, 'reset_session|'
+    refute_includes dialog, 'door_tolerance_unit'
+    assert_includes dialog, 'building_type, reset_session|'
   end
 
   def test_multi_card_run_resets_native_session_only_for_first_card
@@ -599,7 +600,7 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'inspectionRunStarting = true;'
     assert_includes script, 'var resetSession = inspectionRunStarting;'
     assert_includes script, 'inspectionRunStarting = false;'
-    assert_match(/doorOverlapToleranceForType\(type\)\.unit,\s*resetSession\s*\);/, script)
+    assert_match(/buildingTypeFor\(type\),\s*resetSession\s*\);/, script)
     assert_includes dialog, 'reset_session = true'
     assert_includes dialog, '@application.clear_inspection_session'
   end

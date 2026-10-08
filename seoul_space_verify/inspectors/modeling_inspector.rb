@@ -654,9 +654,7 @@ module SeoulSpaceVerify
 
         @door_stage_contexts = rm_solid_group_contexts(contexts)
         @door_stage_options = { catalog: catalog, building_type: @building_type }
-        if adjacency_length_tolerance != RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE ||
-           adjacency_normal_tolerance != RmDoorAdjacencyInspector::NORMAL_TOLERANCE
-          @door_stage_options[:length_tolerance] = adjacency_length_tolerance
+        if adjacency_normal_tolerance != RmDoorAdjacencyInspector::NORMAL_TOLERANCE
           @door_stage_options[:normal_tolerance] = adjacency_normal_tolerance
         end
         door_adjacency_entries = { lazy: true, total: @door_stage_contexts.length }
@@ -826,7 +824,7 @@ module SeoulSpaceVerify
         rm_solid_group_contexts(contexts),
         catalog: catalog,
         building_type: normalized_building_type,
-        length_tolerance: length_tolerance,
+        length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
         door_entity_ids: door_entity_ids
       )
     end

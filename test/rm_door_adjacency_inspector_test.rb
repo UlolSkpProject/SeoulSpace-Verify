@@ -124,7 +124,7 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     assert @inspector.adjacent_snapshots?(first, within_tolerance)
   end
 
-  def test_prepare_uses_dynamic_tolerances_for_native_and_ruby_paths
+  def test_prepare_forces_fixed_length_tolerance_for_native_and_ruby_paths
     received = nil
     bridge = Object.new
     bridge.define_singleton_method(:available?) { false }
@@ -153,18 +153,17 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
       face: vertical_face(1.0015, 0.0, 1.0, [-1.0, 0.0, 0.0])
     )
 
-    assert inspector.adjacent_snapshots?(first, within_dynamic_tolerance)
+    refute inspector.adjacent_snapshots?(first, within_dynamic_tolerance)
     inspector.start_native_check
-    assert_equal [0.002, 0.000002], received
+    assert_equal [0.001, 0.000002], received
   end
 
-  def test_prepare_rejects_invalid_dynamic_tolerance
+  def test_prepare_ignores_external_length_tolerance_but_validates_normal_tolerance
     catalog = Object.new
     catalog.define_singleton_method(:parse_tag) { |_tag_name| nil }
 
-    assert_raises(ArgumentError) do
-      @inspector.prepare([], catalog: catalog, building_type: 'subway', length_tolerance: -0.001)
-    end
+    @inspector.prepare([], catalog: catalog, building_type: 'subway', length_tolerance: -0.001)
+    assert_in_delta 0.001, @inspector.instance_variable_get(:@length_tolerance), 1.0e-12
     assert_raises(ArgumentError) do
       @inspector.prepare([], catalog: catalog, building_type: 'subway', normal_tolerance: Float::NAN)
     end
@@ -197,20 +196,53 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     assert_nil far_option
   end
 
-  def test_repair_distance_limit_is_point_one_inch_for_imperial_units
-    [0, 1].each do |length_unit|
+  def test_repair_distance_limit_is_half_inch_for_all_model_units
+    [0, 1, 2, 3, 4].each do |length_unit|
       inspector = inspector_for_length_unit(length_unit)
-
-      assert_in_delta 0.1, inspector.send(:repair_distance_limit), 1.0e-12
+      assert_in_delta 0.5, inspector.send(:repair_distance_limit), 1.0e-12
+    end
+    missing = Struct.new(:options).new({})
+    broken = Object.new
+    broken.define_singleton_method(:options) { raise 'UnitsOptions unavailable' }
+    [missing, broken, nil].each do |model|
+      inspector = SeoulSpaceVerify::RmDoorAdjacencyInspector.new(model_provider: -> { model })
+      assert_in_delta 0.5, inspector.send(:repair_distance_limit), 1.0e-12
     end
   end
 
-  def test_repair_distance_limit_is_one_millimeter_for_metric_units
-    [2, 3, 4].each do |length_unit|
-      inspector = inspector_for_length_unit(length_unit)
+  def test_repair_option_accepts_exact_half_inch_and_rejects_more
+    door_face = vertical_face(1.0, 0.0, 1.0, [1.0, 0.0, 0.0]).merge(entity: Object.new)
+    door = { snapshot: { faces: [door_face] } }
+    limit = @inspector.send(:repair_distance_limit)
+    exact = vertical_face(1.5, 0.0, 1.0, [-1.0, 0.0, 0.0])
+    excess = vertical_face(1.501, 0.0, 1.0, [-1.0, 0.0, 0.0])
 
-      assert_in_delta 1.0 / 25.4, inspector.send(:repair_distance_limit), 1.0e-12
+    accepted = @inspector.send(:best_repair_option, door, { snapshot: { faces: [exact] } }, 0.001, limit)
+    rejected = @inspector.send(:best_repair_option, door, { snapshot: { faces: [excess] } }, 0.001, limit)
+
+    assert_in_delta 0.5, accepted[:maximum_distance], 1.0e-12
+    assert_nil rejected
+  end
+
+  def test_repair_candidate_and_fresh_validation_ignore_external_tolerance
+    model = door_repair_model
+    inspector = SeoulSpaceVerify::RmDoorAdjacencyInspector.new(model_provider: -> { model })
+    inspector.define_singleton_method(:classified_entries) { |_contexts, _catalog, _building_type| [] }
+    received = nil
+    inspector.define_singleton_method(:repair_doors_individually) do |_doors, _rooms, base, limit|
+      received = [base, limit]
+      { repaired_doors: 0, moved_faces: 0, skipped_locked: 0, failed_doors: 0, failures: [] }
     end
+    inspector.repair_near_misses([], catalog: Object.new, building_type: 'subway', length_tolerance: 123.0)
+    assert_equal [0.001, 0.5], received
+
+    sampled = nil
+    inspector.define_singleton_method(:snapshot) do |_context|
+      sampled = @length_tolerance
+      nil
+    end
+    inspector.send(:fresh_adjacent_count, { context: {} }, [], 123.0)
+    assert_in_delta 0.001, sampled, 1.0e-12
   end
 
   def test_repair_candidate_can_move_less_than_the_adjacency_tolerance
