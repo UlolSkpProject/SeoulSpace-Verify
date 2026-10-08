@@ -232,13 +232,111 @@ module SeoulSpaceVerify
       selection_error("선택 항목을 확인할 수 없습니다: #{e.message}")
     end
 
+    # Read-only model-preparation check. This does not create or reset an inspection session.
+    def preflight_selected_group_inspection(
+      rule_ids = nil,
+      inspection_type = nil,
+      overlap_scope = 'all',
+      building_type = nil
+    )
+      type = normalize_inspection_type(inspection_type)
+      selection_state = selection_payload(type)
+      unless selection_state[:ok]
+        return { ok: false, preflight_error: true, message: selection_state[:message] }
+      end
+
+      selected_rule_ids = selected_inspection_rule_ids(rule_ids, type)
+      raise ArgumentError, '점검할 항목을 하나 이상 선택하세요.' if selected_rule_ids.empty?
+
+      rm_modeling_overlap = selected_rule_ids.include?('rm_modeling_overlap')
+      door_contact = selected_rule_ids.include?('door_contact')
+      if rm_modeling_overlap
+        raise ArgumentError, 'Modeling과 겹침 검사는 RM 검사에서만 사용할 수 있습니다.' unless type == 'rm'
+        unless valid_bounding_box_target?(@modeling_target, Sketchup.active_model)
+          raise ArgumentError, 'Modeling과 겹침 검사에는 Modeling Group을 지정하세요.'
+        end
+      end
+      if door_contact && type != 'rm'
+        raise ArgumentError, 'Door 검사는 RM 검사에서만 사용할 수 있습니다.'
+      end
+      if type == 'unused' && selected_rule_ids != ['unused_items']
+        raise ArgumentError, '미사용 항목 확인 규칙을 확인할 수 없습니다.'
+      end
+      if type == 'bounding_box' && selected_rule_ids.include?('bounding_box_model_bounds') &&
+         !valid_bounding_box_target?(@modeling_target, Sketchup.active_model)
+        raise ArgumentError, 'Bounds 일치 검사에는 Modeling Group을 지정하세요.'
+      end
+
+      tag_check = type != 'bounding_box' && selected_rule_ids.include?('tag')
+      building_type = normalize_building_type(building_type) if rm_modeling_overlap || door_contact || tag_check
+      model = Sketchup.active_model
+      roots = []
+      if type == 'modeling' || type == 'rm'
+        target = target_for(type)
+        roots << [target[:entity], Array(target[:ancestor_path])]
+        if rm_modeling_overlap
+          roots << [@modeling_target[:entity], Array(@modeling_target[:ancestor_path])]
+        end
+      end
+      preparation = if roots.empty?
+                      {
+                        required: false, requires_unique: false, requires_normalization: false,
+                        candidate_group_count: 0, candidate_groups: [], counts_exact: true
+                      }
+                    else
+                      @inspector.preflight_inspection_preparation(roots)
+                    end
+      unless preparation.is_a?(Hash) && [true, false].include?(preparation[:required]) &&
+             preparation[:candidate_groups].is_a?(Array)
+        raise '검사 준비 사전 확인 결과가 올바르지 않습니다.'
+      end
+
+      {
+        ok: true,
+        preflight: preparation,
+        inspection_type: type,
+        overlap_scope: normalize_overlap_scope(overlap_scope),
+        building_type: building_type,
+        selected_rule_ids: selected_rule_ids,
+        root: selection_state[:selection],
+        target_signature: {
+          model_identity: model.object_id,
+          roots: roots.map do |group, ancestor_path|
+            {
+              entity_identity: group.object_id,
+              entity_id: entity_identifier(group),
+              ancestor_identities: ancestor_path.map(&:object_id)
+            }
+          end
+        }
+      }
+    rescue LoadError, StandardError => e
+      { ok: false, preflight_error: true, message: "검사 준비 사전 확인 오류: #{e.message}" }
+    end
+
     def start_selected_group_inspection(
       rule_ids = nil,
       inspection_type = nil,
       overlap_scope = 'all',
       building_type = nil,
-      reset_session = true
+      reset_session = true,
+      expected_preflight: nil
     )
+      if expected_preflight
+        current_preflight = preflight_selected_group_inspection(
+          rule_ids, inspection_type, overlap_scope, building_type
+        )
+        return current_preflight unless current_preflight[:ok]
+
+        unless preflight_snapshot_matches?(expected_preflight, current_preflight)
+          return current_preflight.merge(
+            ok: false,
+            preflight_changed: true,
+            message: '검사 준비 대상 또는 상태가 변경되었습니다. 다시 확인하세요.'
+          )
+        end
+      end
+
       @inspection_type = normalize_inspection_type(inspection_type)
       @overlap_scope = normalize_overlap_scope(overlap_scope)
       @inspected_root = nil
@@ -247,11 +345,7 @@ module SeoulSpaceVerify
       selection_state = selection_payload(@inspection_type)
       return selection_state unless selection_state[:ok]
 
-      selected_rule_ids = if rule_ids.nil?
-                            inspection_rule_definitions.keys.map(&:to_s) - %w[rm_modeling_overlap door_contact tag]
-                          else
-                            Array(rule_ids).map(&:to_s).reject(&:empty?)
-                          end
+      selected_rule_ids = selected_inspection_rule_ids(rule_ids, @inspection_type)
       return selection_error('점검할 항목을 하나 이상 선택하세요.') if selected_rule_ids.empty?
       clear_inspection_session if reset_session == true || reset_session.to_s == 'true'
       if @inspection_type == 'unused'
@@ -1503,9 +1597,25 @@ module SeoulSpaceVerify
       }
     end
 
-    def inspection_rule_definitions
-      return UnusedItemsInspector::RULE_DEFINITIONS if @inspection_type == 'unused'
-      return BoundingBoxInspector::RULE_DEFINITIONS if @inspection_type == 'bounding_box'
+    def selected_inspection_rule_ids(rule_ids, type)
+      if rule_ids.nil?
+        inspection_rule_definitions(type).keys.map(&:to_s) - %w[rm_modeling_overlap door_contact tag]
+      else
+        Array(rule_ids).map(&:to_s).reject(&:empty?)
+      end
+    end
+
+    def preflight_snapshot_matches?(expected, current)
+      return false unless expected.is_a?(Hash)
+
+      %i[inspection_type overlap_scope building_type selected_rule_ids target_signature preflight].all? do |key|
+        expected[key] == current[key]
+      end
+    end
+
+    def inspection_rule_definitions(type = @inspection_type)
+      return UnusedItemsInspector::RULE_DEFINITIONS if type == 'unused'
+      return BoundingBoxInspector::RULE_DEFINITIONS if type == 'bounding_box'
 
       ModelingInspector::RULE_DEFINITIONS
     end

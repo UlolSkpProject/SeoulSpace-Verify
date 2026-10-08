@@ -207,6 +207,27 @@ class ApplicationTest < Minitest::Test
       session
     end
   end
+  class FakePreflightInspector < FakeIncrementalInspector
+    attr_accessor :preflight_result, :preflight_exception
+    attr_reader :preflight_roots, :preflight_call_count, :begin_call_count
+
+    def preflight_inspection_preparation(roots)
+      @preflight_call_count = @preflight_call_count.to_i + 1
+      @preflight_roots = roots
+      raise preflight_exception if preflight_exception
+
+      preflight_result || {
+        required: false, requires_unique: false, requires_normalization: false,
+        candidate_group_count: 0, candidate_groups: [], counts_exact: true
+      }
+    end
+
+    def begin_inspection(*arguments, **options)
+      @begin_call_count = @begin_call_count.to_i + 1
+      super
+    end
+  end
+
   FakeMaterialService = Struct.new(:removed_count) do
     attr_reader :last_root, :last_entity, :last_entity_id
 
@@ -1343,6 +1364,202 @@ class ApplicationTest < Minitest::Test
     service = application.send(:material_service)
 
     assert_instance_of SeoulSpaceVerify::ModelingMaterialService, service
+  end
+
+  def test_application_preflight_uses_selected_modeling_group_without_starting_inspection
+    session = FakeInspectionSession.new([], 0, 0, 1)
+    inspector = FakePreflightInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    modeling = FakeEntity.new(typename: 'Group', name: 'Modeling', persistent_id: 110)
+    model = FakeModel.new([modeling])
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', modeling)
+    model.selection = []
+
+    result = application.preflight_selected_group_inspection(['material'], 'modeling', 'visible')
+
+    assert result[:ok], result[:message]
+    refute result[:preflight][:required]
+    assert_equal 'modeling', result[:inspection_type]
+    assert_equal 'visible', result[:overlap_scope]
+    assert_equal ['material'], result[:selected_rule_ids]
+    assert_equal [[modeling, []]], inspector.preflight_roots
+    assert_equal 1, inspector.preflight_call_count
+    assert_nil inspector.begin_call_count
+    assert_empty model.operations
+    refute application.advance_modeling_inspection[:ok]
+  end
+
+  def test_application_preflight_includes_both_rm_and_modeling_for_overlap
+    inspector = FakePreflightInspector.new(FakeInspectionSession.new([], 0, 0, 1))
+    application = SeoulSpaceVerify::Application.new(inspector)
+    rm = FakeEntity.new(typename: 'Group', name: 'RM', persistent_id: 120)
+    modeling = FakeEntity.new(typename: 'Group', name: 'Modeling', persistent_id: 121)
+    Sketchup.active_model = FakeModel.new([rm, modeling])
+    capture_target(application, 'rm', rm)
+    capture_target(application, 'modeling', modeling)
+
+    result = application.preflight_selected_group_inspection(
+      ['rm_modeling_overlap'], 'rm', 'visible', '공공시설건물'
+    )
+
+    assert result[:ok], result[:message]
+    assert_equal [[rm, []], [modeling, []]], inspector.preflight_roots
+    assert_equal 'public', result[:building_type]
+    assert_equal 'visible', result[:overlap_scope]
+    assert_nil inspector.begin_call_count
+    assert_empty Sketchup.active_model.operations
+  end
+
+  def test_application_preflight_rm_without_overlap_uses_rm_only
+    inspector = FakePreflightInspector.new(FakeInspectionSession.new([], 0, 0, 1))
+    application = SeoulSpaceVerify::Application.new(inspector)
+    rm = FakeEntity.new(typename: 'Group', name: 'RM', persistent_id: 130)
+    Sketchup.active_model = FakeModel.new([rm])
+    capture_target(application, 'rm', rm)
+
+    result = application.preflight_selected_group_inspection(['material'], 'rm')
+
+    assert result[:ok]
+    assert_equal [[rm, []]], inspector.preflight_roots
+    assert_nil inspector.begin_call_count
+  end
+
+  def test_application_preflight_does_not_prepare_bounding_box_or_unused_items
+    inspector = FakePreflightInspector.new(FakeInspectionSession.new([], 0, 0, 1))
+    application = SeoulSpaceVerify::Application.new(inspector)
+    bounding_box = FakeEntity.new(typename: 'Group', name: 'BoundingBox', persistent_id: 140)
+    modeling = FakeEntity.new(typename: 'Group', name: 'Modeling', persistent_id: 141)
+    model = FakeModel.new([bounding_box, modeling])
+    Sketchup.active_model = model
+    capture_target(application, 'bounding_box', bounding_box)
+    capture_target(application, 'modeling', modeling)
+
+    bounding_result = application.preflight_selected_group_inspection(
+      ['bounding_box_model_bounds'], 'bounding_box'
+    )
+    unused_result = application.preflight_selected_group_inspection(['unused_items'], 'unused')
+
+    assert bounding_result[:ok], bounding_result[:message]
+    assert unused_result[:ok], unused_result[:message]
+    refute bounding_result[:preflight][:required]
+    refute unused_result[:preflight][:required]
+    assert_equal [], bounding_result[:preflight][:candidate_groups]
+    assert_equal [], unused_result[:preflight][:candidate_groups]
+    assert_nil inspector.preflight_call_count
+    assert_nil inspector.begin_call_count
+    assert_empty model.operations
+  end
+
+  def test_application_preflight_error_is_distinct_and_preserves_current_session
+    session = FakeInspectionSession.new(
+      [{ ok: true, completed: true, inspection: {} }], 0, 0, 1
+    )
+    inspector = FakePreflightInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    group = FakeEntity.new(typename: 'Group', name: 'Modeling', persistent_id: 150)
+    Sketchup.active_model = FakeModel.new([group])
+    capture_target(application, 'modeling', group)
+    assert application.start_selected_group_inspection(['material'], 'modeling')[:ok]
+    inspector.preflight_exception = RuntimeError.new('cannot check shared definition')
+
+    result = application.preflight_selected_group_inspection(['material'], 'modeling')
+
+    refute result[:ok]
+    assert result[:preflight_error]
+    assert_includes result[:message], 'cannot check shared definition'
+    assert_equal 1, inspector.begin_call_count
+    refute session.cancelled?
+    assert application.advance_modeling_inspection[:completed]
+  end
+
+  def test_application_preflight_rejects_missing_overlap_reference_without_start
+    inspector = FakePreflightInspector.new(FakeInspectionSession.new([], 0, 0, 1))
+    application = SeoulSpaceVerify::Application.new(inspector)
+    rm = FakeEntity.new(typename: 'Group', name: 'RM', persistent_id: 160)
+    Sketchup.active_model = FakeModel.new([rm])
+    capture_target(application, 'rm', rm)
+
+    result = application.preflight_selected_group_inspection(['rm_modeling_overlap'], 'rm')
+
+    refute result[:ok]
+    assert result[:preflight_error]
+    assert_includes result[:message], 'Modeling Group'
+    assert_nil inspector.preflight_call_count
+    assert_nil inspector.begin_call_count
+  end
+
+  def test_application_start_rechecks_matching_preflight_and_preserves_original_api
+    session = FakeInspectionSession.new([], 2, 0, 1)
+    inspector = FakePreflightInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    group = FakeEntity.new(typename: 'Group', name: 'Modeling', persistent_id: 170)
+    model = FakeModel.new([group])
+    Sketchup.active_model = model
+    capture_target(application, 'modeling', group)
+
+    preflight = application.preflight_selected_group_inspection(['material'], 'modeling')
+    started = application.start_selected_group_inspection(
+      ['material'], 'modeling', 'all', nil, true, expected_preflight: preflight
+    )
+
+    assert started[:ok], started[:message]
+    assert_equal 2, inspector.preflight_call_count
+    assert_equal 1, inspector.begin_call_count
+    assert_same group, inspector.preflight_roots.first.first
+    assert_empty model.operations
+  end
+
+  def test_application_start_blocks_stale_preflight_without_resetting_session
+    session = FakeInspectionSession.new(
+      [{ ok: true, completed: true, inspection: {} }], 0, 0, 1
+    )
+    inspector = FakePreflightInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    group = FakeEntity.new(typename: 'Group', name: 'Modeling', persistent_id: 180)
+    Sketchup.active_model = FakeModel.new([group])
+    capture_target(application, 'modeling', group)
+    assert application.start_selected_group_inspection(['material'], 'modeling')[:ok]
+    preflight = application.preflight_selected_group_inspection(['material'], 'modeling')
+    inspector.preflight_result = {
+      required: true, requires_unique: true, requires_normalization: false,
+      candidate_group_count: 1,
+      candidate_groups: [{ entity_id: 180, path: 'Modeling', requires_unique: true }],
+      counts_exact: false
+    }
+
+    blocked = application.start_selected_group_inspection(
+      ['material'], 'modeling', 'all', nil, true, expected_preflight: preflight
+    )
+
+    refute blocked[:ok]
+    assert blocked[:preflight_changed]
+    assert blocked[:preflight][:required]
+    assert_equal 1, inspector.begin_call_count
+    refute session.cancelled?
+    assert application.advance_modeling_inspection[:completed]
+  end
+
+  def test_application_start_rejects_changed_target_after_preflight
+    session = FakeInspectionSession.new([], 0, 0, 1)
+    inspector = FakePreflightInspector.new(session)
+    application = SeoulSpaceVerify::Application.new(inspector)
+    first = FakeEntity.new(typename: 'Group', name: 'First', persistent_id: 190)
+    second = FakeEntity.new(typename: 'Group', name: 'Second', persistent_id: 191)
+    Sketchup.active_model = FakeModel.new([first, second])
+    capture_target(application, 'modeling', first)
+    preflight = application.preflight_selected_group_inspection(['material'], 'modeling')
+    capture_target(application, 'modeling', second)
+
+    blocked = application.start_selected_group_inspection(
+      ['material'], 'modeling', 'all', nil, true, expected_preflight: preflight
+    )
+
+    refute blocked[:ok]
+    assert blocked[:preflight_changed]
+    assert_equal second.persistent_id, blocked[:target_signature][:roots][0][:entity_id]
+    assert_nil inspector.begin_call_count
+    assert_empty Sketchup.active_model.operations
   end
 
   def test_incremental_inspection_start_and_advance
