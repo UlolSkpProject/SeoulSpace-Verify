@@ -1643,7 +1643,11 @@ class ModelingInspectorTest < Minitest::Test
   def test_door_contact_separates_no_room_and_three_or_more_rooms
     summaries = {
       'Door None' => { adjacent_count: 0, door_face_set_count: 0 },
-      'Door Excess' => { adjacent_count: 3, door_face_set_count: nil }
+      'Door Excess' => {
+        adjacent_count: 3,
+        adjacent_target_paths: %w[rm-path-a rm-path-b rm-path-c],
+        door_face_set_count: nil
+      }
     }
     door_inspector = Object.new
     door_inspector.define_singleton_method(:prepare) do |contexts, catalog:, building_type:|
@@ -1686,6 +1690,12 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal no_room_door.persistent_id, none_item[:entity_id]
     assert_equal 'door_contact_excess', excess_item[:code]
     assert_equal excess_room_door.persistent_id, excess_item[:entity_id]
+    assert_equal [
+      excess_item[:focus_pid_path],
+      'rm-path-a',
+      'rm-path-b',
+      'rm-path-c'
+    ], excess_item[:focus_pid_paths]
   end
 
   def test_native_door_adjacency_is_polled_and_converted_to_existing_issue
