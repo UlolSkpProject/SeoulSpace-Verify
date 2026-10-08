@@ -998,6 +998,128 @@ class InspectionUniquePreparationTest < Minitest::Test
     assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:abort]], model.events
   end
 
+  def test_preflight_without_required_changes_is_read_only
+    model = Model.new
+    solid = Group.new(1, 'Unique Solid', Definition.new(101, [Face.new(persistent_id: 11)], solid: true))
+    component_definition = Definition.new(102, [Face.new(persistent_id: 12)], solid: true)
+    component = Component.new(2, 'Component', component_definition, solid: true)
+    Component.new(3, 'Other Component', component_definition, solid: true)
+    root = root_group(model, [solid, component])
+
+    result = inspector(model).preflight_inspection_preparation([[root, []]])
+
+    refute result[:required]
+    refute result[:requires_unique]
+    refute result[:requires_normalization]
+    assert_equal 0, result[:candidate_group_count]
+    assert_empty result[:candidate_groups]
+    assert result[:counts_exact]
+    assert_equal 0, solid.make_unique_count
+    assert_equal 0, component.make_unique_count
+    assert_empty model.events
+  end
+
+  def test_preflight_reports_shared_solid_candidates_without_making_unique
+    model = Model.new
+    shared = Definition.new(200, [Face.new(persistent_id: 20)], solid: true)
+    first = Group.new(1, 'First', shared)
+    second = Group.new(2, 'Second', shared)
+    root = root_group(model, [first, second])
+    target = inspector(model)
+
+    result = target.preflight_inspection_preparation([[root, []]])
+
+    assert result[:required]
+    assert result[:requires_unique]
+    refute result[:requires_normalization]
+    assert_equal 2, result[:candidate_group_count]
+    refute result[:counts_exact] # One make_unique can remove the need for another.
+    assert_equal ['Modeling / First', 'Modeling / Second'], result[:candidate_groups].map { |item| item[:path] }
+    assert_equal %w[900.1 900.2], result[:candidate_groups].map { |item| item[:persistent_id_path] }
+    assert result[:candidate_groups].all? { |item| item[:requires_unique] && item[:solid] }
+    assert_same shared, first.definition
+    assert_same shared, second.definition
+    assert_equal [0, 0], [first.make_unique_count, second.make_unique_count]
+    assert_empty model.events
+  end
+
+  def test_preflight_shared_ancestor_marks_counts_as_non_exact
+    model = Model.new
+    nested = Group.new(3, 'Nested Solid', Definition.new(303, [Face.new(persistent_id: 33)], solid: true))
+    shared_parent = Definition.new(301, [nested], solid: false)
+    first = Group.new(4, 'First Parent', shared_parent)
+    second = Group.new(5, 'Second Parent', shared_parent)
+    root = root_group(model, [first, second])
+
+    result = inspector(model).preflight_inspection_preparation([[root, []]])
+
+    assert result[:requires_unique]
+    refute result[:counts_exact]
+    assert result[:candidate_groups].any? { |item| item[:path] == 'Modeling / First Parent' && !item[:solid] }
+    assert_same shared_parent, first.definition
+    assert_same shared_parent, second.definition
+    assert_equal [0, 0], [first.make_unique_count, second.make_unique_count]
+    assert_empty model.events
+  end
+
+  def test_preflight_detects_scale_shear_and_reflection_without_geometry_bake
+    transforms = [
+      [[2, 0, 0], [0, 0.5, 0], [0, 0, 1]],
+      [[1, 0, 0], [0.25, 1, 0], [0, 0, 1]],
+      [[-1, 0, 0], [0, 1, 0], [0, 0, 1]]
+    ]
+    transforms.each_with_index do |axes, index|
+      model = Model.new
+      face = GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+      transformation = GeometryTransformation.new(axes)
+      group = GeometryGroup.new(index + 1, "Scaled #{index}", Definition.new(500 + index,
+        GeometryEntities.new([face]), solid: true), transformation: transformation)
+      root = root_group(model, [group])
+      positions = face.vertices.map { |vertex| vertex.position.to_a }
+
+      result = scale_inspector(model).preflight_inspection_preparation([[root, []]])
+
+      assert result[:required]
+      assert result[:requires_normalization]
+      refute result[:requires_unique]
+      assert result[:counts_exact]
+      assert_equal 1, result[:candidate_group_count]
+      assert result[:candidate_groups].first[:requires_normalization]
+      assert_same transformation, group.transformation
+      assert_equal positions, face.vertices.map { |vertex| vertex.position.to_a }
+      assert_equal 0, group.make_unique_count
+      assert_empty model.events
+    end
+  end
+
+  def test_preflight_uses_both_requested_roots_and_excludes_component_ancestors
+    model = Model.new
+    rm_shared = Definition.new(601, [Face.new(persistent_id: 61)], solid: true)
+    rm_first = Group.new(1, 'RM First', rm_shared)
+    rm_second = Group.new(2, 'RM Second', rm_shared)
+    rm_root = root_group(model, [rm_first, rm_second], name: 'RM')
+
+    modeling_shared = Definition.new(602, [Face.new(persistent_id: 62)], solid: true)
+    modeling_first = Group.new(3, 'Modeling First', modeling_shared)
+    modeling_second = Group.new(4, 'Modeling Second', modeling_shared)
+    modeling_root = Group.new(901, 'Modeling', Definition.new(901,
+      [modeling_first, modeling_second], solid: false), model: model)
+    component = Component.new(10, 'Component Ancestor', Definition.new(603, [], solid: false))
+
+    result = inspector(model).preflight_inspection_preparation([
+      [rm_root, []],
+      [modeling_root, []],
+      [rm_first, [component]]
+    ])
+
+    assert result[:required]
+    assert_equal 4, result[:candidate_group_count]
+    assert_equal ['RM / RM First', 'RM / RM Second', 'Modeling / Modeling First',
+                  'Modeling / Modeling Second'], result[:candidate_groups].map { |item| item[:path] }
+    assert_equal [0, 0, 0, 0], [rm_first, rm_second, modeling_first, modeling_second].map(&:make_unique_count)
+    assert_empty model.events
+  end
+
   private
 
   def scale_inspector(model)

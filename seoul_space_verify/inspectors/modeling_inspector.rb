@@ -521,6 +521,26 @@ module SeoulSpaceVerify
       raise
     end
 
+    # Reports the current preparation candidates without modifying the SketchUp model.
+    # The shape of root_specs matches prepare_unique_inspection_group_hierarchies!.
+    # Shared definitions can change the number and identity of targets as they
+    # become unique; candidate paths/counts must not be treated as exact changes.
+    def preflight_inspection_preparation(root_specs)
+      candidates = []
+      inspection_preparation_group_roots(root_specs).each do |root, ancestor_path|
+        collect_inspection_preparation_candidates(root, Array(ancestor_path) + [root], candidates)
+      end
+
+      {
+        required: !candidates.empty?,
+        requires_unique: candidates.any? { |candidate| candidate[:requires_unique] },
+        requires_normalization: candidates.any? { |candidate| candidate[:requires_normalization] },
+        candidate_group_count: candidates.length,
+        candidate_groups: candidates,
+        counts_exact: candidates.none? { |candidate| candidate[:requires_unique] }
+      }
+    end
+
     def begin_inspection(
       root,
       ancestor_path = [],
@@ -1475,11 +1495,48 @@ module SeoulSpaceVerify
       source.to_a
     end
 
-    def prepare_unique_inspection_group_hierarchies!(root_specs, model_root)
-      roots = Array(root_specs).select do |root, ancestor_path|
+    def inspection_preparation_group_roots(root_specs)
+      Array(root_specs).select do |root, ancestor_path|
         entity_type(root) == 'Group' &&
           Array(ancestor_path).none? { |entity| entity_type(entity) == 'ComponentInstance' }
       end
+    end
+
+    def collect_inspection_preparation_candidates(group, instance_path, candidates, definition_ancestors = {})
+      state = group_hierarchy_state(group, definition_ancestors)
+      return unless state[:contains_solid]
+
+      definition = component_definition(group)
+      definition_key = component_definition_key(definition, group)
+      return if definition_ancestors[definition_key]
+
+      containers = current_group_entities(group).select { |entity| tag_container?(entity) }
+      solid_target = containers.empty? && solid?(group)
+      requires_unique = shared_group_definition?(group)
+      requires_normalization = solid_target && solid_scale_normalization_required?(group)
+      if requires_unique || requires_normalization
+        candidates << {
+          entity_id: entity_identifier(group),
+          path: instance_path.map { |entity| entity_name(entity) }.join(' / '),
+          persistent_id_path: persistent_id_path(instance_path),
+          solid: solid_target,
+          requires_unique: requires_unique,
+          requires_normalization: requires_normalization
+        }
+      end
+
+      next_ancestors = definition_ancestors.merge(definition_key => true)
+      current_group_entities(group).each do |child|
+        next unless entity_type(child) == 'Group'
+
+        collect_inspection_preparation_candidates(
+          child, instance_path + [child], candidates, next_ancestors
+        )
+      end
+    end
+
+    def prepare_unique_inspection_group_hierarchies!(root_specs, model_root)
+      roots = inspection_preparation_group_roots(root_specs)
       required = roots.any? do |root, _ancestor_path|
         state = group_hierarchy_state(root)
         state[:requires_unique] || state[:requires_normalization]
