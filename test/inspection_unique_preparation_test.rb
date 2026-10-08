@@ -206,6 +206,44 @@ class InspectionUniquePreparationTest < Minitest::Test
     end
   end
 
+  # Emulates SketchUp rebuilding a Face during transform_by_vectors.
+  class RebuiltGeometryFace < GeometryFace
+    attr_accessor :deleted
+
+    def vertices
+      raise 'reference to deleted Face' if deleted
+
+      super
+    end
+
+    def normal
+      first, second, third = vertices.first(3).map(&:position)
+      a = second - first
+      b = third - first
+      cross = [
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+      ]
+      magnitude = Math.sqrt(cross.sum { |value| value**2 })
+      GeometryPoint.new(*cross.map { |value| value / magnitude })
+    end
+
+    def plane
+      n = normal
+      p = vertices.first.position
+      [n.x, n.y, n.z, -(n.x * p.x + n.y * p.y + n.z * p.z)]
+    end
+
+    def outer_loop
+      Struct.new(:vertices).new(vertices)
+    end
+
+    def clone_geometry
+      self.class.new(vertices.map { |vertex| vertex.position.to_a })
+    end
+  end
+
   class GeometryEntities < Array
     attr_accessor :fail_transform, :after_transform
 
@@ -404,6 +442,61 @@ class InspectionUniquePreparationTest < Minitest::Test
         assert_in_delta 0, a.zip(b).sum { |x, y| x * y }, 1.0e-10
       end
     end
+  end
+
+  def test_scale_bake_requeries_faces_replaced_during_vertex_transform
+    model = Model.new
+    original_face = RebuiltGeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    entities = GeometryEntities.new([original_face])
+    entities.after_transform = lambda do
+      replacement = entities.first.clone_geometry
+      entities.first.deleted = true
+      entities.replace([replacement])
+    end
+    transformation = GeometryTransformation.new(
+      [[2, 0, 0], [0, 3, 0], [0, 0, 4]], [10, 20, 30]
+    )
+    group = GeometryGroup.new(1, 'Rebuilt', Definition.new(100, entities, solid: true),
+                              transformation: transformation)
+    original_world_points = original_face.vertices.map do |vertex|
+      vertex.position.transform(transformation).to_a
+    end
+
+    result = scale_inspector(model).inspect(root_group(model, [group]), [], ['solid_leaf'])
+
+    assert result[:ok]
+    assert original_face.deleted
+    assert_raises(RuntimeError) { original_face.plane }
+    refute_same original_face, entities.first
+    actual_world_points = entities.first.vertices.map do |vertex|
+      vertex.position.transform(group.transformation).to_a
+    end
+    original_world_points.zip(actual_world_points).each do |expected, actual|
+      expected.zip(actual).each { |a, b| assert_in_delta a, b, 1.0e-8 }
+    end
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:commit]], model.events
+  end
+
+  def test_scale_bake_still_rejects_rebuilt_faces_with_reversed_normals
+    model = Model.new
+    face = RebuiltGeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    entities = GeometryEntities.new([face])
+    entities.after_transform = lambda do
+      replacement = entities.first.clone_geometry
+      replacement.vertices.reverse!
+      entities.first.deleted = true
+      entities.replace([replacement])
+    end
+    transformation = GeometryTransformation.new([[2, 0, 0], [0, 3, 0], [0, 0, 4]])
+    group = GeometryGroup.new(1, 'Reversed', Definition.new(100, entities, solid: true),
+                              transformation: transformation)
+
+    error = assert_raises(RuntimeError) do
+      scale_inspector(model).begin_inspection(root_group(model, [group]), [], ['solid_leaf'])
+    end
+
+    assert_includes error.message, 'Face 형상 또는 방향이 변경되었습니다'
+    assert_equal [[:start, 'Prepare Unique Inspection Solid Groups', true], [:abort]], model.events
   end
 
   def test_shared_scaled_groups_are_unique_before_scale_bake

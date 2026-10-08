@@ -1624,17 +1624,13 @@ module SeoulSpaceVerify
       vertices = geometry.flat_map do |entity|
         entity.respond_to?(:vertices) ? entity.vertices : []
       end.uniq
-      original_normals = geometry.filter_map do |entity|
-        next unless entity_type(entity) == 'Face' && entity.respond_to?(:plane) && entity.respond_to?(:normal)
-
-        [entity, WorldFaceGeometry.world_plane(entity, old_transformation)[:normal]]
-      end
+      original_faces = scale_world_face_data(geometry, old_transformation)
       raise 'Solid Group Scale 정규화 오류: 이동할 정점이 없습니다.' if vertices.empty?
       unless entities.respond_to?(:transform_by_vectors) && group.respond_to?(:transformation=)
         raise 'Solid Group Scale 정규화 오류: Geometry 변환을 지원하지 않습니다.'
       end
 
-      original_world_points = vertices.map { |vertex| vertex.position.transform(old_transformation) }
+      original_world_points = vertices.map { |vertex| vertex.position.transform(old_transformation).to_a }.sort
       vectors = vertices.map do |vertex|
         position = vertex.position
         position.transform(bake) - position
@@ -1645,16 +1641,42 @@ module SeoulSpaceVerify
       unless group.manifold?
         raise 'Solid Group Scale 정규화 오류: 정규화 후 Solid 상태가 손상되었습니다.'
       end
-      vertices.zip(original_world_points).each do |vertex, original_world_point|
-        current_world_point = vertex.position.transform(new_transformation)
-        unless current_world_point.distance(original_world_point) <= SCALE_GEOMETRY_TOLERANCE_INCHES
-          raise 'Solid Group Scale 정규화 오류: 정규화 후 월드 정점 위치가 변경되었습니다.'
-        end
+      # SketchUp may replace Faces and Vertices during transform_by_vectors.
+      # Requery current geometry instead of using pre-bake entity references.
+      current_geometry = current_group_entities(group)
+      current_vertices = current_geometry.flat_map do |entity|
+        entity.respond_to?(:vertices) ? entity.vertices : []
+      end.uniq
+      current_world_points = current_vertices.map do |vertex|
+        vertex.position.transform(new_transformation).to_a
+      end.sort
+      unless scale_world_points_match?(original_world_points, current_world_points)
+        raise 'Solid Group Scale 정규화 오류: 정규화 후 월드 정점 위치가 변경되었습니다.'
       end
-      original_normals.each do |face, normal|
-        current_normal = WorldFaceGeometry.world_plane(face, new_transformation)[:normal]
-        unless scale_vector_dot(normal, current_normal) >= 1.0 - SCALE_NORMALIZATION_TOLERANCE
-          raise 'Solid Group Scale 정규화 오류: 정규화 후 Face 방향이 변경되었습니다.'
+
+      current_faces = scale_world_face_data(current_geometry, new_transformation)
+      unless original_faces.length == current_faces.length &&
+             original_faces.zip(current_faces).all? do |(old_points, old_normal), (new_points, new_normal)|
+               scale_world_points_match?(old_points, new_points) &&
+                 scale_vector_dot(old_normal, new_normal) >= 1.0 - SCALE_NORMALIZATION_TOLERANCE
+             end
+        raise 'Solid Group Scale 정규화 오류: 정규화 후 Face 형상 또는 방향이 변경되었습니다.'
+      end
+    end
+
+    def scale_world_face_data(geometry, transformation)
+      geometry.filter_map do |face|
+        next unless entity_type(face) == 'Face' && face.respond_to?(:plane) && face.respond_to?(:normal)
+
+        points = face.vertices.map { |vertex| vertex.position.transform(transformation).to_a }.sort
+        [points, WorldFaceGeometry.world_plane(face, transformation)[:normal]]
+      end.sort_by(&:first)
+    end
+
+    def scale_world_points_match?(original, current)
+      original.length == current.length && original.zip(current).all? do |first, second|
+        first.zip(second).all? do |a, b|
+          (a - b).abs <= SCALE_GEOMETRY_TOLERANCE_INCHES
         end
       end
     end
