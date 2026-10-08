@@ -409,7 +409,7 @@ class ModelingInspectorTest < Minitest::Test
   def test_rule_titles_and_descriptions_match_inspection_card_copy
     definitions = SeoulSpaceVerify::ModelingInspector::RULE_DEFINITIONS
 
-    assert_equal %i[solid_leaf material edge tag door_contact reversed_face solid_overlap rm_modeling_overlap],
+    assert_equal %i[solid_leaf material edge tag reversed_face solid_overlap door_contact rm_modeling_overlap],
                  definitions.keys
     assert_equal ['Solid여부 확인', ''], definitions.fetch(:solid_leaf).values_at(:title, :description)
     assert_equal ['재질 검사', 'Face와 Group에 적용된 재질 확인'],
@@ -425,6 +425,26 @@ class ModelingInspectorTest < Minitest::Test
                  definitions.fetch(:rm_modeling_overlap).values_at(:title, :description)
     assert_equal ['Door 검사', 'Door가 접하는 RM 개수 확인'],
                  definitions.fetch(:door_contact).values_at(:title, :description)
+  end
+
+  def test_door_inspection_step_follows_solid_overlap
+    session = SeoulSpaceVerify::ModelingInspector::InspectionSession.new(
+      Object.new,
+      nil,
+      [],
+      [],
+      [],
+      %i[door_contact reversed_face solid_overlap rm_modeling_overlap],
+      { solid_overlap: 'solid_overlap', rm_modeling_overlap: 'modeling_rm' },
+      { solid_overlap: 0, rm_modeling_overlap: 0 },
+      false,
+      0,
+      true,
+      0
+    )
+
+    assert_equal %i[reversed_face solid_overlap door_contact rm_modeling_overlap],
+                 session.instance_variable_get(:@steps).map { |step| step[:rule_id] }
   end
 
   def test_tag_rule_accepts_recommended_depth_two_tag_without_catalog

@@ -97,7 +97,6 @@ module SeoulSpaceVerify
           publish: true,
           action: -> { inspector.send(:inspect_tag_contexts, tag_contexts) }
         } if enabled_rule_ids.include?(:tag)
-        @steps.concat(door_adjacency_steps(door_adjacency_entries)) if enabled_rule_ids.include?(:door_contact)
         if enabled_rule_ids.include?(:reversed_face)
           raise 'Native Face 방향 검사를 준비하지 못했습니다.' unless native_orientation
 
@@ -112,6 +111,7 @@ module SeoulSpaceVerify
             native_pair_counts.fetch(:solid_overlap, 0)
           )
         end
+        @steps.concat(door_adjacency_steps(door_adjacency_entries)) if enabled_rule_ids.include?(:door_contact)
         if enabled_rule_ids.include?(:rm_modeling_overlap)
           raise 'Native Modeling-RM Overlap 검사를 준비하지 못했습니다.' unless native_overlap_types[:rm_modeling_overlap]
 
@@ -357,10 +357,6 @@ module SeoulSpaceVerify
         title: '태그 확인',
         description: ''
       },
-      door_contact: {
-        title: 'Door 검사',
-        description: 'Door가 접하는 RM 개수 확인'
-      },
       reversed_face: {
         title: 'Face 방향 검사',
         description: 'Reversed Face 확인'
@@ -368,6 +364,10 @@ module SeoulSpaceVerify
       solid_overlap: {
         title: 'Solid 겹침 검사',
         description: ''
+      },
+      door_contact: {
+        title: 'Door 검사',
+        description: 'Door가 접하는 RM 개수 확인'
       },
       rm_modeling_overlap: {
         title: 'Modeling과 겹침 검사',
