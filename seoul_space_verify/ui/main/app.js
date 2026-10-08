@@ -1358,6 +1358,16 @@
     var pairPaths = Array.isArray(issue.focus_pid_paths)
       ? issue.focus_pid_paths.filter(Boolean)
       : [];
+    if (issue.code === 'door_contact_excess' && pairPaths.length > 1) {
+      return {
+        visible_paths: pairPaths,
+        hide_others: true,
+        active_path: 'keep',
+        view: 'iso',
+        zoom: 'extents',
+        projection: 'parallel'
+      };
+    }
     if (pairPaths.length > 1) {
       return {
         visible_paths: pairPaths,
@@ -1414,6 +1424,7 @@
   }
 
   function focusTitleForIssue(issue) {
+    if (issue.code === 'door_contact_excess') return '클릭하여 해당 Door와 접하는 RM만 표시';
     if (issue.code.indexOf('door_contact_') === 0) return '클릭하여 해당 Door가 속한 층만 표시';
     if (issue.code === 'reversed_face') return '클릭하여 해당 Solid를 표시하고 뒤집힌 Face 선택';
     if (issue.code === 'solid_overlap' || issue.code.indexOf('rm_modeling_overlap_') === 0) {
