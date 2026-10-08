@@ -527,7 +527,9 @@ module SeoulSpaceVerify
     # become unique; candidate paths/counts must not be treated as exact changes.
     def preflight_inspection_preparation(root_specs)
       candidates = []
-      inspection_preparation_group_roots(root_specs).each do |root, ancestor_path|
+      inspection_preparation_group_roots(root_specs).uniq do |root, ancestor_path|
+        [root.object_id, Array(ancestor_path).map(&:object_id)]
+      end.each do |root, ancestor_path|
         collect_inspection_preparation_candidates(root, Array(ancestor_path) + [root], candidates)
       end
 

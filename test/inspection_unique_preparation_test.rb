@@ -1120,6 +1120,31 @@ class InspectionUniquePreparationTest < Minitest::Test
     assert_empty model.events
   end
 
+  def test_preflight_deduplicates_identical_roots_for_scale_normalization_count
+    model = Model.new
+    face = GeometryFace.new([[0, 0, 0], [1, 0, 0], [0, 1, 0]])
+    transform = GeometryTransformation.new([[2, 0, 0], [0, 1, 0], [0, 0, 1]])
+    scaled = GeometryGroup.new(
+      10, 'Scaled', Definition.new(110, GeometryEntities.new([face]), solid: true),
+      transformation: transform
+    )
+    root = root_group(model, [scaled], name: 'Shared Selection')
+    before = face.vertices.map { |vertex| vertex.position.to_a }
+
+    result = scale_inspector(model).preflight_inspection_preparation([[root, []], [root, []]])
+
+    assert result[:required]
+    assert result[:requires_normalization]
+    refute result[:requires_unique]
+    assert result[:counts_exact]
+    assert_equal 1, result[:candidate_group_count]
+    assert_equal ['Shared Selection / Scaled'], result[:candidate_groups].map { |item| item[:path] }
+    assert_equal ['900.10'], result[:candidate_groups].map { |item| item[:persistent_id_path] }
+    assert_same transform, scaled.transformation
+    assert_equal before, face.vertices.map { |vertex| vertex.position.to_a }
+    assert_empty model.events
+  end
+
   private
 
   def scale_inspector(model)
