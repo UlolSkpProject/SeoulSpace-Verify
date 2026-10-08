@@ -1925,14 +1925,15 @@ module SeoulSpaceVerify
 
         value = result_table.fetch(key.to_s)
         contact_count = (value[:adjacent_count] || value['adjacent_count']).to_i
+        target_keys = Array(value[:adjacent_target_keys] || value['adjacent_target_keys']).map(&:to_s)
         group = entry.dig(:context, :group)
         summary = {
           adjacent_count: contact_count,
+          adjacent_target_paths: target_keys,
           door_face_set_count: nil,
           repairable: repairable_lookup[entity_identifier(group).to_s] == true
         }
         if contact_count == 1
-          target_keys = Array(value[:adjacent_target_keys] || value['adjacent_target_keys']).map(&:to_s)
           targets = target_keys.filter_map { |target_key| targets_by_key[target_key] }
           raise "Native adjacency target is missing for #{key}." unless targets.length == 1
 
@@ -1965,6 +1966,12 @@ module SeoulSpaceVerify
                       else
                         ['door_contact_excess', "Door(#{entity_name(group)})가 RM #{contact_count}개와 접하고 있습니다."]
                       end
+      focus_paths = if code == 'door_contact_excess'
+                      [
+                        persistent_id_path(context[:instance_path]),
+                        *Array(summary[:adjacent_target_paths]).map(&:to_s)
+                      ].reject(&:empty?).uniq
+                    end
       add_issue(
         :door_contact,
         code,
@@ -1972,6 +1979,7 @@ module SeoulSpaceVerify
         context[:path],
         message,
         focus_path: context[:instance_path],
+        focus_paths: focus_paths,
         display_path: context[:path].join(' / '),
         repairable: contact_count < 2 && summary[:repairable] == true
       )
@@ -2976,6 +2984,7 @@ module SeoulSpaceVerify
       owner_path,
       message,
       focus_path: nil,
+      focus_paths: nil,
       display_path: nil,
       tag_badges: nil,
       placements: nil,
@@ -3010,6 +3019,7 @@ module SeoulSpaceVerify
         message: message,
         focus_pid_path: persistent_id_path(focus_path)
       }
+      item[:focus_pid_paths] = Array(focus_paths).compact unless Array(focus_paths).compact.empty?
       item[:tag_badges] = tag_badges if tag_badges && !tag_badges.empty?
       item[:repairable] = repairable unless repairable.nil?
       attach_placements(item, placements)
