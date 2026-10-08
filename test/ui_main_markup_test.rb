@@ -302,6 +302,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "if (issue.code === 'tag_conflict') return 'siblings';"
     assert_includes script, "if (issue.code === 'tag_merge_available') return 'children';"
     assert_includes script, "return 'children';"
+    assert_includes script, "String(issue.message || '') === '태그가 없습니다.'"
+    refute_includes script, "String(issue.message || '').indexOf('권장 위치인')"
     assert_includes script, "return 'missing_children';"
     assert_includes script, 'function openTagTreeModal(row)'
     assert_includes script, 'function closeTagTreeModal()'

@@ -1445,7 +1445,7 @@
       return 'children';
     }
     if (issue.code === 'tag_missing' &&
-        String(issue.message || '').indexOf('권장 위치인') !== -1) {
+        String(issue.message || '') === '태그가 없습니다.') {
       return 'missing_children';
     }
     return 'path';

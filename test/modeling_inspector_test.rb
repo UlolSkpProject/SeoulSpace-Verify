@@ -792,6 +792,35 @@ class ModelingInspectorTest < Minitest::Test
     assert_includes conflict_check[:items].first[:message], 'F01F01_IS_DR'
   end
 
+  def test_missing_tag_message_is_short_and_catalog_guidance_is_present
+    category = group('벽', entities: [])
+    floor = group('지상1층', entities: [category])
+    root = group('Modeling', entities: [floor])
+
+    result = inspector_with_tag_catalog(format_only_tag_catalog).inspect(
+      root, [], ['tag'], 'modeling', 'all', nil, [], 'subway'
+    )
+    checks = result[:rules].first[:checks].to_h { |check| [check[:id], check] }
+
+    assert_equal '태그가 없습니다.', checks.fetch('tag_missing')[:items].first[:message]
+    assert_equal 'tag_catalog.json 파일을 읽고 해석할 수 있는지 확인합니다. TagHelper에서 xlsx파일을 로드하세요',
+                 checks.fetch('tag_catalog_error')[:description]
+  end
+
+  def test_rm_modeling_overlap_message_uses_short_element_names
+    rm = group('Door RM', entities: [], solid: true)
+    modeling = group('Structure', entities: [], solid: true)
+    first = { group: rm, path: ['RM', 'Door RM'], instance_path: [rm] }
+    second = { group: modeling, path: ['Modeling', 'Structure'],
+               instance_path: [modeling], rm_modeling_obstacle_kind: :structure }
+
+    @inspector.instance_variable_set(:@rules, @inspector.send(:build_rules))
+    @inspector.send(:add_rm_modeling_overlap_issue, first, second, :door, :error)
+    result = @inspector.send(:rule_result, :rm_modeling_overlap)
+
+    assert_equal '문 RM가 구조와 겹칩니다.', result[:items].first[:message]
+  end
+
   def test_tag_rule_reports_missing_depth_two_group
     floor_without_category = group('지상1층', entities: [])
     root = group('Modeling', entities: [floor_without_category])
@@ -921,7 +950,7 @@ class ModelingInspectorTest < Minitest::Test
     non_solid_issue = solid_checks.fetch('non_solid_leaf')[:items].first
     assert_equal [root, leaf, component].map(&:persistent_id).join('.'),
                  non_solid_issue[:focus_pid_path]
-    assert_equal '말단 Entity가 Solid가 아닙니다.', non_solid_issue[:message]
+    assert_equal 'Solid가 아닙니다.', non_solid_issue[:message]
 
     material_items = rules.fetch('material')[:checks].flat_map { |check| check[:items] }
     front_issue = material_items.find { |item| item[:code] == 'unpainted_front_face' }
@@ -1324,7 +1353,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'Modeling / Owner / Window', issue[:path]
     assert_equal [root, owner, component].map(&:persistent_id).join('.'),
                  issue[:focus_pid_path]
-    assert_equal '말단 Entity가 Solid가 아닙니다.', issue[:message]
+    assert_equal 'Solid가 아닙니다.', issue[:message]
   end
 
   def test_solid_group_and_solid_component_instance_are_both_allowed_as_terminals
@@ -1697,7 +1726,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 'door_contact', rule[:id]
     assert_equal 'warning', check[:severity]
     assert_equal 'door_contact_one_rm_one_face_set', check[:items].first[:code]
-    assert_equal 'Door(Door 확인)가 RM 1개와 한 Face 세트에서 접하고 있습니다.', check[:items].first[:message]
+    assert_equal 'Door(Door 확인)가 RM 1개와 한 영역에서 접하고 있습니다.', check[:items].first[:message]
     assert_equal invalid_door.persistent_id, check[:items].first[:entity_id]
     assert prepared_contexts.all? { |context| context[:group].typename == 'Group' }
   end
@@ -1823,6 +1852,7 @@ class ModelingInspectorTest < Minitest::Test
     assert completed[:completed]
     assert_equal %i[start clear], calls
     assert_equal 'door_contact_one_rm_multiple_face_sets', item[:code]
+    assert_equal 'Door(Door 확인)가 RM 1개와 2곳에서 접하고 있습니다.', item[:message]
     assert_equal invalid_door.persistent_id, item[:entity_id]
     assert item[:repairable]
     assert_equal [invalid_door.persistent_id], check[:repairable_entity_ids]
@@ -1947,6 +1977,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal 1, completed[:stage_total]
     assert_equal 1.0, completed[:rule_progress]
     assert_equal 1, completed[:inspection][:rules].first[:count]
+    assert_equal '두 요소가 겹칩니다.', completed[:inspection][:rules].first[:items].first[:message]
     assert_equal [:load, :start, :verify_begin, :verify, :verify_end, :release], calls.map(&:first)
     record = inspector.overlap_record(paths.reverse, 'modeling')
     assert_equal 0.001, record[:volume]

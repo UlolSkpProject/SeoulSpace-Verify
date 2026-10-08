@@ -440,7 +440,7 @@ module SeoulSpaceVerify
     TAG_CHECK_DEFINITIONS = {
       tag_catalog_error: {
         title: '태그 카탈로그 오류',
-        description: 'tag_catalog.json 파일을 읽고 해석할 수 있는지 확인합니다.'
+        description: 'tag_catalog.json 파일을 읽고 해석할 수 있는지 확인합니다. TagHelper에서 xlsx파일을 로드하세요'
       },
       tag_invalid: {
         title: '유효하지 않은 태그',
@@ -1309,7 +1309,7 @@ module SeoulSpaceVerify
       rules[:door_contact][:checks] = [
         {
           id: 'door_contact_one_rm_one_face_set',
-          title: 'RM 1개 · Face 세트 1개',
+          title: 'RM 1개 · 접촉 영역 1곳',
           description: '',
           severity: 'warning',
           count: 0,
@@ -1320,7 +1320,7 @@ module SeoulSpaceVerify
         },
         {
           id: 'door_contact_one_rm_multiple_face_sets',
-          title: 'RM 1개 · Face 세트 2개 이상',
+          title: 'RM 1개 · 접촉 영역 2곳 이상',
           description: '',
           severity: 'warning',
           count: 0,
@@ -2496,12 +2496,12 @@ module SeoulSpaceVerify
                       elsif contact_count == 1 && face_set_count <= 1
                         [
                           'door_contact_one_rm_one_face_set',
-                          "Door(#{entity_name(group)})가 RM 1개와 한 Face 세트에서 접하고 있습니다."
+                          "Door(#{entity_name(group)})가 RM 1개와 한 영역에서 접하고 있습니다."
                         ]
                       elsif contact_count == 1
                         [
                           'door_contact_one_rm_multiple_face_sets',
-                          "Door(#{entity_name(group)})가 동일한 RM 1개와 Face 세트 #{face_set_count}개에서 접하고 있습니다."
+                          "Door(#{entity_name(group)})가 RM 1개와 #{face_set_count}곳에서 접하고 있습니다."
                         ]
                       else
                         ['door_contact_excess', "Door(#{entity_name(group)})가 RM #{contact_count}개와 접하고 있습니다."]
@@ -2605,7 +2605,7 @@ module SeoulSpaceVerify
         'solid_overlap',
         first,
         second,
-        '두 Solid Entity가 체적으로 겹칩니다.'
+        '두 요소가 겹칩니다.'
       )
     end
 
@@ -2639,7 +2639,7 @@ module SeoulSpaceVerify
         "rm_modeling_overlap_#{severity}",
         rm_context,
         modeling_context,
-        "#{label} Solid가 #{modeling_label} Modeling Solid와 체적으로 겹칩니다.",
+        "#{label}가 #{modeling_label}와 겹칩니다.",
         severity: severity
       )
     end
@@ -3141,7 +3141,7 @@ module SeoulSpaceVerify
         add_tag_issue(
           'tag_missing',
           parent,
-          "권장 위치인 #{recommended_group_label}에 태그가 없습니다."
+          '태그가 없습니다.'
         )
         return
       end
@@ -3394,7 +3394,7 @@ module SeoulSpaceVerify
         'non_solid_leaf',
         group,
         owner_path,
-        '말단 Entity가 Solid가 아닙니다.',
+        'Solid가 아닙니다.',
         focus_path: context[:instance_path],
         placements: context[:definition_placements]
       )
