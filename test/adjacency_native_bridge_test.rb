@@ -9,8 +9,10 @@ class AdjacencyNativeBridgeTest < Minitest::Test
   Loop = Struct.new(:vertices)
 
   Normal = Struct.new(:x, :y, :z) do
-    def transform(_transformation)
-      self
+    def transform(transformation)
+      return self unless transformation.respond_to?(:transform_vector)
+
+      transformation.transform_vector(self)
     end
 
     def normalize!
@@ -60,6 +62,20 @@ class AdjacencyNativeBridgeTest < Minitest::Test
     end
   end
 
+  class ScaleTransformation
+    def initialize(x_scale, y_scale, z_scale)
+      @scales = [x_scale, y_scale, z_scale]
+    end
+
+    def *(point)
+      Point.new(point.x * @scales[0], point.y * @scales[1], point.z * @scales[2])
+    end
+
+    def transform_vector(vector)
+      Normal.new(vector.x * @scales[0], vector.y * @scales[1], vector.z * @scales[2])
+    end
+  end
+
   def test_batch_contains_world_face_geometry_without_aabb
     points = [
       Point.new(1, 0, 0),
@@ -102,5 +118,43 @@ class AdjacencyNativeBridgeTest < Minitest::Test
     assert_equal face_size, 56 + outer_count * 24 + triangle_count * 72
     assert_equal record_size, 32 + key_padding + face_size
     assert_equal buffer.bytesize, 8 + record_size
+  end
+
+  def test_batch_rebuilds_world_normal_after_non_uniform_scale
+    points = [
+      Point.new(0, 0, 0),
+      Point.new(1, 0, 1),
+      Point.new(0, 1, 1)
+    ]
+    face = Face.new(
+      88,
+      Loop.new(points.map { |point| Vertex.new(point) }),
+      Normal.new(-1, -1, 1),
+      Mesh.new(points, [[1, 2, 3]])
+    )
+    entry = {
+      kind: :door,
+      context: {
+        persistent_id_path: '30.40',
+        group: Group.new(Definition.new([face])),
+        transformation: ScaleTransformation.new(2.0, 1.0, 0.5)
+      }
+    }
+
+    buffer = SeoulSpaceVerify::AdjacencyNativeBridge.batch([entry])
+    _solid_count, _record_size, key_size = buffer.unpack('Q<3')
+    face_offset = 40 + ((key_size + 7) & ~7)
+    normal = buffer.byteslice(face_offset + 32, 24).unpack('E3')
+    first_edge = [2.0, 0.0, 0.5]
+    second_edge = [0.0, 1.0, 0.5]
+
+    assert_in_delta 0.0, dot(normal, first_edge), 1.0e-12
+    assert_in_delta 0.0, dot(normal, second_edge), 1.0e-12
+  end
+
+  private
+
+  def dot(first, second)
+    (first[0] * second[0]) + (first[1] * second[1]) + (first[2] * second[2])
   end
 end

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative '../bridges/adjacency_native_bridge'
+require_relative '../services/world_face_geometry'
 
 module SeoulSpaceVerify
   class RmDoorAdjacencyInspector
@@ -9,7 +10,6 @@ module SeoulSpaceVerify
     IMPERIAL_REPAIR_LIMIT_INCHES = 0.1
     METRIC_REPAIR_LIMIT_INCHES = 1.0 / 25.4
     METRIC_LENGTH_UNITS = [2, 3, 4].freeze
-
     def initialize(native_bridge = AdjacencyNativeBridge, model_provider: nil)
       @native_bridge = native_bridge
       @model_provider = model_provider || lambda do
@@ -267,6 +267,11 @@ module SeoulSpaceVerify
           best_repair_option(door, room, base_tolerance, repair_limit)
         end
         selected = select_repair_options(options, needed)
+        selected.each do |plan|
+          plan[:initial_adjacent_count] = current_count
+          plan[:validation_rooms] = rooms
+          plan[:base_tolerance] = base_tolerance
+        end
         plans.concat(selected)
       end
       [plans, skipped_locked]
@@ -341,11 +346,43 @@ module SeoulSpaceVerify
     end
 
     def validate_repaired_doors!(plans)
-      Array(plans).map { |plan| plan.dig(:door, :context, :group) }.uniq.each do |group|
-        next unless group.respond_to?(:manifold?)
+      Array(plans).group_by { |plan| plan.dig(:door, :context, :group) }.each do |group, door_plans|
+        if group.respond_to?(:manifold?)
+          raise '자동 수정 후 Door가 Solid가 아닙니다.' unless group.manifold?
+        end
 
-        raise '자동 수정 후 Door가 Solid가 아닙니다.' unless group.manifold?
+        validation_plan = door_plans.find { |plan| plan.key?(:initial_adjacent_count) }
+        next unless validation_plan
+
+        current_count = fresh_adjacent_count(
+          validation_plan[:door],
+          validation_plan[:validation_rooms],
+          validation_plan[:base_tolerance]
+        )
+        next if current_count > validation_plan[:initial_adjacent_count].to_i
+
+        raise '자동 수정 후 Door 접촉 개수가 증가하지 않았습니다.'
       end
+    end
+
+    def fresh_adjacent_count(door, rooms, tolerance)
+      previous_tolerance = @length_tolerance
+      @length_tolerance = tolerance
+      door_snapshot = snapshot(door[:context])
+      return 0 unless door_snapshot
+
+      Array(rooms).filter_map do |room|
+        room_bounds = bounds_snapshot(room[:context])
+        next unless room_bounds
+        next unless touching_bounds?(door_snapshot[:bounds], room_bounds[:bounds])
+
+        room_snapshot = snapshot(room[:context], room_bounds[:bounds])
+        next unless room_snapshot && adjacent_snapshots?(door_snapshot, room_snapshot)
+
+        contact_entry_key(room)
+      end.uniq.length
+    ensure
+      @length_tolerance = previous_tolerance if previous_tolerance
     end
 
     def locked_context?(context)
@@ -536,14 +573,28 @@ module SeoulSpaceVerify
       end
       return nil if points.length < 3
 
-      normal = face.normal.transform(transformation)
-      normal.normalize!
+      reference_normal = transformed_normal_reference(face, transformation)
+      normal = world_face_normal(points, reference_normal)
+      return nil unless normal
+
       {
         entity: face,
         points: points,
-        normal: [normal.x.to_f, normal.y.to_f, normal.z.to_f],
+        normal: normal,
         triangles: face_mesh_triangles(face, transformation)
       }
+    end
+
+    def transformed_normal_reference(face, transformation)
+      normal = face.normal
+      normal = normal.transform(transformation) if transformation
+      [normal.x.to_f, normal.y.to_f, normal.z.to_f]
+    rescue StandardError
+      nil
+    end
+
+    def world_face_normal(points, reference_normal = nil)
+      WorldFaceGeometry.normal(points, reference_normal: reference_normal)
     end
 
     def face_mesh_triangles(face, transformation)

@@ -231,6 +231,57 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
     assert_in_delta 0.0005, option[:maximum_distance], 1.0e-12
   end
 
+  def test_world_face_normal_is_perpendicular_after_non_uniform_scale
+    world_points = [
+      [0.0, 0.0, 0.0],
+      [2.0, 0.0, 0.5],
+      [0.0, 1.0, 0.5]
+    ]
+    naively_transformed_normal = [-2.0, -1.0, 0.5]
+
+    normal = @inspector.send(:world_face_normal, world_points, naively_transformed_normal)
+    first_edge = [2.0, 0.0, 0.5]
+    second_edge = [0.0, 1.0, 0.5]
+
+    assert_in_delta 0.0, vector_dot(normal, first_edge), 1.0e-12
+    assert_in_delta 0.0, vector_dot(normal, second_edge), 1.0e-12
+    assert_operator vector_dot(normal, naively_transformed_normal), :>, 0.0
+    refute_in_delta normalize_vector(naively_transformed_normal)[0], normal[0], 1.0e-3
+  end
+
+  def test_repair_aborts_when_fresh_contact_count_does_not_increase
+    model = door_repair_model
+    door = door_repair_entry(301)
+    inspector = SeoulSpaceVerify::RmDoorAdjacencyInspector.new(model_provider: -> { model })
+    inspector.define_singleton_method(:classified_entries) { |_contexts, _catalog, _building_type| [door] }
+    inspector.define_singleton_method(:repair_distance_limit) { 0.1 }
+    inspector.define_singleton_method(:repair_plans) do |selected_doors, rooms, base_tolerance, _repair_limit|
+      [[{
+        door: selected_doors.fetch(0),
+        initial_adjacent_count: 0,
+        validation_rooms: rooms,
+        base_tolerance: base_tolerance
+      }], 0]
+    end
+    inspector.define_singleton_method(:apply_repair_plans) { |_plans, _repair_limit| 1 }
+    inspector.define_singleton_method(:fresh_adjacent_count) { |_door, _rooms, _tolerance| 0 }
+
+    result = inspector.repair_near_misses(
+      [],
+      catalog: Object.new,
+      building_type: 'subway',
+      length_tolerance: 0.001
+    )
+
+    assert_equal 0, result[:repaired_doors]
+    assert_equal 1, result[:failed_doors]
+    assert_equal '자동 수정 후 Door 접촉 개수가 증가하지 않았습니다.', result[:failures].first[:message]
+    assert_equal [
+      [:start, 'Attempt Door Adjacency Repair', true],
+      [:abort]
+    ], model.operations
+  end
+
   def test_repair_rolls_back_only_failed_door_and_continues
     model = door_repair_model
     doors = [door_repair_entry(101), door_repair_entry(102)]
@@ -477,5 +528,14 @@ class RmDoorAdjacencyInspectorTest < Minitest::Test
         [points[0], points[2], points[3]]
       ]
     }
+  end
+
+  def vector_dot(first, second)
+    (first[0] * second[0]) + (first[1] * second[1]) + (first[2] * second[2])
+  end
+
+  def normalize_vector(vector)
+    length = Math.sqrt(vector_dot(vector, vector))
+    vector.map { |value| value / length }
   end
 end
