@@ -16,6 +16,8 @@ module SeoulSpaceVerify
         @dialog = nil
         @inspection_timer_id = nil
         @inspection_generation = 0
+        @preparation_request_id = 0
+        @pending_preparation = nil
       end
 
       def show
@@ -28,6 +30,7 @@ module SeoulSpaceVerify
       end
 
       def close
+        @pending_preparation = nil
         cancel_inspection
         @application.restore_model_focus
         @application.clear_inspection_session
@@ -75,6 +78,12 @@ module SeoulSpaceVerify
         dlg.add_action_callback('runModelingInspection') do |_context, rule_ids, inspection_type, overlap_scope,
                                                             building_type, reset_session|
           push_inspection(rule_ids, inspection_type, overlap_scope, building_type, reset_session)
+        end
+        dlg.add_action_callback('confirmInspectionPreparation') do |_context, request_id|
+          confirm_inspection_preparation(request_id)
+        end
+        dlg.add_action_callback('cancelInspectionPreparation') do |_context, request_id|
+          cancel_inspection_preparation(request_id)
         end
         dlg.add_action_callback('cancelModelingInspection') do
           execute('renderInspectionCancelled', cancel_inspection)
@@ -145,6 +154,7 @@ module SeoulSpaceVerify
         dlg.add_action_callback('restoreModelFocus') { restore_model_focus }
         dlg.add_action_callback('closeDialog') { close }
         dlg.set_on_closed do
+          @pending_preparation = nil
           cancel_inspection
           @application.restore_model_focus
           @application.clear_inspection_session
@@ -154,6 +164,7 @@ module SeoulSpaceVerify
       end
 
       def push_selection(inspection_type = 'modeling')
+        @pending_preparation = nil
         cancel_inspection
         execute('renderSelection', @application.selection_payload(inspection_type))
       end
@@ -165,22 +176,72 @@ module SeoulSpaceVerify
         building_type = nil,
         reset_session = true
       )
-        cancel_inspection
-        payload = @application.start_selected_group_inspection(
-          rule_ids,
-          inspection_type,
-          overlap_scope,
-          building_type,
-          reset_session
-        )
+        @pending_preparation = nil
+        args = [rule_ids, inspection_type, overlap_scope, building_type, reset_session]
+        preflight = @application.preflight_selected_group_inspection(*args.first(4))
+        process_inspection_preflight(args, preflight)
+      end
+
+      def process_inspection_preflight(args, preflight, retried = false)
+        unless preflight[:ok]
+          execute('renderInspectionPreparationError', preflight)
+          return
+        end
+
+        if preflight.dig(:preflight, :required)
+          @preparation_request_id += 1
+          @pending_preparation = { id: @preparation_request_id, args: args, snapshot: preflight }
+          execute('renderInspectionPreparationPreflight', preflight.merge(request_id: @preparation_request_id))
+          return
+        end
+
+        start_preflighted_inspection(args, preflight, retried)
+      end
+
+      def confirm_inspection_preparation(request_id)
+        pending = @pending_preparation
+        return unless pending && pending[:id] == request_id.to_i
+
+        @pending_preparation = nil
+        start_preflighted_inspection(pending[:args], pending[:snapshot])
+      end
+
+      def cancel_inspection_preparation(request_id)
+        pending = @pending_preparation
+        @pending_preparation = nil if pending && pending[:id] == request_id.to_i
+      end
+
+      def start_preflighted_inspection(args, preflight, retried = false)
+        payload = @application.start_selected_group_inspection(*args, expected_preflight: preflight)
+        if payload[:preflight_changed]
+          if retried
+            execute('renderInspectionPreparationError', {
+              ok: false,
+              preflight_error: true,
+              message: '검사 준비 대상이 연속적으로 변경되었습니다. 다시 점검을 실행하세요.'
+            })
+          else
+            refreshed = payload.reject { |key, _value| %i[preflight_changed message].include?(key) }
+            process_inspection_preflight(args, refreshed.merge(ok: true), true)
+          end
+          return
+        end
+        if payload[:preflight_error]
+          execute('renderInspectionPreparationError', payload)
+          return
+        end
         unless payload[:ok]
           execute('renderInspection', payload)
           return
         end
 
+        @inspection_generation += 1
+        if @inspection_timer_id
+          ::UI.stop_timer(@inspection_timer_id)
+          @inspection_timer_id = nil
+        end
         execute('renderInspectionStart', payload)
-        generation = @inspection_generation
-        schedule_inspection_step(generation)
+        schedule_inspection_step(@inspection_generation)
       end
 
       def schedule_inspection_step(generation)

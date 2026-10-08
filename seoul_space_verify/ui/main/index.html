@@ -229,6 +229,29 @@
     </section>
   </div>
 
+  <div id="inspection-preparation-modal" class="modal-backdrop" role="presentation" hidden>
+    <section class="modal inspection-preparation-modal" role="dialog" aria-modal="true"
+             aria-labelledby="inspection-preparation-title" aria-describedby="inspection-preparation-description">
+      <div class="modal-header">
+        <p class="eyebrow">INSPECTION PREPARATION</p>
+        <h2 id="inspection-preparation-title">검사 전 모델 구조 변경 확인</h2>
+      </div>
+      <div class="modal-content">
+        <p id="inspection-preparation-description">검사를 시작하기 전에 모델의 내부 Group 구조가 변경될 수 있습니다.</p>
+        <p>공유 Definition은 다른 Instance에 영향을 주지 않도록 고유화하며, Solid Group의 Scale/Shear/Reflection은 검사 정확성을 위해 정규화합니다.</p>
+        <p id="inspection-preparation-types" class="inspection-preparation-summary"></p>
+        <p id="inspection-preparation-counts" class="modal-note"></p>
+        <ul id="inspection-preparation-groups" class="inspection-preparation-groups"></ul>
+        <p class="modal-note">기존 전처리는 Geometry의 위치와 방향을 유지하도록 검증하지만 내부 Group/Definition 구조는 달라질 수 있습니다.</p>
+        <p class="modal-note">정상 완료된 준비 작업은 SketchUp의 Undo로 되돌릴 수 있습니다.</p>
+      </div>
+      <div class="modal-actions">
+        <button id="inspection-preparation-cancel" class="secondary-button" type="button">취소</button>
+        <button id="inspection-preparation-confirm" class="primary-button" type="button">변경 승인 후 검사</button>
+      </div>
+    </section>
+  </div>
+
   <div id="inheritance-modal" class="modal-backdrop" role="presentation" hidden>
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="inheritance-modal-title">
       <div class="modal-header">

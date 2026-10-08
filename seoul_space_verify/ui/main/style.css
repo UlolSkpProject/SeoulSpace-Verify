@@ -1721,6 +1721,33 @@ h2 {
   font-size: 11px;
 }
 
+.inspection-preparation-modal {
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+}
+
+.inspection-preparation-modal .modal-content {
+  overflow-y: auto;
+}
+
+.inspection-preparation-summary {
+  margin-top: 12px;
+  font-weight: 650;
+}
+
+.inspection-preparation-groups {
+  max-height: 160px;
+  overflow-y: auto;
+  padding-left: 22px;
+  margin: 10px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.inspection-preparation-groups li + li {
+  margin-top: 5px;
+}
+
 .modal-actions {
   display: flex;
   align-items: center;

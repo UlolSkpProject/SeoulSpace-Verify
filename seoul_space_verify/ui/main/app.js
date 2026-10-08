@@ -10,6 +10,9 @@
   var targetSelections = {};
   var inspectionQueue = [];
   var inspectionRunStarting = false;
+  var inspectionPreflightPending = false;
+  var inspectionPreparationRequestId = null;
+  var inspectionBatchStarted = false;
   var inspectionRuleQueue = {};
   var inspectionResults = {};
   var activeInspectionType = 'modeling';
@@ -106,6 +109,12 @@
     elements.inheritanceModal = document.getElementById('inheritance-modal');
     elements.inheritanceCancel = document.getElementById('inheritance-cancel-button');
     elements.inheritanceConfirm = document.getElementById('inheritance-confirm-button');
+    elements.preparationModal = document.getElementById('inspection-preparation-modal');
+    elements.preparationTypes = document.getElementById('inspection-preparation-types');
+    elements.preparationGroups = document.getElementById('inspection-preparation-groups');
+    elements.preparationCounts = document.getElementById('inspection-preparation-counts');
+    elements.preparationCancel = document.getElementById('inspection-preparation-cancel');
+    elements.preparationConfirm = document.getElementById('inspection-preparation-confirm');
   }
 
   function mountResultsModal() {
@@ -117,7 +126,8 @@
   function updateModalState() {
     document.body.classList.toggle('modal-open',
       !elements.resultsModal.hidden || !elements.groupPickerModal.hidden ||
-      !elements.inheritanceModal.hidden || !elements.tagTreeModal.hidden);
+      !elements.inheritanceModal.hidden || !elements.tagTreeModal.hidden ||
+      !elements.preparationModal.hidden);
   }
 
   function openResultsModal(returnFocus) {
@@ -384,6 +394,9 @@
     progressRules = [];
     inspectionQueue = [];
     inspectionRunStarting = false;
+    inspectionPreflightPending = false;
+    inspectionPreparationRequestId = null;
+    inspectionBatchStarted = false;
     inspectionRuleQueue = {};
     inspectionResults = {};
     resetRuleProgress();
@@ -417,6 +430,8 @@
   function renderInspection(payload) {
     focusActive = false;
     inspectionRunning = false;
+    inspectionPreflightPending = false;
+    inspectionPreparationRequestId = null;
     progressRules = [];
     elements.progress.hidden = true;
     setTargetControlsDisabled(false);
@@ -471,6 +486,15 @@
   }
 
   function renderInspectionStart(payload) {
+    inspectionPreflightPending = false;
+    inspectionPreparationRequestId = null;
+    if (!inspectionBatchStarted) {
+      inspectionResults = {};
+      inspectionBatchStarted = true;
+      updateResultButtons();
+      resetResults();
+      resetRuleProgress();
+    }
     if (payload.inspection_type && inspectionTypes[payload.inspection_type]) {
       applyInspectionType(payload.inspection_type);
     }
@@ -784,14 +808,11 @@
     var resetSession = inspectionRunStarting;
     inspectionRunStarting = false;
 
-    inspectionRunning = true;
-    activeInspectionType = type;
-    applyInspectionType(type);
+    inspectionPreflightPending = true;
     setTargetControlsDisabled(true);
     setOptionControlsDisabled(true);
     elements.inspect.disabled = true;
-    elements.inspect.textContent = '점검 중...';
-    setOverallStatus('점검 중', 'running');
+    elements.inspect.textContent = '준비 확인 중...';
     global.sketchup.runModelingInspection(
       ruleIds,
       type,
@@ -799,6 +820,84 @@
       buildingTypeFor(type),
       resetSession
     );
+  }
+
+  function renderInspectionPreparationPreflight(payload) {
+    if (!inspectionPreflightPending || !payload || !payload.ok ||
+        !payload.preflight || !payload.preflight.required) return;
+
+    inspectionPreparationRequestId = payload.request_id;
+    var preparation = payload.preflight;
+    var groups = Array.isArray(preparation.candidate_groups) ? preparation.candidate_groups : [];
+    var reasons = [];
+    if (preparation.requires_unique) reasons.push('공유 Definition 고유화');
+    if (preparation.requires_normalization) reasons.push('Solid Group Scale/Shear/Reflection 정규화');
+    elements.preparationTypes.textContent = '필요한 준비 작업: ' + reasons.join(', ');
+
+    var count = Number(preparation.candidate_group_count) || groups.length;
+    elements.preparationCounts.textContent = preparation.counts_exact
+      ? '변경 후보 Group ' + count + '개'
+      : '현재 변경 후보 Group ' + count + '개 · 고유화 과정에서 실제 대상 및 변경 건수는 달라질 수 있습니다.';
+    elements.preparationGroups.textContent = '';
+    groups.slice(0, 20).forEach(function (group) {
+      var item = document.createElement('li');
+      var types = [];
+      if (group.requires_unique) types.push('Definition 고유화');
+      if (group.requires_normalization) types.push('Scale 정규화');
+      item.textContent = String(group.path || group.persistent_id_path || group.entity_id || 'Group') +
+        ' — ' + types.join(' / ');
+      elements.preparationGroups.appendChild(item);
+    });
+    if (groups.length > 20) {
+      var remaining = document.createElement('li');
+      remaining.textContent = '외 ' + String(groups.length - 20) + '개 후보';
+      elements.preparationGroups.appendChild(remaining);
+    }
+
+    elements.preparationModal.hidden = false;
+    updateModalState();
+    elements.preparationCancel.focus();
+  }
+
+  function closeInspectionPreparationModal() {
+    elements.preparationModal.hidden = true;
+    updateModalState();
+  }
+
+  function cancelInspectionPreparation() {
+    if (!inspectionPreflightPending) return;
+
+    var requestId = inspectionPreparationRequestId;
+    inspectionPreparationRequestId = null;
+    inspectionPreflightPending = false;
+    inspectionQueue = [];
+    inspectionRuleQueue = {};
+    inspectionRunStarting = false;
+    closeInspectionPreparationModal();
+    setTargetControlsDisabled(false);
+    setOptionControlsDisabled(false);
+    updateInspectionOptions();
+    elements.inspect.textContent = Object.keys(inspectionResults).length ? '다시 점검' : '점검 실행';
+    if (requestId != null) global.sketchup.cancelInspectionPreparation(requestId);
+  }
+
+  function confirmInspectionPreparation() {
+    if (!inspectionPreflightPending || inspectionPreparationRequestId == null) return;
+
+    var requestId = inspectionPreparationRequestId;
+    inspectionPreparationRequestId = null;
+    closeInspectionPreparationModal();
+    global.sketchup.confirmInspectionPreparation(requestId);
+  }
+
+  function renderInspectionPreparationError(payload) {
+    cancelInspectionPreparation();
+    var message = payload && payload.message ? payload.message : '검사 준비 사전 확인에 실패했습니다.';
+    elements.selectionMessage.classList.remove('success');
+    elements.selectionMessage.textContent = message;
+    elements.resultsActionMessage.textContent = message;
+    elements.resultsActionMessage.classList.remove('success');
+    setOverallStatus('검사 준비 오류', 'fail');
   }
 
   function cancelledInspection(type, ruleIds) {
@@ -870,7 +969,7 @@
   }
 
   function updateRuleVisibility() {
-    setOptionControlsDisabled(inspectionRunning);
+    setOptionControlsDisabled(inspectionRunning || inspectionPreflightPending);
   }
 
   function updateModelingDependentDescriptions() {
@@ -907,7 +1006,7 @@
   }
 
   function updateInspectionOptions() {
-    setOptionControlsDisabled(inspectionRunning);
+    setOptionControlsDisabled(inspectionRunning || inspectionPreflightPending);
     elements.inspectionOptionCounts.forEach(function (count) {
       var type = count.getAttribute('data-option-count');
       var available = elements.inspectionRuleInputs.filter(function (input) {
@@ -929,9 +1028,11 @@
       }
       return true;
     });
-    var promptForBuildingType = !inspectionRunning && runnableExceptBuildingType && missingBuildingType;
+    var promptForBuildingType = !inspectionRunning && !inspectionPreflightPending &&
+      runnableExceptBuildingType && missingBuildingType;
     var runnable = runnableExceptBuildingType && !missingBuildingType;
-    elements.inspect.disabled = inspectionRunning || (!runnable && !promptForBuildingType);
+    elements.inspect.disabled = inspectionRunning || inspectionPreflightPending ||
+      (!runnable && !promptForBuildingType);
     elements.inspect.classList.toggle('selection-required', promptForBuildingType);
     elements.inspect.setAttribute('aria-disabled', String(!runnable));
     updateOverlapScopeControl();
@@ -957,7 +1058,7 @@
     var required = selectedInspectionTypes().some(function (type) {
       return inspectionNeedsBuildingType(type);
     });
-    elements.buildingType.disabled = inspectionRunning || !required;
+    elements.buildingType.disabled = inspectionRunning || inspectionPreflightPending || !required;
     if (elements.buildingType.value) {
       elements.buildingType.classList.remove('selection-required');
     }
@@ -968,7 +1069,8 @@
       var card = scope.closest('[data-card-type]');
       var overlapRule = card.querySelector('input[value="solid_overlap"]');
       var type = card.getAttribute('data-card-type');
-      scope.disabled = inspectionRunning || !roleReady(type) || !inspectionTypeSelected(type) ||
+      scope.disabled = inspectionRunning || inspectionPreflightPending ||
+        !roleReady(type) || !inspectionTypeSelected(type) ||
         !overlapRule.checked;
     });
   }
@@ -2210,18 +2312,20 @@
         focusBuildingType();
         return;
       }
-      if (elements.inspect.disabled || inspectionRunning) return;
-      inspectionResults = {};
+      if (elements.inspect.disabled || inspectionRunning || inspectionPreflightPending) return;
       inspectionQueue = selectedInspectionTypes();
       inspectionRunStarting = true;
+      inspectionBatchStarted = false;
       inspectionRuleQueue = {};
       inspectionQueue.forEach(function (type) {
         inspectionRuleQueue[type] = selectedRuleIds(type);
       });
-      updateResultButtons();
-      resetResults();
-      resetRuleProgress();
       runNextInspection();
+    });
+    elements.preparationCancel.addEventListener('click', cancelInspectionPreparation);
+    elements.preparationConfirm.addEventListener('click', confirmInspectionPreparation);
+    elements.preparationModal.addEventListener('click', function (event) {
+      if (event.target === event.currentTarget) cancelInspectionPreparation();
     });
     elements.cancelInspection.addEventListener('click', function () {
       if (!inspectionRunning) return;
@@ -2321,7 +2425,9 @@
     });
     document.addEventListener('keydown', function (event) {
       if (event.key !== 'Escape') return;
-      if (!elements.tagTreeModal.hidden) {
+      if (!elements.preparationModal.hidden) {
+        cancelInspectionPreparation();
+      } else if (!elements.tagTreeModal.hidden) {
         closeTagTreeModal();
       } else if (!elements.groupPickerModal.hidden) {
         closeGroupPicker();
@@ -2343,6 +2449,8 @@
     receiveGroupTargetOptions: receiveGroupTargetOptions,
     receiveGroupTargetSelection: receiveGroupTargetSelection,
     renderInspection: renderInspection,
+    renderInspectionPreparationPreflight: renderInspectionPreparationPreflight,
+    renderInspectionPreparationError: renderInspectionPreparationError,
     renderInspectionStart: renderInspectionStart,
     renderInspectionProgress: renderInspectionProgress,
     renderInspectionCancelled: renderInspectionCancelled,

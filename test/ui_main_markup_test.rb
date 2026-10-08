@@ -1,6 +1,53 @@
 require 'minitest/autorun'
 
 class UIMainMarkupTest < Minitest::Test
+  def test_inspection_preparation_modal_discloses_model_mutation_and_reuses_existing_style
+    html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
+    dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
+
+    %w[inspection-preparation-modal inspection-preparation-types inspection-preparation-counts
+       inspection-preparation-groups inspection-preparation-cancel inspection-preparation-confirm].each do |id|
+      assert_includes html, %(id="#{id}")
+    end
+    assert_includes html, '검사를 시작하기 전에 모델의 내부 Group 구조가 변경될 수 있습니다.'
+    assert_includes html, '공유 Definition'
+    assert_includes html, 'Scale/Shear/Reflection'
+    assert_includes html, 'Geometry의 위치와 방향을 유지'
+    assert_includes html, 'Undo로 되돌릴 수 있습니다'
+    assert_includes style, '.inspection-preparation-modal {'
+    assert_includes script, "elements.preparationModal = document.getElementById('inspection-preparation-modal');"
+    assert_includes script, 'renderInspectionPreparationPreflight: renderInspectionPreparationPreflight'
+    assert_includes script, 'renderInspectionPreparationError: renderInspectionPreparationError'
+    assert_includes dialog, "dlg.add_action_callback('confirmInspectionPreparation')"
+    assert_includes dialog, "dlg.add_action_callback('cancelInspectionPreparation')"
+    assert_includes dialog, "execute('renderInspectionPreparationPreflight',"
+  end
+
+  def test_preflight_cancellation_does_not_eagerly_clear_previous_inspection_results
+    script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    click_handler = script[/elements\.inspect\.addEventListener\('click', function \(\) \{(.*?)\n    \}\);/m, 1]
+    run_next = script[/function runNextInspection\(\) \{(.*?)\n  \}/m, 1]
+    start = script[/function renderInspectionStart\(payload\) \{(.*?)\n  \}/m, 1]
+    cancel = script[/function cancelInspectionPreparation\(\) \{(.*?)\n  \}/m, 1]
+
+    refute_nil click_handler
+    refute_nil run_next
+    refute_nil start
+    refute_nil cancel
+    refute_includes click_handler, 'inspectionResults = {};'
+    refute_includes click_handler, 'resetResults();'
+    refute_includes run_next, 'inspectionRunning = true;'
+    assert_includes start, 'if (!inspectionBatchStarted)'
+    assert_includes start, 'inspectionResults = {};'
+    refute_includes cancel, 'resetResults();'
+    refute_includes cancel, 'global.sketchup.cancelModelingInspection()'
+    assert_includes cancel, 'inspectionQueue = [];'
+    assert_includes script, "global.sketchup.confirmInspectionPreparation(requestId);"
+    assert_includes script, "global.sketchup.cancelInspectionPreparation(requestId);"
+  end
+
   def test_verify_uses_single_toolbar_icon_everywhere
     icon_dir = File.expand_path('../seoul_space_verify/icons', __dir__)
     icon_files = Dir.children(icon_dir).sort
