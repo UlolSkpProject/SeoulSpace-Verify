@@ -89,12 +89,14 @@ module SeoulSpaceVerify
 
         {
           key: contact_entry_key(candidate),
+          path: candidate.dig(:context, :persistent_id_path).to_s,
           door_faces: door_faces
         }
       end.uniq { |contact| contact[:key] }
 
       {
         adjacent_count: contacts.length,
+        adjacent_target_paths: contacts.map { |contact| contact[:path] }.reject(&:empty?),
         door_face_set_count: contacts.length == 1 ? connected_face_set_count(contacts.first[:door_faces]) : nil
       }
     end
