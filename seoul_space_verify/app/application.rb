@@ -12,8 +12,6 @@ require_relative '../inspectors/unused_items_inspector'
 
 module SeoulSpaceVerify
   class Application
-    DEFAULT_OVERLAP_THIN_THRESHOLD = 0.005
-    DEFAULT_DIRECT_OVERLAP_THRESHOLD = 0.1
     INSPECTION_TYPES = {
       'modeling' => 'Modeling',
       'rm' => 'RM',
@@ -328,11 +326,10 @@ module SeoulSpaceVerify
         inspection_options = {}
         inspection_options[:adjacency_length_tolerance] = adjacency_length_tolerance if door_contact
         if (selected_rule_ids & %w[solid_overlap rm_modeling_overlap]).any?
-          model = Sketchup.active_model
           inspection_options[:overlap_thin_threshold_inches] =
-            default_overlap_threshold_inches(DEFAULT_OVERLAP_THIN_THRESHOLD, model)
+            ModelingInspector::DEFAULT_OVERLAP_THIN_THRESHOLD_INCHES
           inspection_options[:direct_overlap_threshold_inches] =
-            default_overlap_threshold_inches(DEFAULT_DIRECT_OVERLAP_THRESHOLD, model)
+            ModelingInspector::DEFAULT_DIRECT_OVERLAP_THRESHOLD_INCHES
         end
         @inspection_session = @inspector.begin_inspection(
           *inspection_arguments,
@@ -1529,20 +1526,6 @@ module SeoulSpaceVerify
       return 'subway' if %w[subway 지하철].include?(value)
 
       raise ArgumentError, '공간 구분을 선택하세요.'
-    end
-
-    def default_overlap_threshold_inches(value, model)
-      return value unless model_door_tolerance_unit(model) == 'mm'
-
-      value / 25.4
-    end
-
-    def model_door_tolerance_unit(model)
-      units = model.options['UnitsOptions'] if model.respond_to?(:options)
-      length_unit = units['LengthUnit'].to_i if units
-      [2, 3, 4].include?(length_unit) ? 'mm' : 'inch'
-    rescue StandardError
-      'inch'
     end
 
     def inspection_label(inspection_type = @inspection_type)

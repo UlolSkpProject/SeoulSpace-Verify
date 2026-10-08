@@ -1533,24 +1533,55 @@ class ApplicationTest < Minitest::Test
     assert payload[:ok]
     assert_equal 'visible', payload[:overlap_scope]
     assert_equal 'visible', inspector.overlap_scope
-    assert_in_delta 0.005, inspector.overlap_thin_threshold_inches, 1.0e-12
+    assert_in_delta 0.05, inspector.overlap_thin_threshold_inches, 1.0e-12
     assert_in_delta 0.1, inspector.direct_overlap_threshold_inches, 1.0e-12
   end
 
-  def test_metric_model_uses_default_overlap_thresholds_in_mm
-    session = FakeInspectionSession.new([], 0, 0, 1)
-    inspector = FakeIncrementalInspector.new(session)
-    application = SeoulSpaceVerify::Application.new(inspector)
-    model = FakeModel.new([entity('Group', 'Modeling')])
-    model.options['UnitsOptions']['LengthUnit'] = 2
-    Sketchup.active_model = model
+  def test_solid_overlap_thresholds_are_fixed_in_inches_regardless_of_model_units
+    [0, 1, 2, 3, 4, :missing, :error].each do |unit|
+      session = FakeInspectionSession.new([], 0, 0, 1)
+      inspector = FakeIncrementalInspector.new(session)
+      application = SeoulSpaceVerify::Application.new(inspector)
+      model = FakeModel.new([entity('Group', 'Modeling')])
+      if unit == :missing
+        model.options.delete('UnitsOptions')
+      elsif unit == :error
+        model.define_singleton_method(:options) { raise 'UnitsOptions unavailable' }
+      else
+        model.options['UnitsOptions']['LengthUnit'] = unit
+      end
+      Sketchup.active_model = model
 
-    capture_target(application, 'modeling', model.selection.first)
-    result = application.start_selected_group_inspection(['solid_overlap'], 'modeling')
+      capture_target(application, 'modeling', model.selection.first)
+      result = application.start_selected_group_inspection(['solid_overlap'], 'modeling')
 
-    assert result[:ok], result[:message]
-    assert_in_delta 0.005 / 25.4, inspector.overlap_thin_threshold_inches, 1.0e-12
-    assert_in_delta 0.1 / 25.4, inspector.direct_overlap_threshold_inches, 1.0e-12
+      assert result[:ok], "#{unit}: #{result[:message]}"
+      assert_in_delta 0.05, inspector.overlap_thin_threshold_inches, 1.0e-12
+      assert_in_delta 0.1, inspector.direct_overlap_threshold_inches, 1.0e-12
+    end
+  end
+
+  def test_rm_modeling_overlap_uses_same_fixed_inch_thresholds
+    [0, 2, :missing].each do |unit|
+      session = FakeInspectionSession.new([], 0, 0, 1)
+      inspector = FakeIncrementalInspector.new(session)
+      application = SeoulSpaceVerify::Application.new(inspector)
+      model = FakeModel.new([])
+      if unit == :missing
+        model.options.delete('UnitsOptions')
+      else
+        model.options['UnitsOptions']['LengthUnit'] = unit
+      end
+      Sketchup.active_model = model
+      capture_target(application, 'modeling', entity('Group', 'Modeling'))
+      capture_target(application, 'rm', entity('Group', 'RM'))
+
+      result = application.start_selected_group_inspection(['rm_modeling_overlap'], 'rm', 'all', 'subway')
+
+      assert result[:ok], "#{unit}: #{result[:message]}"
+      assert_in_delta 0.05, inspector.overlap_thin_threshold_inches, 1.0e-12
+      assert_in_delta 0.1, inspector.direct_overlap_threshold_inches, 1.0e-12
+    end
   end
 
   def test_rm_modeling_overlap_requires_modeling_target
