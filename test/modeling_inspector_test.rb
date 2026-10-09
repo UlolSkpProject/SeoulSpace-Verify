@@ -2047,9 +2047,19 @@ class ModelingInspectorTest < Minitest::Test
     second = group('Second', entities: [entity('Face')], solid: true)
     root = group('Modeling', entities: [first, second])
 
-    result = inspector.inspect(root, [], ['solid_overlap'])
+    ticks = [0.0, 0.01, 0.02, 0.03, 0.04, 0.05]
+    inspector.define_singleton_method(:overlap_clock) { ticks.shift || raise('Unexpected timing read') }
+    result = nil
+    output, = capture_io { result = inspector.inspect(root, [], ['solid_overlap']) }
     item = result[:rules].first[:items].first
     record = inspector.overlap_record(item[:focus_pid_paths], 'modeling')
+
+    assert_empty ticks
+    assert_includes output, 'Native Loaded Solids: Modeling=2, RM=0'
+    assert_includes output, 'Native Pool Load ms (shared between rules): 10.0'
+    assert_includes output, 'Native Phase Wall ms (includes polling delay): 10.0'
+    assert_includes output, 'Native Result Processing ms: 10.0'
+    assert_includes output, 'SketchUp Verification Work ms (excludes scheduling delay): 0.0'
 
     assert_equal 1, result[:rules].first[:count]
     assert_equal [:clear, :load, :start, :direct, :release], calls.map(&:first)
@@ -2359,10 +2369,18 @@ class ModelingInspectorTest < Minitest::Test
     second = group('Second', entities: [entity('Face')], solid: true)
     root = group('Modeling', entities: [first, second])
 
+    ticks = [0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07]
+    inspector.define_singleton_method(:overlap_clock) { ticks.shift || raise('Unexpected timing read') }
     output, = capture_io do
       inspector.inspect(root, [], ['solid_overlap'])
     end
 
+    assert_empty ticks
+    assert_includes output, 'Native Loaded Solids: Modeling=2, RM=0'
+    assert_includes output, 'Native Pool Load ms (shared between rules): 10.0'
+    assert_includes output, 'Native Phase Wall ms (includes polling delay): 10.0'
+    assert_includes output, 'Native Result Processing ms: 10.0'
+    assert_includes output, 'SketchUp Verification Work ms (excludes scheduling delay): 10.0'
     assert_includes output, '[SeoulSpace Verify] Overlap Inspection Summary'
     assert_includes output, 'Native Volume <= 0: 0'
     assert_includes output, 'Native Thin: 0'

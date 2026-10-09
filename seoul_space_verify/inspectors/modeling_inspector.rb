@@ -581,6 +581,9 @@ module SeoulSpaceVerify
       @active_native_check = nil
       @native_overlap_types = {}
       @native_pair_counts = {}
+      @overlap_load_ms = nil
+      @overlap_loaded_counts = nil
+      @overlap_timing_by_rule = {}
       @native_contexts_by_pool = { modeling: {}, rm: {} }
       @native_overlap_types_by_pair = {}
       overlap_records_by_type[@inspection_type] = {}
@@ -2017,10 +2020,13 @@ module SeoulSpaceVerify
       pools = @overlap_pool_contexts
       raise 'Solid Overlap 검사 단계가 준비되지 않았습니다.' unless pools
 
+      load_started_at = overlap_clock
       counts = @solid_overlap_inspector.load_session(
         modeling_contexts: pools.fetch(:modeling),
         rm_contexts: pools.fetch(:rm)
       )
+      @overlap_load_ms = overlap_elapsed_ms(load_started_at)
+      @overlap_loaded_counts = counts
       rejected = if @solid_overlap_inspector.respond_to?(:rejected_contexts_by_pool)
                    @solid_overlap_inspector.rejected_contexts_by_pool || {}
                  else
@@ -2083,11 +2089,13 @@ module SeoulSpaceVerify
       end
 
       unless @active_native_check == type
+        native_started_at = overlap_clock
         @solid_overlap_inspector.start_check(
           type,
           @overlap_thin_threshold_inches,
           @direct_overlap_threshold_inches
         )
+        (@overlap_timing_by_rule[rule_id] ||= {})[:native_started_at] = native_started_at
         @active_native_check = type
       end
       progress = @solid_overlap_inspector.progress
@@ -2105,6 +2113,9 @@ module SeoulSpaceVerify
       end
 
       @active_native_check = nil
+      timing = @overlap_timing_by_rule.fetch(rule_id)
+      timing[:native_wall_ms] = overlap_elapsed_ms(timing.fetch(:native_started_at))
+      result_started_at = overlap_clock
       keys = ordered_overlap_keys(rule_id, Array(progress[:overlap_keys]))
       direct_key_lookup = Array(progress[:direct_overlap_keys]).each_with_object({}) do |key, lookup|
         lookup[key.to_s] = true
@@ -2120,6 +2131,7 @@ module SeoulSpaceVerify
       end
 
       if verification_keys.empty?
+        timing[:result_processing_ms] = overlap_elapsed_ms(result_started_at)
         log_overlap_summary(rule_id, type, summary)
         return overlap_progress_payload(
           pending: false,
@@ -2139,6 +2151,7 @@ module SeoulSpaceVerify
         label: label,
         summary: summary
       }
+      timing[:result_processing_ms] = overlap_elapsed_ms(result_started_at)
       overlap_progress_payload(
         pending: true,
         label: label,
@@ -2157,6 +2170,7 @@ module SeoulSpaceVerify
       state = @overlap_verification_state
       raise 'SketchUp Solid Overlap 2차 검증 상태가 없습니다.' unless state
 
+      verification_started_at = overlap_clock
       key = state[:keys].fetch(state[:index])
       verification = verify_overlap_key(state[:rule_id], state[:type], key)
       increment_overlap_verification_summary(state[:summary], verification)
@@ -2167,9 +2181,12 @@ module SeoulSpaceVerify
 
       if completed
         end_overlap_verification
-        log_overlap_summary(state[:rule_id], state[:type], state[:summary])
         @overlap_verification_state = nil
       end
+      timing = @overlap_timing_by_rule.fetch(state[:rule_id])
+      timing[:sketchup_work_ms] = timing.fetch(:sketchup_work_ms, 0.0) +
+                                 overlap_elapsed_ms(verification_started_at)
+      log_overlap_summary(state[:rule_id], state[:type], state[:summary]) if completed
 
       overlap_progress_payload(
         pending: !completed,
@@ -2279,6 +2296,21 @@ module SeoulSpaceVerify
       puts "SketchUp Normal: #{summary[:sketchup_normal_count]}"
       puts "SketchUp Failed: #{summary[:sketchup_failed_count]}"
       puts "Final Overlap: #{summary[:final_overlap_count]}"
+      timing = @overlap_timing_by_rule.fetch(rule_id, {})
+      counts = @overlap_loaded_counts || {}
+      puts "Native Loaded Solids: Modeling=#{counts.fetch(:modeling, 0)}, RM=#{counts.fetch(:rm, 0)}"
+      puts "Native Pool Load ms (shared between rules): #{@overlap_load_ms || 'not measured'}"
+      puts "Native Phase Wall ms (includes polling delay): #{timing[:native_wall_ms] || 'not measured'}"
+      puts "Native Result Processing ms: #{timing[:result_processing_ms] || 'not measured'}"
+      puts "SketchUp Verification Work ms (excludes scheduling delay): #{timing.fetch(:sketchup_work_ms, 0.0)}"
+    end
+
+    def overlap_clock
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    end
+
+    def overlap_elapsed_ms(started_at)
+      ((overlap_clock - started_at) * 1000.0).round(2)
     end
 
     def ordered_overlap_keys(rule_id, overlap_keys)
