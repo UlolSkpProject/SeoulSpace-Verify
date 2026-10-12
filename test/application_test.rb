@@ -1230,7 +1230,7 @@ class ApplicationTest < Minitest::Test
     assert_equal inspection, result[:inspection]
   end
 
-  def test_rm_missing_back_face_material_fix_uses_cached_face_ids_and_only_reruns_material_rule
+  def test_modeling_missing_back_face_material_fix_uses_cached_face_ids_and_only_reruns_material_rule
     rerun_rule_ids = nil
     inspection = {
       ok: true,
@@ -1246,19 +1246,19 @@ class ApplicationTest < Minitest::Test
     material_service = FakeMaterialService.new(1)
     application = SeoulSpaceVerify::Application.new(inspector, material_service)
 
-    rm = entity('Group', 'RM')
+    modeling = entity('Group', 'Modeling')
     first = entity('Face', 'Missing Back A')
     second = entity('Face', 'Missing Back B')
     first.persistent_id = 801
     second.persistent_id = 802
-    model = FakeModel.new([rm])
+    model = FakeModel.new([modeling])
     model.register_entity(first)
     model.register_entity(second)
     Sketchup.active_model = model
-    capture_target(application, 'rm', rm)
-    complete_inspection(application, 'rm', ['material'])
+    capture_target(application, 'modeling', modeling)
+    complete_inspection(application, 'modeling', ['material'])
 
-    result = application.copy_missing_back_face_materials_from_front('rm', %w[801 802])
+    result = application.copy_missing_back_face_materials_from_front('modeling', %w[801 802])
 
     assert result[:ok]
     assert result[:partial_inspection]

@@ -406,7 +406,12 @@ module SeoulSpaceVerify
       modeling: {
         back_face_material: {
           title: '뒷면 재질',
-          description: '불투명한 앞면의 뒷면 재질을 확인합니다.'
+          description: '뒷면에 적용된 불투명 재질을 확인합니다.'
+        },
+        missing_back_face_material: {
+          title: '투명 재질 뒷면 누락',
+          description: '투명한 앞면에 뒷면 재질이 없는 Face를 확인합니다.',
+          severity: 'warning'
         }
       },
       rm: {
@@ -3451,19 +3456,40 @@ module SeoulSpaceVerify
         return
       end
 
-      # Removing a Definition-owned back material changes every placement.
-      # It is therefore safe only when the material is unnecessary in all
-      # effective-material variants of that Definition geometry.
-      return unless occurrences.all? do |context|
-        unnecessary_back_material?(entity, context[:effective_material])
+      unless back_material?(entity)
+        transparent_occurrences = occurrences.select do |context|
+          effective_material = entity.material || context[:effective_material]
+          @material_transparency.transparent?(effective_material)
+        end
+        return if transparent_occurrences.empty?
+
+        focus_context = transparent_occurrences.first
+        add_grouped_entity_issue(
+          :material,
+          'missing_back_face_material',
+          primary[:group],
+          focus_context[:path],
+          focus_context[:instance_path],
+          entity,
+          '투명한 앞면의 뒷면 재질이 누락된 Face',
+          placements: placements_for_contexts(transparent_occurrences)
+        )
+        missing_check = detail_rule_for(@rules.fetch(:material), 'missing_back_face_material')
+        face_id = entity_identifier(entity)
+        missing_check[:entity_ids] << face_id unless missing_check[:entity_ids].include?(face_id)
+        return
       end
+
+      # A Definition-owned back material is shared by every placement, and its
+      # own transparency determines whether it violates the modeling rule.
+      return unless unnecessary_back_material?(entity)
 
       add_issue(
         :material,
         'back_face_material',
         entity,
         primary[:path],
-        '모든 배치에서 불투명한 앞면의 뒷면에 불필요한 재질이 적용되어 있습니다.',
+        '뒷면에 불투명 재질이 적용되어 있습니다.',
         focus_path: primary[:instance_path],
         placements: placements_for_contexts(occurrences)
       )
@@ -3697,9 +3723,8 @@ module SeoulSpaceVerify
       entity.respond_to?(:back_material) && !entity.back_material.nil?
     end
 
-    def unnecessary_back_material?(face, inherited_material)
-      effective_material = face.material || inherited_material
-      back_material?(face) && !@material_transparency.transparent?(effective_material)
+    def unnecessary_back_material?(face)
+      back_material?(face) && !@material_transparency.transparent?(face.back_material)
     end
 
     def material_check_definitions

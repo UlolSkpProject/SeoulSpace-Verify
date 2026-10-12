@@ -969,7 +969,7 @@ class ModelingInspectorTest < Minitest::Test
     )
     texture = FakeTexture.new(image: image, image_rep_calls: 0)
     material = FakeMaterial.new(alpha: 1.0, texture: texture, use_alpha: false)
-    faces = 2.times.map { entity('Face', material: material, back_material: :back) }
+    faces = 2.times.map { entity('Face', material: material, back_material: material) }
     root = group('Transparent leaf', entities: faces, solid: true)
 
     result = @inspector.inspect(root)
@@ -977,6 +977,50 @@ class ModelingInspectorTest < Minitest::Test
 
     assert_equal 0, material_rule[:count]
     assert_equal 1, texture.image_rep_calls
+  end
+
+  def test_modeling_warns_when_transparent_front_has_no_back_material
+    transparent = FakeMaterial.new(alpha: 0.4, texture: nil, use_alpha: true)
+    face = entity('Face', material: transparent)
+    root = group('Transparent leaf', entities: [face], solid: true)
+
+    result = @inspector.inspect(root, [], ['material'], 'modeling')
+    material_rule = result[:rules].first
+    missing_check = material_rule[:checks].find do |check|
+      check[:id] == 'missing_back_face_material'
+    end
+
+    assert_equal 1, missing_check[:count]
+    assert_equal 'warning', missing_check[:severity]
+    assert_equal [face.persistent_id], missing_check[:entity_ids]
+    assert_equal 0, result[:error_count]
+    assert_equal 1, result[:warning_count]
+    assert result[:passed]
+  end
+
+  def test_modeling_does_not_warn_when_opaque_front_has_no_back_material
+    face = entity('Face', material: :opaque)
+    root = group('Opaque leaf', entities: [face], solid: true)
+
+    result = @inspector.inspect(root, [], ['material'], 'modeling')
+    missing_check = result[:rules].first[:checks].find do |check|
+      check[:id] == 'missing_back_face_material'
+    end
+
+    assert_equal 0, missing_check[:count]
+    assert_equal 0, result[:warning_count]
+  end
+
+  def test_opaque_back_material_is_reported_even_when_front_is_transparent
+    transparent = FakeMaterial.new(alpha: 0.4, texture: nil, use_alpha: true)
+    face = entity('Face', material: transparent, back_material: :opaque)
+    root = group('Transparent leaf', entities: [face], solid: true)
+
+    result = @inspector.inspect(root, [], ['material'], 'modeling')
+    back_check = result[:rules].first[:checks].find { |check| check[:id] == 'back_face_material' }
+
+    assert_equal 1, back_check[:count]
+    assert_equal [face.persistent_id], back_check[:entity_ids]
   end
 
   def test_opaque_front_material_reports_back_material
@@ -1186,7 +1230,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal [unnecessary_back.persistent_id], checks.fetch('back_face_material')[:entity_ids]
   end
 
-  def test_back_face_material_is_not_removed_when_shared_definition_has_transparent_variant
+  def test_opaque_back_material_is_reported_for_shared_definition_with_transparent_variant
     transparent = FakeMaterial.new(alpha: 0.4, texture: nil, use_alpha: true)
     face = entity('Face', back_material: :back)
     definition = FakeDefinition.new(
@@ -1213,7 +1257,7 @@ class ModelingInspectorTest < Minitest::Test
     result = @inspector.inspect(root, [], ['material'])
     checks = result[:rules].first[:checks].to_h { |check| [check[:id], check] }
 
-    assert_equal 0, checks.fetch('back_face_material')[:count]
+    assert_equal 1, checks.fetch('back_face_material')[:count]
     assert_equal 0, checks.fetch('group_material')[:count]
   end
 

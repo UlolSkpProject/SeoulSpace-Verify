@@ -753,7 +753,9 @@ module SeoulSpaceVerify
 
     def copy_missing_back_face_materials_from_front(inspection_type = nil, entity_ids = nil)
       type = normalize_inspection_type(inspection_type || @inspection_type)
-      return selection_error('뒷면 재질 누락 수정은 RM 검사에서만 사용할 수 있습니다.') unless type == 'rm'
+      unless %w[modeling rm].include?(type)
+        return selection_error('뒷면 재질 누락 수정은 Modeling 또는 RM 검사에서만 사용할 수 있습니다.')
+      end
 
       ids = Array(entity_ids).map(&:to_s).reject(&:empty?).uniq
       return selection_error('수정할 뒷면 재질 누락 검사 결과가 없습니다.') if ids.empty?
