@@ -381,6 +381,24 @@ class ApplicationTest < Minitest::Test
     end
   end
 
+  class FakeFaceVertexOverlayService
+    attr_reader :shown, :clear_count
+
+    def initialize
+      @clear_count = 0
+    end
+
+    def show(model, entities)
+      @shown = [model, entities]
+      { ok: true, vertex_overlay: true, point_count: 6 }
+    end
+
+    def clear
+      @clear_count += 1
+      { ok: true, cleared: true }
+    end
+  end
+
   def setup
     @application = SeoulSpaceVerify::Application.new
   end
@@ -1916,6 +1934,43 @@ class ApplicationTest < Minitest::Test
     assert result[:ok]
     assert_equal options, focus_service.focused_options
     assert_equal 1, overlay_service.clear_count
+  end
+
+  def test_focus_entities_displays_vertices_for_the_selected_unpainted_faces
+    focus_service = FakeFocusService.new
+    overlay_service = FakeOverlayService.new
+    vertex_overlay_service = FakeFaceVertexOverlayService.new
+    application = SeoulSpaceVerify::Application.new(
+      SeoulSpaceVerify::ModelingInspector.new,
+      SeoulSpaceVerify::ModelingMaterialService.new,
+      focus_service,
+      overlay_service,
+      face_vertex_overlay_service: vertex_overlay_service
+    )
+    face = FakeEntity.new(typename: 'Face', name: 'Missing front', persistent_id: 11)
+    model = FakeModel.new([face])
+    Sketchup.active_model = model
+
+    result = application.focus_entities(
+      {
+        'visible_paths' => ['10.20'],
+        'selection_entity_ids' => ['11'],
+        'vertex_overlay' => true
+      },
+      'modeling'
+    )
+
+    assert result[:ok]
+    assert result[:vertex_overlay]
+    assert_equal 6, result[:vertex_count]
+    assert_equal [model, [face]], vertex_overlay_service.shown
+    assert_equal 1, overlay_service.clear_count
+    assert_equal 1, vertex_overlay_service.clear_count
+
+    application.restore_model_focus
+
+    assert_equal 2, overlay_service.clear_count
+    assert_equal 2, vertex_overlay_service.clear_count
   end
 
   def test_focus_entities_delegates_selection_paths

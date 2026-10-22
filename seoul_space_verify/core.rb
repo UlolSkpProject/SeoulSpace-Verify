@@ -130,6 +130,7 @@ module SeoulSpaceVerify
   require_relative 'services/modeling_material_service'
   require_relative 'services/model_focus_service'
   require_relative 'services/overlap_overlay'
+  require_relative 'services/face_vertex_overlay'
   require_relative 'app/application'
   require_relative 'ui/main_dialog'
 

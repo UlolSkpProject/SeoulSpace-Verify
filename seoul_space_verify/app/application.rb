@@ -7,6 +7,7 @@ require_relative '../services/modeling_material_service'
 require_relative '../services/camera_controller'
 require_relative '../services/model_focus_service'
 require_relative '../services/overlap_overlay'
+require_relative '../services/face_vertex_overlay'
 require_relative '../inspectors/bounding_box_inspector'
 require_relative '../inspectors/unused_items_inspector'
 
@@ -26,13 +27,15 @@ module SeoulSpaceVerify
       overlay_service = OverlapOverlayService.new,
       bounding_box_inspector = BoundingBoxInspector.new,
       unused_items_inspector = UnusedItemsInspector.new,
-      camera_controller = CameraController.new
+      camera_controller = CameraController.new,
+      face_vertex_overlay_service: FaceVertexOverlayService.new
     )
       @inspector = inspector
       @material_service = material_service
       @camera_controller = camera_controller
       @focus_service = focus_service || ModelFocusService.new(camera_controller: @camera_controller)
       @overlay_service = overlay_service
+      @face_vertex_overlay_service = face_vertex_overlay_service
       @bounding_box_inspector = bounding_box_inspector
       @unused_items_inspector = unused_items_inspector
       @inspected_root = nil
@@ -137,7 +140,7 @@ module SeoulSpaceVerify
       end
 
       cancel_modeling_inspection
-      overlay_service.clear
+      clear_focus_overlays
       focus_service.restore
       instance_variable_set("@#{role}_target", nil)
       @inspected_root = nil
@@ -168,7 +171,7 @@ module SeoulSpaceVerify
       end
 
       cancel_modeling_inspection
-      overlay_service.clear
+      clear_focus_overlays
       focus_service.restore
       @inspected_root = nil
       @inspected_modeling_root = nil
@@ -408,7 +411,7 @@ module SeoulSpaceVerify
       session.cancel if session&.respond_to?(:cancel)
       @inspection_session = nil
       @inspector.clear_overlap_session if @inspector.respond_to?(:clear_overlap_session)
-      overlay_service.clear
+      clear_focus_overlays
       focus_service.restore
       true
     rescue StandardError
@@ -485,7 +488,7 @@ module SeoulSpaceVerify
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
-      overlay_service.clear
+      clear_focus_overlays
       focus_service.restore
       result = @inspector.repair_door_adjacency(
         root,
@@ -532,7 +535,7 @@ module SeoulSpaceVerify
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
-      overlay_service.clear
+      clear_focus_overlays
       focus_service.restore
       operation_started = false
       model.start_operation('Remove Unused Model Items', true)
@@ -891,9 +894,21 @@ module SeoulSpaceVerify
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
       settings = options.respond_to?(:each_pair) ? options : {}
-      overlay_service.clear
+      clear_focus_overlays
       focus_result = focus_service.focus_entities(model, settings)
       return focus_result unless focus_result[:ok]
+      if settings['vertex_overlay'] || settings[:vertex_overlay]
+        entities = if model.respond_to?(:selection) && model.selection.respond_to?(:to_a)
+                     model.selection.to_a
+                   else
+                     []
+                   end
+        overlay_result = face_vertex_overlay_service.show(model, entities)
+        result = focus_result.merge(vertex_overlay: overlay_result[:ok])
+        result[:vertex_overlay_warning] = overlay_result[:message] unless overlay_result[:ok]
+        result[:vertex_count] = overlay_result[:point_count] if overlay_result[:ok]
+        return result
+      end
       return focus_result unless settings['overlap'] || settings[:overlap]
 
       paths = Array(settings['visible_paths'] || settings[:visible_paths])
@@ -928,7 +943,7 @@ module SeoulSpaceVerify
     end
 
     def restore_model_focus
-      overlay_service.clear
+      clear_focus_overlays
       focus_service.restore
     end
 
@@ -979,7 +994,7 @@ module SeoulSpaceVerify
       model = Sketchup.active_model
       return selection_error('SketchUp 모델이 열려 있지 않습니다.') unless model
 
-      overlay_service.clear
+      clear_focus_overlays
       focus_service.restore
       operation_started = false
       model.start_operation(operation_name, true)
@@ -1101,6 +1116,15 @@ module SeoulSpaceVerify
 
     def overlay_service
       @overlay_service ||= OverlapOverlayService.new
+    end
+
+    def face_vertex_overlay_service
+      @face_vertex_overlay_service ||= FaceVertexOverlayService.new
+    end
+
+    def clear_focus_overlays
+      overlay_service.clear
+      face_vertex_overlay_service.clear
     end
 
     def inspected_ancestor_path

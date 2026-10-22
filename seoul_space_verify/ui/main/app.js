@@ -1361,7 +1361,7 @@
       var entityIds = Array.isArray(issue.entity_ids) && issue.entity_ids.length
         ? issue.entity_ids.map(String)
         : [String(issue.entity_id)];
-      return {
+      var groupedOptions = {
         visible_paths: [path],
         selection_entity_ids: entityIds,
         frame_paths: [path],
@@ -1371,6 +1371,8 @@
         zoom: 'extents',
         projection: 'parallel'
       };
+      if (issue.code === 'unpainted_front_face') groupedOptions.vertex_overlay = true;
+      return groupedOptions;
     }
 
     return {

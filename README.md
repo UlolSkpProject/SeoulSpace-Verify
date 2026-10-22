@@ -42,6 +42,7 @@ Material 결과는 앞면, Group, Edge, 뒷면 항목으로 구분합니다. Com
 
 - Solid여부 확인의 허용되지 않는 객체, Face 방향 검사, 태그 검사, 앞면 Material 누락, 뒷면 Material, Raw Geometry 오류를 클릭하면 해당 Group 편집 경로로 들어갑니다.
 - Solid 겹침 오류를 클릭하면 해당 두 Solid만 표시하고, Boolean 교차 결과를 붉은 반투명 3D Overlay와 경계선으로 표시합니다. 선택된 카드를 다시 클릭하거나 다른 UI 영역을 클릭하거나 점검 Dialog를 닫으면 Overlay가 제거됩니다.
+- 앞면 재질 누락 오류를 클릭하면 해당 Face가 속한 Group으로 진입해 오류 Face를 선택하고, 선택 Face의 Vertex만 점 Overlay로 표시합니다. Overlay 제거 조건은 Solid 겹침 Overlay와 동일합니다.
 - Modeling의 불필요한 뒷면 Material은 항목별 제거와 일괄 제거를 지원합니다.
 - Group Material은 항목별 상속과 일괄 상속을 지원합니다. 상속 전 확인 모달을 표시합니다.
 - Group Material 상속은 재질 없는 하위 Group을 통과해 재질 없는 Face까지 이어지며, 별도 재질이 있는 하위 Group부터는 해당 재질을 사용합니다. 투명 재질은 앞면와 뒷면 양쪽에, 불투명 재질은 앞면에만 적용합니다. 상속 후 Group Material은 기본 재질로 변경됩니다.
@@ -89,6 +90,7 @@ SeoulSpaceVerify/
 │   │   ├── material_transparency_cache.rb
 │   │   ├── model_focus_service.rb
 │   │   ├── modeling_material_service.rb
+│   │   ├── face_vertex_overlay.rb
 │   │   └── overlap_overlay.rb
 │   ├── domain/
 │   │   ├── model_building_type.rb

@@ -353,6 +353,8 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, 'data-focus-options="'
     assert_includes script, 'function focusOptionsForIssue(issue, placementPath)'
     assert_includes script, 'selection_entity_ids: entityIds'
+    assert_includes script, "if (issue.code === 'unpainted_front_face') groupedOptions.vertex_overlay = true;"
+    refute_includes script, "if (issue.code === 'missing_back_face_material') groupedOptions.vertex_overlay = true;"
     assert_includes script, "focusCard.getAttribute('data-focus-options')"
     assert_includes script, 'global.sketchup.focusEntities('
     assert_includes script, '겹침 영역을 X-Ray로 표시'
