@@ -27,7 +27,10 @@ module SeoulSpaceVerify
     end
 
     def start_check(type, thin_threshold_inches, direct_overlap_threshold_inches)
-      @native_bridge.start_check(type, thin_threshold_inches, direct_overlap_threshold_inches)
+      overlap_tolerance = Float(thin_threshold_inches)
+      result = @native_bridge.start_check(type, overlap_tolerance, direct_overlap_threshold_inches)
+      @overlap_tolerance_inches = overlap_tolerance
+      result
     end
 
     def progress
@@ -81,7 +84,8 @@ module SeoulSpaceVerify
         first,
         second,
         target_entities,
-        overlay_parent_transformation
+        overlay_parent_transformation,
+        overlap_tolerance_inches: @overlap_tolerance_inches
       )
       return result.merge(native_volume: native_volume, native_type: type, pair_key: pair_key) unless result[:ok]
 

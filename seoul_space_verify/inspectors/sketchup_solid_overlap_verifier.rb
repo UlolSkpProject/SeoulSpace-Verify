@@ -156,9 +156,21 @@ module SeoulSpaceVerify
       true
     end
 
-    def inspect_pair(first, second, target_entities, overlay_parent_transformation = nil)
+    def inspect_pair(
+      first,
+      second,
+      target_entities,
+      overlay_parent_transformation = nil,
+      overlap_tolerance_inches: LINEAR_TOLERANCE_INCHES
+    )
+      overlap_tolerance = valid_overlap_tolerance(overlap_tolerance_inches)
       if prepared_session_for?(target_entities)
-        return inspect_prepared_pair(first, second, overlay_parent_transformation)
+        return inspect_prepared_pair(
+          first,
+          second,
+          overlay_parent_transformation,
+          overlap_tolerance
+        )
       end
 
       model = @model_provider.call
@@ -188,7 +200,8 @@ module SeoulSpaceVerify
         inspect_pair_by_shells(
           shell_pairs,
           target_entities,
-          overlay_parent_transformation
+          overlay_parent_transformation,
+          overlap_tolerance
         )
       else
         inspect_pair_as_groups(
@@ -196,7 +209,8 @@ module SeoulSpaceVerify
           second,
           target_entities,
           overlay_parent_transformation,
-          temporary_entities
+          temporary_entities,
+          overlap_tolerance
         )
       end
     rescue StandardError => e
@@ -219,7 +233,7 @@ module SeoulSpaceVerify
       @session && @session[:target_entities].equal?(target_entities)
     end
 
-    def inspect_prepared_pair(first, second, overlay_parent_transformation)
+    def inspect_prepared_pair(first, second, overlay_parent_transformation, overlap_tolerance)
       first_shells = prepared_shells(first)
       second_shells = prepared_shells(second)
       return failure('Solid를 연결된 Shell로 분리할 수 없습니다.') if first_shells.empty? || second_shells.empty?
@@ -231,7 +245,7 @@ module SeoulSpaceVerify
         overlay_parent_transformation,
         entity_transformation(@session[:workspace])
       )
-      inspect_shell_pairs(shell_pairs, parent_transformation) do |shell, temporary_entities|
+      inspect_shell_pairs(shell_pairs, parent_transformation, overlap_tolerance) do |shell, temporary_entities|
         duplicate_shell_operand(shell, @session[:workspace_entities], temporary_entities)
       end
     rescue StandardError => e
@@ -264,17 +278,18 @@ module SeoulSpaceVerify
     def inspect_pair_by_shells(
       shell_pairs,
       target_entities,
-      overlay_parent_transformation
+      overlay_parent_transformation,
+      overlap_tolerance
     )
       # SketchUp can misclassify disconnected volumes when a whole multi-shell
       # group is passed to Group#intersect, so rebuild only each candidate
       # shell in a new empty group. Never explode or regroup source entities.
-      inspect_shell_pairs(shell_pairs, overlay_parent_transformation) do |shell, pair_entities|
+      inspect_shell_pairs(shell_pairs, overlay_parent_transformation, overlap_tolerance) do |shell, pair_entities|
         build_shell_operand(shell, target_entities, pair_entities)
       end
     end
 
-    def inspect_shell_pairs(shell_pairs, overlay_parent_transformation)
+    def inspect_shell_pairs(shell_pairs, overlay_parent_transformation, overlap_tolerance)
       volume = 0.0
       geometries = []
       shell_pairs.each do |first_shell, second_shell|
@@ -290,12 +305,12 @@ module SeoulSpaceVerify
 
         result = first_operand.intersect(second_operand)
         pair_entities << result if result
-        result_volume = solid_volume(result)
-        next unless result_volume > VOLUME_TOLERANCE_IN3
+        intersection_component_results(result, overlay_parent_transformation).each do |component|
+          next unless qualifying_intersection_component?(component, overlap_tolerance)
 
-        volume += result_volume
-        geometry = overlay_geometry(result, overlay_parent_transformation)
-        geometries << geometry if geometry
+          volume += component[:volume]
+          geometries << component[:geometry] if component[:geometry]
+        end
       ensure
         erase_temporary_entities(pair_entities)
       end
@@ -308,7 +323,8 @@ module SeoulSpaceVerify
       second,
       target_entities,
       overlay_parent_transformation,
-      temporary_entities
+      temporary_entities,
+      overlap_tolerance
     )
       first_copy = build_boolean_copy(first, target_entities)
       second_copy = build_boolean_copy(second, target_entities)
@@ -318,11 +334,11 @@ module SeoulSpaceVerify
 
       result = first_copy.intersect(second_copy)
       temporary_entities << result if result
-      volume = solid_volume(result)
-      geometry = if volume > VOLUME_TOLERANCE_IN3
-                   overlay_geometry(result, overlay_parent_transformation)
-                 end
-      overlap_result(volume, geometry)
+      components = intersection_component_results(result, overlay_parent_transformation).select do |component|
+        qualifying_intersection_component?(component, overlap_tolerance)
+      end
+      volume = components.sum { |component| component[:volume] }
+      overlap_result(volume, merge_overlay_geometries(components.map { |component| component[:geometry] }))
     end
 
     def overlap_result(volume, geometry)
@@ -517,6 +533,117 @@ module SeoulSpaceVerify
       0.0
     end
 
+    def intersection_component_results(entity, parent_transformation)
+      return [] unless manifold?(entity)
+
+      definition = entity.definition if entity.respond_to?(:definition)
+      entities = definition.entities if definition&.respond_to?(:entities)
+      faces = entities&.to_a&.select { |child| child.typename.to_s == 'Face' }
+      return fallback_intersection_result(entity, parent_transformation) if faces.nil? || faces.empty?
+
+      components = connected_face_components(faces)
+      unless components.all? { |component| closed_face_component?(component) }
+        return fallback_intersection_result(entity, parent_transformation)
+      end
+
+      transformation = entity_transformation(entity)
+      components.map do |component|
+        geometry = overlay_geometry(entity, parent_transformation, component)
+        {
+          volume: face_component_volume(component, transformation),
+          geometry: geometry,
+          bounds: geometry && geometry[:bounds],
+          tolerance_applicable: true
+        }
+      end
+    end
+
+    def fallback_intersection_result(entity, parent_transformation)
+      volume = solid_volume(entity)
+      return [] unless volume.positive?
+
+      geometry = overlay_geometry(entity, parent_transformation)
+      [{
+        volume: volume,
+        geometry: geometry,
+        bounds: geometry && geometry[:bounds],
+        tolerance_applicable: false
+      }]
+    end
+
+    def qualifying_intersection_component?(component, overlap_tolerance)
+      return false unless component[:volume].to_f > VOLUME_TOLERANCE_IN3
+      return true unless component[:tolerance_applicable]
+
+      bounds = component[:bounds]
+      return true unless bounds
+
+      3.times.all? do |axis|
+        bounds[:max][axis].to_f - bounds[:min][axis].to_f > overlap_tolerance
+      end
+    end
+
+    def valid_overlap_tolerance(value)
+      tolerance = value.nil? ? LINEAR_TOLERANCE_INCHES : Float(value)
+      unless tolerance.finite? && tolerance.positive?
+        raise ArgumentError, 'Overlap tolerance must be finite and positive.'
+      end
+
+      tolerance
+    end
+
+    def closed_face_component?(faces)
+      lookup = Array(faces).each_with_object({}) { |face, memo| memo[face.object_id] = true }
+      edges = Array(faces).flat_map { |face| face.respond_to?(:edges) ? Array(face.edges) : [] }.uniq
+      return false if edges.empty?
+
+      edges.all? do |edge|
+        edge.respond_to?(:faces) &&
+          Array(edge.faces).count { |face| lookup[face.object_id] } == 2
+      end
+    end
+
+    def face_component_volume(faces, transformation)
+      triangles = Array(faces).flat_map do |face|
+        mesh = face.mesh(0)
+        1.upto(mesh.count_polygons).flat_map do |index|
+          polygon = Array(mesh.polygon_points_at(index)).map do |point|
+            transform_point(point, transformation)
+          end
+          next [] if polygon.length < 3
+
+          1.upto(polygon.length - 2).map do |offset|
+            [polygon[0], polygon[offset], polygon[offset + 1]]
+          end
+        end
+      end
+      return 0.0 if triangles.empty?
+
+      origin = triangles.first.first
+      signed_volume = triangles.sum do |first, second, third|
+        tetrahedron_signed_volume(first, second, third, origin)
+      end
+      volume = signed_volume.abs
+      volume.finite? ? volume : 0.0
+    end
+
+    def tetrahedron_signed_volume(first, second, third, origin)
+      ax = first.x.to_f - origin.x.to_f
+      ay = first.y.to_f - origin.y.to_f
+      az = first.z.to_f - origin.z.to_f
+      bx = second.x.to_f - origin.x.to_f
+      by = second.y.to_f - origin.y.to_f
+      bz = second.z.to_f - origin.z.to_f
+      cx = third.x.to_f - origin.x.to_f
+      cy = third.y.to_f - origin.y.to_f
+      cz = third.z.to_f - origin.z.to_f
+      (
+        ax * (by * cz - bz * cy) -
+        ay * (bx * cz - bz * cx) +
+        az * (bx * cy - by * cx)
+      ) / 6.0
+    end
+
     def manifold?(entity)
       definition = entity.definition if entity.respond_to?(:definition)
       return definition.manifold? if definition&.respond_to?(:manifold?)
@@ -527,7 +654,7 @@ module SeoulSpaceVerify
       false
     end
 
-    def overlay_geometry(entity, parent_transformation = nil)
+    def overlay_geometry(entity, parent_transformation = nil, component_faces = nil)
       definition = entity.definition if entity.respond_to?(:definition)
       entities = definition.entities if definition&.respond_to?(:entities)
       return nil unless entities
@@ -537,13 +664,19 @@ module SeoulSpaceVerify
       triangles = []
       lines = []
 
-      entities.each do |child|
-        case child.typename.to_s
-        when 'Face'
-          append_face_triangles(triangles, child, transformation)
-        when 'Edge'
-          append_edge_line(lines, child, transformation)
-        end
+      faces = component_faces || entities.to_a.select { |child| child.typename.to_s == 'Face' }
+      edges = if component_faces
+                Array(component_faces).flat_map do |face|
+                  face.respond_to?(:edges) ? Array(face.edges) : []
+                end.uniq
+              else
+                entities.to_a.select { |child| child.typename.to_s == 'Edge' }
+              end
+      Array(faces).each do |face|
+        append_face_triangles(triangles, face, transformation)
+      end
+      edges.each do |edge|
+        append_edge_line(lines, edge, transformation)
       end
 
       points = triangles + lines

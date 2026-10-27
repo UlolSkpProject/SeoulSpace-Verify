@@ -87,6 +87,37 @@ class SketchupSolidOverlapVerifierTest < Minitest::Test
   end
   GeometryDefinition = Struct.new(:entities)
 
+  class ClosedFace
+    attr_accessor :edges
+
+    def initialize(points)
+      @mesh = PolygonMesh.new([points])
+      @edges = []
+    end
+
+    def typename
+      'Face'
+    end
+
+    def mesh(_flags)
+      @mesh
+    end
+  end
+
+  class ClosedEdge
+    attr_reader :start, :end, :faces
+
+    def initialize(first, second, faces)
+      @start = Vertex.new(first)
+      @end = Vertex.new(second)
+      @faces = faces
+    end
+
+    def typename
+      'Edge'
+    end
+  end
+
   class ShellFace
     attr_accessor :edges
     attr_reader :loops, :outer_loop
@@ -504,6 +535,75 @@ class SketchupSolidOverlapVerifierTest < Minitest::Test
     ], target.boolean_pairs
   end
 
+  def test_intersection_shells_apply_volume_tolerance_before_aggregation
+    first_shell = tetrahedron_shell([0, 0, 0], 0.75e-9)
+    second_shell = tetrahedron_shell([1, 1, 1], 0.75e-9)
+    boolean_result = BooleanResult.new(
+      1.5e-9,
+      definition: GeometryDefinition.new(first_shell + second_shell)
+    )
+    inspector = ShellInspector.new(-> { Model.new })
+    target = TargetEntities.new(boolean_result)
+
+    result = inspector.inspect_pair(
+      { group: Group.new(:definition_a), transformation: :first },
+      { group: Group.new(:definition_b), transformation: :second },
+      target
+    )
+
+    assert result[:ok]
+    refute result[:overlap]
+    assert_equal 0.0, result[:volume_in3]
+    assert_nil result[:overlay_geometry]
+  end
+
+  def test_intersection_shells_apply_overlap_tolerance_before_aggregation
+    shell_volume = (0.04**3) / 6.0
+    first_shell = tetrahedron_shell([0, 0, 0], shell_volume)
+    second_shell = tetrahedron_shell([1, 1, 1], shell_volume)
+    boolean_result = BooleanResult.new(
+      shell_volume * 2.0,
+      definition: GeometryDefinition.new(first_shell + second_shell)
+    )
+    inspector = ShellInspector.new(-> { Model.new })
+    target = TargetEntities.new(boolean_result)
+
+    result = inspector.inspect_pair(
+      { group: Group.new(:definition_a), transformation: :first },
+      { group: Group.new(:definition_b), transformation: :second },
+      target,
+      nil,
+      overlap_tolerance_inches: 0.05
+    )
+
+    assert result[:ok]
+    refute result[:overlap]
+    assert_equal 0.0, result[:volume_in3]
+    assert_nil result[:overlay_geometry]
+  end
+
+  def test_intersection_shells_keep_only_components_above_volume_tolerance
+    retained_shell = tetrahedron_shell([0, 0, 0], 2.0e-9)
+    ignored_shell = tetrahedron_shell([1, 1, 1], 0.75e-9)
+    boolean_result = BooleanResult.new(
+      2.75e-9,
+      definition: GeometryDefinition.new(retained_shell + ignored_shell)
+    )
+    inspector = ShellInspector.new(-> { Model.new })
+    target = TargetEntities.new(boolean_result)
+
+    result = inspector.inspect_pair(
+      { group: Group.new(:definition_a), transformation: :first },
+      { group: Group.new(:definition_b), transformation: :second },
+      target
+    )
+
+    assert result[:overlap]
+    assert_in_delta 2.0e-9, result[:volume_in3], 1.0e-15
+    assert_equal 12, result[:overlay_geometry][:triangles].length
+    assert result[:overlay_geometry][:bounds][:max].all? { |coordinate| coordinate < 1.0 }
+  end
+
   def test_session_copies_all_shells_once_and_tags_their_sources
     first_specs = [shell_spec(:first, [0, 0, 0], [2, 2, 2])]
     second_specs = [shell_spec(:second, [1, 1, 1], [3, 3, 3])]
@@ -715,6 +815,37 @@ class SketchupSolidOverlapVerifierTest < Minitest::Test
       volume,
       definition: GeometryDefinition.new([Face.new(PolygonMesh.new([points]))])
     )
+  end
+
+  def tetrahedron_shell(origin, volume)
+    side = (volume * 6.0)**(1.0 / 3.0)
+    x, y, z = origin
+    points = [
+      Point.new(x, y, z),
+      Point.new(x + side, y, z),
+      Point.new(x, y + side, z),
+      Point.new(x, y, z + side)
+    ]
+    face_indices = [
+      [0, 2, 1],
+      [0, 1, 3],
+      [0, 3, 2],
+      [1, 2, 3]
+    ]
+    faces = face_indices.map { |indices| ClosedFace.new(indices.map { |index| points[index] }) }
+    edge_faces = Hash.new { |hash, key| hash[key] = [] }
+    face_indices.each_with_index do |indices, face_index|
+      indices.each_with_index do |first, offset|
+        second = indices[(offset + 1) % indices.length]
+        edge_faces[[first, second].sort] << faces[face_index]
+      end
+    end
+    edges = edge_faces.map do |(first, second), edge_members|
+      ClosedEdge.new(points[first], points[second], edge_members).tap do |edge|
+        edge_members.each { |face| face.edges << edge }
+      end
+    end
+    faces + edges
   end
 
   def context(minimum, maximum, transformation)

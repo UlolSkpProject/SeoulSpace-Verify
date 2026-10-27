@@ -428,8 +428,10 @@ class ModelingInspectorTest < Minitest::Test
   end
 
   def test_door_inspection_step_follows_solid_overlap
+    inspector = Object.new
+    inspector.define_singleton_method(:native_adjacency_plan?) { |_entries| false }
     session = SeoulSpaceVerify::ModelingInspector::InspectionSession.new(
-      Object.new,
+      inspector,
       nil,
       [],
       [],
@@ -1943,7 +1945,7 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal rejected.persistent_id, item[:entity_id]
     assert_equal [root.persistent_id, rejected.persistent_id].join('.'), item[:focus_pid_path]
     assert_includes item[:path], 'Rejected Solid'
-    assert_equal %w[Accepted A Accepted B], loads.last
+    assert_equal ['Accepted A', 'Accepted B'], loads.last
   end
 
   def test_native_overlap_is_polled_then_confirmed_by_sketchup_and_cached

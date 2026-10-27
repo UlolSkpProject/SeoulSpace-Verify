@@ -128,55 +128,96 @@ std::optional<OverlapResult> intersect_manifolds(
         }
         return std::nullopt;
     }
-    const double volume = intersection.Volume() * CUBIC_INCH_TO_CUBIC_METER;
-    if (!is_positive_overlap_volume(volume))
+
+    std::vector<manifold::Manifold> components = intersection.Decompose();
+    if (components.empty())
     {
         if (disposition)
         {
-            *disposition = OverlapDisposition::NonPositiveVolume;
+            *disposition = OverlapDisposition::Uncertain;
         }
-        return std::nullopt;
+        components.push_back(intersection);
     }
 
-    const ThicknessResult thin_classification = classify_overlap_thickness(
-        intersection,
-        thin_threshold
-    );
-    if (thin_classification == ThicknessResult::Thin)
-    {
-        if (disposition)
-        {
-            *disposition = OverlapDisposition::Thin;
-        }
-        return std::nullopt;
-    }
+    std::vector<manifold::Manifold> retained_components;
+    retained_components.reserve(components.size());
+    double retained_volume = 0.0;
+    bool has_positive_component = false;
+    bool has_direct_component = false;
+    bool has_uncertain_component = false;
 
-    const ThicknessResult direct_classification = classify_overlap_thickness(
-        intersection,
-        direct_overlap_threshold
-    );
-    const bool direct_overlap = direct_classification == ThicknessResult::Thick;
-    if (disposition)
+    for (const manifold::Manifold& component : components)
     {
-        if (direct_overlap)
+        const double component_volume = component.Volume() * CUBIC_INCH_TO_CUBIC_METER;
+        if (!is_positive_overlap_volume(component_volume))
         {
-            *disposition = OverlapDisposition::DirectOverlap;
+            continue;
+        }
+        has_positive_component = true;
+
+        const ThicknessResult thin_classification = classify_overlap_thickness(
+            component,
+            thin_threshold
+        );
+        if (thin_classification == ThicknessResult::Thin)
+        {
+            continue;
+        }
+
+        const ThicknessResult direct_classification = classify_overlap_thickness(
+            component,
+            direct_overlap_threshold
+        );
+        if (direct_classification == ThicknessResult::Thick)
+        {
+            has_direct_component = true;
         }
         else if (thin_classification == ThicknessResult::Thick &&
                  direct_classification == ThicknessResult::Thin)
         {
-            *disposition = OverlapDisposition::Thick;
+            // This component remains a second-stage verification candidate.
         }
         else
         {
-            *disposition = OverlapDisposition::Uncertain;
+            has_uncertain_component = true;
         }
+
+        retained_volume += component_volume;
+        retained_components.push_back(component);
     }
 
-    manifold::MeshGL64 mesh = intersection.GetMeshGL64();
+    if (retained_components.empty())
+    {
+        if (disposition)
+        {
+            *disposition = has_positive_component
+                ? OverlapDisposition::Thin
+                : OverlapDisposition::NonPositiveVolume;
+        }
+        return std::nullopt;
+    }
+
+    if (disposition)
+    {
+        *disposition = has_direct_component
+            ? OverlapDisposition::DirectOverlap
+            : (has_uncertain_component
+                ? OverlapDisposition::Uncertain
+                : OverlapDisposition::Thick);
+    }
+
+    manifold::Manifold retained = retained_components.size() == 1
+        ? retained_components.front()
+        : manifold::Manifold::Compose(retained_components);
+    if (retained.Status() != manifold::Manifold::Error::NoError)
+    {
+        throw std::runtime_error("Manifold overlap component composition failed");
+    }
+
+    manifold::MeshGL64 mesh = retained.GetMeshGL64();
     OverlapResult result;
-    result.volume = volume;
-    result.direct_overlap = direct_overlap;
+    result.volume = retained_volume;
+    result.direct_overlap = has_direct_component;
     result.vertices.reserve(static_cast<std::size_t>(mesh.NumVert()) * 3);
     for (std::size_t index = 0; index < static_cast<std::size_t>(mesh.NumVert()); ++index)
     {

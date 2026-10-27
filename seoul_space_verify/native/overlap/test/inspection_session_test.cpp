@@ -299,6 +299,36 @@ void verify_overlap_thickness_classifier()
     require(invalid_tolerance_rejected, "non-positive thickness tolerance was accepted");
 }
 
+void verify_disconnected_overlap_components_are_filtered_individually()
+{
+    constexpr double cubic_inch_to_cubic_meter = 0.000016387064;
+    const manifold::Manifold cube = manifold::Manifold::Cube(manifold::vec3(1.0), true);
+    const manifold::Manifold first = cube + cube.Translate(manifold::vec3(10.0, 0.0, 0.0));
+    const double thin_penetration = TEST_THIN_THRESHOLD_INCHES * 0.5;
+    const double thick_penetration = 0.5;
+    const manifold::Manifold second =
+        cube.Translate(manifold::vec3(1.0 - thin_penetration, 0.0, 0.0)) +
+        cube.Translate(manifold::vec3(10.0 + 1.0 - thick_penetration, 0.0, 0.0));
+
+    OverlapDisposition disposition = OverlapDisposition::Uncertain;
+    const std::optional<OverlapResult> result = intersect_manifolds(
+        first,
+        second,
+        TEST_THIN_THRESHOLD_INCHES,
+        TEST_DIRECT_OVERLAP_THRESHOLD_INCHES,
+        &disposition
+    );
+
+    require(result.has_value(), "thick disconnected overlap component was removed");
+    require(disposition == OverlapDisposition::DirectOverlap,
+            "thick disconnected overlap component was not classified directly");
+    require(result->direct_overlap, "direct overlap flag is missing");
+    require(
+        std::abs(result->volume - thick_penetration * cubic_inch_to_cubic_meter) < 1.0e-15,
+        "thin disconnected component was included in the retained overlap volume"
+    );
+}
+
 } // namespace
 
 int main()
@@ -307,6 +337,7 @@ int main()
     {
         verify_contact_and_overlap_semantics();
         verify_overlap_thickness_classifier();
+        verify_disconnected_overlap_components_are_filtered_individually();
 
         InspectionSession empty_session;
         const std::vector<std::uint8_t> empty = cube_batch({});

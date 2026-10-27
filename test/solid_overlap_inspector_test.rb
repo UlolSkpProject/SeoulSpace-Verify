@@ -17,8 +17,21 @@ class SolidOverlapInspectorTest < Minitest::Test
       true
     end
 
-    def inspect_pair(first, second, target_entities, parent_transformation = nil)
-      @calls << [:inspect, first, second, target_entities, parent_transformation]
+    def inspect_pair(
+      first,
+      second,
+      target_entities,
+      parent_transformation = nil,
+      overlap_tolerance_inches: nil
+    )
+      @calls << [
+        :inspect,
+        first,
+        second,
+        target_entities,
+        parent_transformation,
+        overlap_tolerance_inches
+      ]
       @result
     end
 
@@ -187,6 +200,7 @@ class SolidOverlapInspectorTest < Minitest::Test
     second = solid_context('20.1')
     target_entities = Object.new
 
+    inspector.start_check('modeling', 0.05, 0.1)
     inspector.begin_verification_session([first, second], target_entities)
     result = inspector.verify_candidate('modeling', '10.1:20.1', first, second, target_entities)
     inspector.end_verification_session
@@ -213,6 +227,7 @@ class SolidOverlapInspectorTest < Minitest::Test
     second = solid_context('20.1')
     target_entities = Object.new
 
+    inspector.start_check('modeling', 0.05, 0.1)
     inspector.begin_verification_session([first, second], target_entities)
     result = inspector.verify_candidate('modeling', '10.1:20.1', first, second, target_entities)
     inspector.end_verification_session
@@ -223,6 +238,7 @@ class SolidOverlapInspectorTest < Minitest::Test
     assert_equal 0.0, result[:sketchup_volume]
     assert_nil result[:geometry]
     assert_equal %i[begin inspect end], verifier.calls.map(&:first)
+    assert_in_delta 0.05, verifier.calls.find { |call| call.first == :inspect }.last, 1.0e-12
   end
 
   def test_native_positive_candidate_falls_back_to_native_geometry_when_sketchup_geometry_is_missing

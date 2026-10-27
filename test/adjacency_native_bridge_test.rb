@@ -190,11 +190,16 @@ class AdjacencyNativeBridgeTest < Minitest::Test
       observed = [length_tolerance, normal_tolerance]
       true
     end
-    SeoulSpaceVerify::AdjacencyNativeBridge.stub(:native, native) do
+    bridge = SeoulSpaceVerify::AdjacencyNativeBridge
+    original_native = bridge.method(:native)
+    bridge.define_singleton_method(:native) { native }
+    begin
       SeoulSpaceVerify::AdjacencyNativeBridge.start_check(
         SeoulSpaceVerify::RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
         SeoulSpaceVerify::RmDoorAdjacencyInspector::NORMAL_TOLERANCE
       )
+    ensure
+      bridge.define_singleton_method(:native, original_native)
     end
 
     assert_equal [0.001, 0.000001], observed

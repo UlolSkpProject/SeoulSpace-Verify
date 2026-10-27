@@ -497,6 +497,7 @@ class UIMainMarkupTest < Minitest::Test
   def test_modeling_and_rm_edge_rules_and_bulk_fixes_are_wired
     html = File.read(File.expand_path('../seoul_space_verify/ui/main/index.html', __dir__), encoding: 'UTF-8')
     script = File.read(File.expand_path('../seoul_space_verify/ui/main/app.js', __dir__), encoding: 'UTF-8')
+    style = File.read(File.expand_path('../seoul_space_verify/ui/main/style.css', __dir__), encoding: 'UTF-8')
     dialog = File.read(File.expand_path('../seoul_space_verify/ui/main_dialog.rb', __dir__), encoding: 'UTF-8')
 
     assert_includes html, 'id="check-edge"'
