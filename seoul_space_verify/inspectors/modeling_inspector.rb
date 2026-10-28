@@ -1290,19 +1290,9 @@ module SeoulSpaceVerify
 
       rules[:rm_modeling_overlap][:severity_groups] = [
         {
-          id: 'rm_modeling_overlap_error',
-          title: 'Modeling과 겹침 검사 · Error',
-          description: '허용되지 않은 RM과 Modeling Solid의 체적 겹침입니다.',
-          severity: 'error',
-          count: 0,
-          truncated: false,
-          show_details: true,
-          items: []
-        },
-        {
           id: 'rm_modeling_overlap_warning',
           title: 'Modeling과 겹침 검사 · Warning',
-          description: '기타공간·계단 RM과 구조/창문(IS_WD)의 체적 겹침입니다.',
+          description: '정상 조합을 제외한 RM과 Modeling Solid의 체적 겹침입니다.',
           severity: 'warning',
           count: 0,
           truncated: false,
@@ -2632,7 +2622,7 @@ module SeoulSpaceVerify
         rm_context,
         modeling_context,
         "#{label}과 Modeling의 교차 검사를 완료하지 못했습니다: #{message}",
-        severity: :error
+        severity: :warning
       )
     end
 
@@ -3376,9 +3366,8 @@ module SeoulSpaceVerify
     def rm_modeling_overlap_disposition(rm_kind, modeling_kind)
       return :normal if rm_kind == :door && modeling_kind == :door
       return :normal if rm_kind == :window && modeling_kind == :window
-      return :warning if [:other, :stair].include?(rm_kind) && modeling_kind == :window
 
-      :error
+      :warning
     end
 
     def rm_modeling_obstacle_label(kind)

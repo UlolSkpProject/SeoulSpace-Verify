@@ -589,10 +589,9 @@ class UIMainMarkupTest < Minitest::Test
     assert_includes script, "input.value === 'rm_modeling_overlap'"
     assert_includes script, 'function rulesMarkup(rules)'
     assert_includes script, "rule.severity_groups.forEach"
-    assert_includes script, "severity: 'error'"
     assert_includes script, "severity: 'warning'"
-    assert_operator script.index("title: 'Modeling과 겹침 검사 · Error'"), :<,
-                    script.index("title: 'Modeling과 겹침 검사 · Warning'")
+    assert_includes script, "title: 'Modeling과 겹침 검사 · Warning'"
+    refute_includes script, "title: 'Modeling과 겹침 검사 · Error'"
     refute_includes dialog, 'door_tolerance_unit'
     assert_includes dialog, 'building_type, reset_session|'
   end

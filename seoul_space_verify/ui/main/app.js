@@ -819,7 +819,6 @@
       };
       if (ruleId === 'rm_modeling_overlap') {
         rule.severity_groups = [
-          { id: 'rm_modeling_overlap_error', title: 'Modeling과 겹침 검사 · Error', description: '', severity: 'error', count: 0, items: [] },
           { id: 'rm_modeling_overlap_warning', title: 'Modeling과 겹침 검사 · Warning', description: '', severity: 'warning', count: 0, items: [] }
         ];
       }
@@ -1474,7 +1473,6 @@
       'door_contact_one_rm_multiple_face_sets',
       'door_contact_excess',
       'solid_overlap',
-      'rm_modeling_overlap_error',
       'rm_modeling_overlap_warning'
     ].indexOf(issue.code) !== -1;
   }
@@ -1553,7 +1551,6 @@
       door_contact_one_rm_multiple_face_sets: 'DOOR · 동일 RM 양면 접촉',
       door_contact_excess: 'DOOR · RM 과다',
       solid_overlap: 'SOLID OVERLAP',
-      rm_modeling_overlap_error: 'RM–MODELING ERROR',
       rm_modeling_overlap_warning: 'RM–MODELING WARNING',
       unpainted_front_face: 'FRONT 미지정',
       missing_back_face_material: 'BACK 미지정',

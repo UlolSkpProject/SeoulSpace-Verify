@@ -34,7 +34,7 @@ Solid 겹침 검사 카드의 범위 선택은 기본값인 `전체`와 `표시�
 
 RM과 Modeling의 겹침 검사는 `기타공간 RM → 문 RM → 창문 RM → 계단 RM` 순서로 처리합니다. Native Direct Overlap은 2차 검증 없이 확정하고, 나머지 후보에 대해서만 전체 Solid를 미리 복사하지 않고 AABB 후보에 포함된 Shell을 지연 생성해 SketchUp `intersect`로 검증합니다. 각 RM 종류가 끝날 때 해당 종류의 임시 Shell을 해제합니다.
 
-겹침 결과는 Error와 Warning을 별도 결과 카드로 표시하며 Error 카드가 먼저 나옵니다. `기타공간·계단 RM ↔ 구조/창문(IS_WD)`은 Warning, `문 RM ↔ 구조/문(IS_DR)`과 `창문 RM ↔ 구조/창문(IS_WD)`은 정상으로 제외하고, 그 밖의 겹침과 Boolean 검사 실패는 Error로 판정합니다.
+`문 RM ↔ 구조/문(IS_DR)`과 `창문 RM ↔ 구조/창문(IS_WD)`은 정상으로 제외하고, 그 밖의 RM과 Modeling 겹침 및 Boolean 검사 실패는 모두 Warning으로 판정합니다.
 
 Modeling 검사에서는 앞면 재질의 `alpha`가 `1.0` 미만이거나 32bpp Texture에 `255` 미만의 Alpha 픽셀이 있으면 투명 재질로 판단하며, 이 경우 뒷면 Material을 허용합니다. RM 검사는 투명 여부와 관계없이 각 Face의 뒷면 Material 누락을 확인합니다.
 

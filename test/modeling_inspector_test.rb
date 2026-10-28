@@ -817,10 +817,41 @@ class ModelingInspectorTest < Minitest::Test
                instance_path: [modeling], rm_modeling_obstacle_kind: :structure }
 
     @inspector.instance_variable_set(:@rules, @inspector.send(:build_rules))
-    @inspector.send(:add_rm_modeling_overlap_issue, first, second, :door, :error)
+    @inspector.send(:add_rm_modeling_overlap_issue, first, second, :door, :warning)
     result = @inspector.send(:rule_result, :rm_modeling_overlap)
 
     assert_equal '문 RM가 구조와 겹칩니다.', result[:items].first[:message]
+  end
+
+  def test_rm_modeling_overlap_treats_only_matching_door_and_window_pairs_as_normal
+    assert_equal :normal, @inspector.send(:rm_modeling_overlap_disposition, :door, :door)
+    assert_equal :normal, @inspector.send(:rm_modeling_overlap_disposition, :window, :window)
+
+    %i[other door window stair].product(%i[structure door window movement]).each do |rm_kind, modeling_kind|
+      next if (rm_kind == :door && modeling_kind == :door) ||
+              (rm_kind == :window && modeling_kind == :window)
+
+      assert_equal :warning,
+                   @inspector.send(:rm_modeling_overlap_disposition, rm_kind, modeling_kind),
+                   "Expected #{rm_kind} ↔ #{modeling_kind} to be a warning"
+    end
+  end
+
+  def test_rm_modeling_overlap_failure_is_a_warning
+    rm = group('Door RM', entities: [], solid: true)
+    modeling = group('Structure', entities: [], solid: true)
+    first = { group: rm, path: ['RM', 'Door RM'], instance_path: [rm] }
+    second = { group: modeling, path: ['Modeling', 'Structure'], instance_path: [modeling] }
+
+    @inspector.instance_variable_set(:@rules, @inspector.send(:build_rules))
+    @inspector.send(:add_rm_modeling_overlap_failure, first, second, :door, 'Boolean failed')
+    rule = @inspector.send(:rule_result, :rm_modeling_overlap)
+
+    assert_equal 1, rule[:count]
+    assert_equal 1, rule[:severity_groups].length
+    assert_equal 'warning', rule[:severity_groups].first[:severity]
+    assert_equal 1, rule[:severity_groups].first[:count]
+    assert_equal 'rm_modeling_overlap_check_failed', rule[:items].first[:code]
   end
 
   def test_tag_rule_reports_missing_depth_two_group
@@ -2356,6 +2387,10 @@ class ModelingInspectorTest < Minitest::Test
     )
 
     assert_equal 1, result[:rules].first[:count]
+    assert result[:passed]
+    assert_equal 0, result[:error_count]
+    assert_equal 1, result[:warning_count]
+    assert_equal 1, result[:rules].first[:severity_groups].first[:count]
     assert_equal 'modeling_rm', calls.first[1]
     modeling_solids = loaded_modeling_contexts.select { |context| context[:leaf] && context[:solid] }
     assert_equal [modeling_solid, modeling_component], modeling_solids.map { |context| context[:group] }
