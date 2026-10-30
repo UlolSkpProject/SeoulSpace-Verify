@@ -456,13 +456,15 @@ module SeoulSpaceVerify
       type = normalize_inspection_type(inspection_type || @inspection_type)
       return selection_error('불필요 Edge 수정은 Modeling 또는 RM 검사에서만 사용할 수 있습니다.') if type == 'bounding_box'
 
+      face_changes = []
       perform_model_operation(
         'Remove Unnecessary Edges',
         type,
         'Edge',
-        rerun_rule_ids: ['edge']
+        rerun_rule_ids: ['edge'],
+        affected_face_changes: face_changes
       ) do |root|
-        removed_count = @inspector.remove_all_unnecessary_edges(root)
+        removed_count = @inspector.remove_all_unnecessary_edges(root, face_changes: face_changes)
         {
           removed_count: removed_count,
           message: "불필요 Edge #{removed_count}개를 제거했습니다."
@@ -977,7 +979,8 @@ module SeoulSpaceVerify
       operation_name,
       requested_type = nil,
       kind = 'Material',
-      rerun_rule_ids: nil
+      rerun_rule_ids: nil,
+      affected_face_changes: nil
     )
       return selection_error("점검이 완료된 후 #{kind}을 수정하세요.") if @inspection_session
 
@@ -1003,7 +1006,23 @@ module SeoulSpaceVerify
       model.commit_operation
       operation_started = false
 
-      inspection = rerun_inspection(root, rerun_rule_ids)
+      rerun_ids = rerun_rule_ids
+      face_change_targets = nil
+      if affected_face_changes && !affected_face_changes.empty?
+        face_change_targets = {}
+        affected_face_changes.each do |change|
+          ids = (face_change_targets[change[:geometry_key]] ||= [])
+          ids.replace((ids + change[:current_face_ids]).uniq)
+        end
+        enabled_face_rules = Array(@inspection_rule_ids_by_type[@inspection_type]).map(&:to_s) &
+                             %w[material reversed_face]
+        rerun_ids = (Array(rerun_rule_ids) + enabled_face_rules).uniq
+      end
+
+      inspection = rerun_inspection(root, rerun_ids, face_change_targets: face_change_targets)
+      if face_change_targets
+        inspection[:affected_face_ids] = affected_face_changes.flat_map { |change| change[:affected_face_ids] }.uniq
+      end
 
       {
         ok: true,
@@ -1036,7 +1055,7 @@ module SeoulSpaceVerify
       @unused_items_inspector ||= UnusedItemsInspector.new
     end
 
-    def rerun_inspection(root, rule_ids_override = nil)
+    def rerun_inspection(root, rule_ids_override = nil, face_change_targets: nil)
       return unused_items_inspector.inspect(root) if @inspection_type == 'unused'
 
       if @inspection_type == 'bounding_box'
@@ -1072,6 +1091,14 @@ module SeoulSpaceVerify
       if door_contact
         options[:adjacency_length_tolerance] = RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE
       end
+      if rule_ids_override
+        geometry_invariant_rules = %w[edge material reversed_face]
+        requested_rules = Array(rule_ids_override).map(&:to_s)
+        if requested_rules.all? { |rule_id| geometry_invariant_rules.include?(rule_id) }
+          options[:preserve_overlap_records] = true
+        end
+      end
+      options[:face_change_targets] = face_change_targets if face_change_targets
       @inspector.inspect(*arguments, **options)
     end
 

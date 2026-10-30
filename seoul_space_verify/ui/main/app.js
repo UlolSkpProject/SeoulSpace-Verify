@@ -1947,6 +1947,70 @@
     });
   }
 
+  function mergeAffectedFaceItems(previous, updated, affectedIds) {
+    var items = (previous || []).map(function (item) {
+      if (Array.isArray(item.entity_ids)) {
+        var remaining = item.entity_ids.filter(function (id) {
+          return !affectedIds[String(id)];
+        });
+        return remaining.length ? Object.assign({}, item, { entity_ids: remaining }) : null;
+      }
+      return affectedIds[String(item.entity_id)] ? null : item;
+    }).filter(Boolean);
+
+    (updated || []).forEach(function (item) {
+      if (!Array.isArray(item.entity_ids)) {
+        items.push(item);
+        return;
+      }
+      var match = items.find(function (previousItem) {
+        return previousItem.code === item.code &&
+          previousItem.focus_pid_path === item.focus_pid_path &&
+          Array.isArray(previousItem.entity_ids);
+      });
+      if (!match) {
+        items.push(item);
+        return;
+      }
+      match.entity_ids = Array.from(new Set(match.entity_ids.concat(item.entity_ids)));
+    });
+    items.forEach(function (item) {
+      if (!Array.isArray(item.entity_ids)) return;
+      item.message = item.message.replace(/\d+개가 있습니다\.$/,
+        String(item.entity_ids.length) + '개가 있습니다.');
+    });
+    return items;
+  }
+
+  function mergeAffectedFaceRule(previous, updated, affectedIds) {
+    var rule = Object.assign({}, previous);
+    if (rule.id === 'material') {
+      var faceChecks = ['unpainted_front_face', 'missing_back_face_material', 'back_face_material'];
+      rule.checks = (previous.checks || []).map(function (check) {
+        if (faceChecks.indexOf(check.id) === -1) return check;
+        var update = (updated.checks || []).find(function (entry) { return entry.id === check.id; });
+        var items = mergeAffectedFaceItems(check.items, update && update.items, affectedIds);
+        var undisplayed = Math.max(0, Number(check.count || 0) - (check.items || []).length);
+        var result = Object.assign({}, check, { items: items, count: items.length + undisplayed });
+        if (Array.isArray(check.entity_ids)) {
+          result.entity_ids = items.reduce(function (ids, item) {
+            return ids.concat(Array.isArray(item.entity_ids) ? item.entity_ids : [item.entity_id]);
+          }, []).filter(function (id, index, ids) { return ids.indexOf(id) === index; });
+        }
+        return result;
+      });
+      rule.count = rule.checks.reduce(function (total, check) { return total + Number(check.count || 0); }, 0);
+      rule.warning_count = rule.checks.reduce(function (total, check) {
+        return total + (check.severity === 'warning' ? Number(check.count || 0) : 0);
+      }, 0);
+    } else if (rule.id === 'reversed_face') {
+      rule.items = mergeAffectedFaceItems(previous.items, updated.items, affectedIds);
+      rule.count = rule.items.length + Math.max(0, Number(previous.count || 0) - (previous.items || []).length);
+      rule.warning_count = 0;
+    }
+    return rule;
+  }
+
   function mergePartialInspection(partial) {
     var base = inspectionResults[activeInspectionType];
     if (!base || !Array.isArray(base.rules) || !partial || !Array.isArray(partial.rules)) {
@@ -1958,11 +2022,21 @@
       if (rule && rule.id) replacements[rule.id] = rule;
     });
 
+    var affectedIds = null;
+    if (Array.isArray(partial.affected_face_ids)) {
+      affectedIds = {};
+      partial.affected_face_ids.forEach(function (id) { affectedIds[String(id)] = true; });
+    }
+
     var seen = {};
     var rules = base.rules.map(function (rule) {
       if (!rule || !rule.id) return rule;
       seen[rule.id] = true;
-      return replacements[rule.id] || rule;
+      var replacement = replacements[rule.id];
+      if (replacement && affectedIds && (rule.id === 'material' || rule.id === 'reversed_face')) {
+        return mergeAffectedFaceRule(rule, replacement, affectedIds);
+      }
+      return replacement || rule;
     });
     partial.rules.forEach(function (rule) {
       if (rule && rule.id && !seen[rule.id]) rules.push(rule);

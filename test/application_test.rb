@@ -134,7 +134,8 @@ class ApplicationTest < Minitest::Test
       _rule_ids = nil,
       _inspection_type = 'modeling',
       _overlap_scope = 'all',
-      *_rest
+      *_rest,
+      **_options
     )
       result
     end
@@ -1039,7 +1040,7 @@ class ApplicationTest < Minitest::Test
       fixed_root = root
       5
     end
-    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope|
+    inspector.define_singleton_method(:inspect) do |_root, _path, rule_ids, _type, _scope, **_options|
       rerun_rule_ids = rule_ids
       inspection
     end
@@ -1097,7 +1098,7 @@ class ApplicationTest < Minitest::Test
     inspector = FakeInspector.new(inspection)
     fixed_root = nil
     rerun_rule_ids = nil
-    inspector.define_singleton_method(:remove_all_unnecessary_edges) do |root|
+    inspector.define_singleton_method(:remove_all_unnecessary_edges) do |root, face_changes: nil|
       fixed_root = root
       4
     end

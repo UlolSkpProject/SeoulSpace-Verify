@@ -2063,6 +2063,10 @@ class ModelingInspectorTest < Minitest::Test
     assert_equal({ triangles: [:sketchup_triangle], lines: [] }, record[:geometry])
     assert_equal 'modeling', record[:native_type]
     assert_equal paths.sort.join(':'), record[:pair_key]
+
+    inspector.inspect(root, [], ['solid_leaf'], 'modeling', 'all',
+                      preserve_overlap_records: true)
+    assert_same record, inspector.overlap_record(paths, 'modeling')
   end
 
   def test_direct_native_overlap_is_accepted_before_sketchup_stage

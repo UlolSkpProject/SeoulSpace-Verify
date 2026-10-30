@@ -502,9 +502,11 @@ module SeoulSpaceVerify
       overlap_thin_threshold_inches: DEFAULT_OVERLAP_THIN_THRESHOLD_INCHES,
       direct_overlap_threshold_inches: DEFAULT_DIRECT_OVERLAP_THRESHOLD_INCHES,
       adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
-      adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
+      adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE,
+      preserve_overlap_records: false,
+      face_change_targets: nil
     )
-      clear_overlap_session
+      clear_overlap_session(preserve_records: preserve_overlap_records)
       session = begin_inspection(
         root,
         ancestor_path,
@@ -517,7 +519,9 @@ module SeoulSpaceVerify
         overlap_thin_threshold_inches: overlap_thin_threshold_inches,
         direct_overlap_threshold_inches: direct_overlap_threshold_inches,
         adjacency_length_tolerance: adjacency_length_tolerance,
-        adjacency_normal_tolerance: adjacency_normal_tolerance
+        adjacency_normal_tolerance: adjacency_normal_tolerance,
+        preserve_overlap_records: preserve_overlap_records,
+        face_change_targets: face_change_targets
       )
       session.advance until session.complete?
       inspection_result(root)
@@ -538,7 +542,9 @@ module SeoulSpaceVerify
       overlap_thin_threshold_inches: DEFAULT_OVERLAP_THIN_THRESHOLD_INCHES,
       direct_overlap_threshold_inches: DEFAULT_DIRECT_OVERLAP_THRESHOLD_INCHES,
       adjacency_length_tolerance: RmDoorAdjacencyInspector::ADJACENCY_TOLERANCE,
-      adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE
+      adjacency_normal_tolerance: RmDoorAdjacencyInspector::NORMAL_TOLERANCE,
+      preserve_overlap_records: false,
+      face_change_targets: nil
     )
       finish_edge_session if @edge_session_started
       finish_adjacency_session if @adjacency_session_started
@@ -566,7 +572,8 @@ module SeoulSpaceVerify
       @native_pair_counts = {}
       @native_contexts_by_pool = { modeling: {}, rm: {} }
       @native_overlap_types_by_pair = {}
-      overlap_records_by_type[@inspection_type] = {}
+      overlap_records_by_type[@inspection_type] = {} unless preserve_overlap_records
+      @face_change_targets = face_change_targets
       @overlap_target_entities = overlap_workspace_entities(root)
       @overlap_parent_transformation = nil
       @orientation_session_started = false
@@ -630,7 +637,8 @@ module SeoulSpaceVerify
         index_geometry_contexts(reference_contexts)
       end
       @orientation_contexts = contexts.select do |context|
-        inspection_solid_context?(context) && context[:definition_primary]
+        inspection_solid_context?(context) && context[:definition_primary] &&
+          (!@face_change_targets || @face_change_targets.key?(context[:geometry_key]))
       end
       @edge_contexts = contexts.select { |context| inspection_solid_context?(context) }
       native_orientation = false
@@ -753,13 +761,13 @@ module SeoulSpaceVerify
       records[pair_key]
     end
 
-    def clear_overlap_session
+    def clear_overlap_session(preserve_records: false)
       @solid_overlap_inspector.clear_session if @solid_overlap_inspector.respond_to?(:clear_session)
       @orientation_native_bridge.clear_session if @orientation_native_bridge.respond_to?(:clear_session)
       @edge_native_bridge.clear_session if @edge_native_bridge.respond_to?(:clear_session)
       @rm_door_adjacency_inspector.clear_session if @rm_door_adjacency_inspector.respond_to?(:clear_session)
       @native_overlap_types_by_pair = {}
-      @confirmed_overlap_records_by_type = {}
+      @confirmed_overlap_records_by_type = {} unless preserve_records
       @overlap_verification_state = nil
       @active_native_check = nil
       @orientation_session_started = false
@@ -791,11 +799,11 @@ module SeoulSpaceVerify
       end
     end
 
-    def remove_all_unnecessary_edges(root)
+    def remove_all_unnecessary_edges(root, face_changes: nil)
       target_ids = native_unnecessary_edge_targets || edge_fix_targets('unnecessary_edge')
       raise 'Native Edge 검사 결과가 없습니다.' unless target_ids
 
-      mutate_terminal_solid_edges(root, nil, {}) do |entities, effective_material|
+      mutate_terminal_solid_edges(root, nil, {}) do |entities, _effective_material, container|
         unnecessary_edges = entities.to_a.select do |entity|
           next false unless entity_type(entity) == 'Edge'
 
@@ -805,7 +813,24 @@ module SeoulSpaceVerify
 
         raise '불필요 Edge를 일괄 제거할 수 없습니다.' unless entities.respond_to?(:erase_entities)
 
+        if face_changes
+          previous_face_ids = entities.to_a.select { |entity| entity_type(entity) == 'Face' }
+                                      .map { |face| entity_identifier(face).to_s }
+          adjacent_face_ids = unnecessary_edges.flat_map do |edge|
+            Array(edge.faces).map { |face| entity_identifier(face).to_s }
+          end.uniq
+        end
         entities.erase_entities(unnecessary_edges)
+        if face_changes
+          current_face_ids = entities.to_a.select { |entity| entity_type(entity) == 'Face' }
+                                     .map { |face| entity_identifier(face).to_s }
+          added_face_ids = current_face_ids - previous_face_ids
+          face_changes << {
+            geometry_key: geometry_context_key({ group: container }),
+            affected_face_ids: (adjacent_face_ids + added_face_ids).uniq,
+            current_face_ids: ((adjacent_face_ids & current_face_ids) + added_face_ids).uniq
+          }
+        end
         unnecessary_edges.length
       end
     end
@@ -1190,7 +1215,7 @@ module SeoulSpaceVerify
       if terminal
         return 0 unless solid?(container)
 
-        return yield(entities, effective_material)
+        return yield(entities, effective_material, container)
       end
 
       child_containers.sum do |child|
@@ -1939,6 +1964,10 @@ module SeoulSpaceVerify
         reversed_faces = face_ids.uniq.map { |face_id| faces_by_id[face_id] }
         raise "Native orientation result contains an unknown Face for #{key}." if reversed_faces.any?(&:nil?)
 
+        if @face_change_targets
+          face_ids = @face_change_targets.fetch(context[:geometry_key], [])
+          reversed_faces.select! { |face| face_ids.include?(entity_identifier(face).to_s) }
+        end
         reversed_faces.each { |face| add_reversed_face_issue(context, face) }
       end
     end
@@ -2676,24 +2705,30 @@ module SeoulSpaceVerify
     end
 
     def inspect_material_contexts(contexts)
-      inspected_material_owners = {}
-      contexts.each do |context|
-        owner_key = [entity_type(context[:group]), entity_identifier(context[:group]).to_s]
-        next if inspected_material_owners[owner_key]
+      unless @face_change_targets
+        inspected_material_owners = {}
+        contexts.each do |context|
+          owner_key = [entity_type(context[:group]), entity_identifier(context[:group]).to_s]
+          next if inspected_material_owners[owner_key]
 
-        inspected_material_owners[owner_key] = true
-        inspect_group_material(
-          context[:group],
-          context[:path],
-          context[:instance_path],
-          context[:definition_placements]
-        )
+          inspected_material_owners[owner_key] = true
+          inspect_group_material(
+            context[:group],
+            context[:path],
+            context[:instance_path],
+            context[:definition_placements]
+          )
+        end
       end
 
       Array(contexts).group_by { |context| context[:geometry_key] }.each_value do |occurrences|
         primary = occurrences.first
+        face_ids = @face_change_targets && @face_change_targets[primary[:geometry_key]]
+        next if @face_change_targets && !face_ids
+
         current_context_entities(primary).each do |entity|
           next unless entity_type(entity) == 'Face'
+          next if face_ids && !face_ids.include?(entity_identifier(entity).to_s)
 
           missing_front_occurrences = if material?(entity)
                                         []
