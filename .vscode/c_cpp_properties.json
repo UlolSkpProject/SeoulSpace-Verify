@@ -6,7 +6,7 @@
                 "${workspaceFolder}/seoul_space_verify/native/overlap/include",
                 "${workspaceFolder}/seoul_space_verify/native/orientation/include",
                 "${workspaceFolder}/seoul_space_verify/native/edge/include",
-                "${workspaceFolder}/seoul_space_verify/native/shared/third_party/ruby/include",
+                "${workspaceFolder}/seoul_space_verify/native/shared/third_party/ruby3.2/include",
                 "${workspaceFolder}/seoul_space_verify/native/shared/third_party/manifold/include",
                 "${workspaceFolder}/**"
             ],

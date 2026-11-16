@@ -1,0 +1,26 @@
+set(SEOULSPACE_RUBY_ABI "3.2" CACHE STRING "Ruby ABI used by the native module (3.2 or 3.4)")
+set_property(CACHE SEOULSPACE_RUBY_ABI PROPERTY STRINGS "3.2" "3.4")
+
+function(seoulspace_resolve_ruby_sdk root_variable library_variable)
+    set(third_party_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../third_party")
+
+    if(SEOULSPACE_RUBY_ABI STREQUAL "3.4")
+        set(ruby_root "${third_party_root}/ruby3.4")
+        set(ruby_library "${ruby_root}/lib/x64-ucrt-ruby340.lib")
+    elseif(SEOULSPACE_RUBY_ABI STREQUAL "3.2")
+        set(ruby_root "${third_party_root}/ruby3.2")
+        set(ruby_library "${ruby_root}/lib/x64-ucrt-ruby320.lib")
+    else()
+        message(FATAL_ERROR "Unsupported SEOULSPACE_RUBY_ABI: ${SEOULSPACE_RUBY_ABI}")
+    endif()
+
+    if(NOT EXISTS "${ruby_root}/include/ruby.h")
+        message(FATAL_ERROR "Ruby ${SEOULSPACE_RUBY_ABI} headers not found: ${ruby_root}/include")
+    endif()
+    if(NOT EXISTS "${ruby_library}")
+        message(FATAL_ERROR "Ruby ${SEOULSPACE_RUBY_ABI} import library not found: ${ruby_library}")
+    endif()
+
+    set(${root_variable} "${ruby_root}" PARENT_SCOPE)
+    set(${library_variable} "${ruby_library}" PARENT_SCOPE)
+endfunction()

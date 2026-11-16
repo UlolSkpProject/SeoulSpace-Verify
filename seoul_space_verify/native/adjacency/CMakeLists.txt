@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 
-set(RUBY_ROOT "${CMAKE_CURRENT_LIST_DIR}/../shared/third_party/ruby")
+include("${CMAKE_CURRENT_LIST_DIR}/../shared/cmake/RubySdk.cmake")
+seoulspace_resolve_ruby_sdk(RUBY_ROOT RUBY_LIBRARY)
+set(SEOULSPACE_NATIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH "Native module output directory")
 
 project(SeoulSpaceVerifyAdjacencyNative LANGUAGES CXX)
 
@@ -24,7 +26,7 @@ target_include_directories(seoulspace_verify_adjacency_native PRIVATE
 )
 
 target_link_libraries(seoulspace_verify_adjacency_native PRIVATE
-    "${RUBY_ROOT}/lib/x64-ucrt-ruby320.lib"
+    "${RUBY_LIBRARY}"
 )
 
 target_compile_features(seoulspace_verify_adjacency_native PRIVATE cxx_std_17)
@@ -39,15 +41,15 @@ set_target_properties(seoulspace_verify_adjacency_native PROPERTIES
     PREFIX ""
     OUTPUT_NAME "rm_door_adjacency_inspector"
     SUFFIX ".so"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${SEOULSPACE_NATIVE_OUTPUT_DIRECTORY}"
+    RUNTIME_OUTPUT_DIRECTORY "${SEOULSPACE_NATIVE_OUTPUT_DIRECTORY}"
 )
 
 foreach(CONFIGURATION Debug Release RelWithDebInfo MinSizeRel)
     string(TOUPPER "${CONFIGURATION}" CONFIGURATION_UPPER)
     set_target_properties(seoulspace_verify_adjacency_native PROPERTIES
-        "LIBRARY_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${CMAKE_CURRENT_SOURCE_DIR}"
-        "RUNTIME_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${CMAKE_CURRENT_SOURCE_DIR}"
+        "LIBRARY_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${SEOULSPACE_NATIVE_OUTPUT_DIRECTORY}"
+        "RUNTIME_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${SEOULSPACE_NATIVE_OUTPUT_DIRECTORY}"
     )
 endforeach()
 

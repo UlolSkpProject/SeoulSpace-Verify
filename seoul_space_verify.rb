@@ -11,7 +11,7 @@ module SeoulSpaceVerify
   end
 
   set_constant.call(:EXTENSION_NAME, 'Verify Tool'.freeze)
-  set_constant.call(:EXTENSION_VERSION, '1.0.6'.freeze)
+  set_constant.call(:EXTENSION_VERSION, '1.0.7'.freeze)
   set_constant.call(:EXTENSION_CREATOR, 'ULOL'.freeze)
   set_constant.call(:EXTENSION_DESCRIPTION, '모델링 파일 검증 참고용 도구'.freeze)
   set_constant.call(:EXTENSION_COPYRIGHT, 'Copyright 2026 ULOL. All rights reserved.'.freeze)

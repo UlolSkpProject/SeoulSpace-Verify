@@ -1,8 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 
 set(THIRDPARTY_ROOT "${CMAKE_CURRENT_LIST_DIR}/../shared/third_party")
-set(RUBY_ROOT ${THIRDPARTY_ROOT}/ruby)
 set(MANIFOLD_ROOT ${THIRDPARTY_ROOT}/manifold)
+include("${CMAKE_CURRENT_LIST_DIR}/../shared/cmake/RubySdk.cmake")
+seoulspace_resolve_ruby_sdk(RUBY_ROOT RUBY_LIBRARY)
+set(SEOULSPACE_NATIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH "Native module output directory")
 
 project(SeoulSpaceVerifyNative LANGUAGES CXX)
 
@@ -31,7 +33,7 @@ target_include_directories(seoulspace_verify_native PRIVATE
 )
 
 target_link_libraries(seoulspace_verify_native PRIVATE
-    "${RUBY_ROOT}/lib/x64-ucrt-ruby320.lib"
+    "${RUBY_LIBRARY}"
     "${MANIFOLD_ROOT}/lib/manifold.lib"
 )
 
@@ -57,15 +59,15 @@ set_target_properties(seoulspace_verify_native PROPERTIES
     PREFIX ""
     OUTPUT_NAME "solid_overlap_inspector"
     SUFFIX ".so"
-    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    LIBRARY_OUTPUT_DIRECTORY "${SEOULSPACE_NATIVE_OUTPUT_DIRECTORY}"
+    RUNTIME_OUTPUT_DIRECTORY "${SEOULSPACE_NATIVE_OUTPUT_DIRECTORY}"
 )
 
 foreach(CONFIGURATION Debug Release RelWithDebInfo MinSizeRel)
     string(TOUPPER "${CONFIGURATION}" CONFIGURATION_UPPER)
     set_target_properties(seoulspace_verify_native PROPERTIES
-        "LIBRARY_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${CMAKE_CURRENT_SOURCE_DIR}"
-        "RUNTIME_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${CMAKE_CURRENT_SOURCE_DIR}"
+        "LIBRARY_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${SEOULSPACE_NATIVE_OUTPUT_DIRECTORY}"
+        "RUNTIME_OUTPUT_DIRECTORY_${CONFIGURATION_UPPER}" "${SEOULSPACE_NATIVE_OUTPUT_DIRECTORY}"
     )
 endforeach()
 
